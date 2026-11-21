@@ -1,0 +1,48 @@
+{
+  "name": "reflex",
+  "displayName": "Reflex",
+  "description": "Explore Redex grammars, trace terms to BNF productions, and step through reductions in Racket source files.",
+  "version": "0.13.0",
+  "publisher": "local",
+  "engines": { "vscode": "^1.102.0" },
+  "main": "./extension.cjs",
+  "files": ["extension.cjs", "reflex-status.cjs", "panel-column.cjs", "grammar-host.cjs", "grammar-cursor.cjs", "judgment-host.cjs", "stepper-workflow.cjs", "stepper-draft-helper.cjs", "stepper-mcp-provider.cjs", "chat-setup.cjs", "chat-setup-server.cjs", "chat-setup-models.cjs", "claude-code-chat.cjs", "claude-code-mcp.cjs", "mcp/**", "stepper-host.cjs", "rkt-stepper-host.cjs", "racket/**/*.rkt", "media/**"],
+  "activationEvents": ["onStartupFinished", "onCommand:redexProof.open", "onCommand:redexProof.openStepperCall"],
+  "extensionKind": ["workspace"],
+  "categories": ["Visualization"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "mcpServerDefinitionProviders": [
+      { "id": "reflex.stepperDrafts", "label": "Reflex Stepper Assistant" }
+    ],
+    "commands": [
+      { "command": "reflex.views", "title": "Choose Reflex View…", "category": "Reflex" },
+      { "command": "reflex.createStepper", "title": "Create Stepper…", "category": "Reflex" },
+      { "command": "reflex.reviewStepperDraft", "title": "Review Stepper Draft", "category": "Reflex" },
+      { "command": "reflex.status", "title": "Build Proof and Open Explorer", "category": "Reflex" },
+      { "command": "reflex.open", "title": "Explore Derivation", "category": "Reflex" },
+      { "command": "reflex.openGrammar", "title": "Open Grammar Tree", "category": "Reflex" },
+      { "command": "reflex.openProofTree", "title": "Open Proof Tree", "category": "Reflex" },
+      { "command": "reflex.openStepperCall", "title": "Open Reduction Stepper at Call", "category": "Reflex" }
+    ],
+    "configuration": {
+      "title": "Reflex",
+      "properties": {
+        "reflex.autoBuild": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Automatically run the saved model to build the selected stepper call or find an example for a reduction rule under the cursor. BNF production examples use the grammar alone. Click Reflex in the status bar to open the explorer."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test:setup": "playwright-core install chromium --only-shell",
+    "test": "node --test test/*.test.cjs"
+  },
+  "devDependencies": { "playwright-core": "1.65.1" }
+}

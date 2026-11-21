@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{nonce}}'; style-src {{source}};">
+<link rel="stylesheet" href="{{style}}">
+<title>Reflex Proof Tree</title>
+</head>
+<body>
+<header>
+  <h1 id="view-title">Reflex Proof Tree</h1>
+  <div class="view-tabs" role="tablist" aria-label="Explorer view">
+    <button type="button" role="tab" id="tab-proof" aria-controls="proof-view" aria-selected="true" title="Show the judgments and premises for this term">Proof Tree</button>
+    <button type="button" role="tab" id="tab-stepper" aria-controls="step-view" aria-selected="false" tabindex="-1" title="Follow this term’s reductions">Reduction Stepper</button>
+  </div>
+  <p id="file"></p>
+  <button id="refresh">Rebuild</button>
+</header>
+<p id="status" role="status">Building proof…</p>
+<main hidden>
+  <div id="proof-view" role="tabpanel" aria-labelledby="tab-proof">
+  <section aria-label="Inference tree">
+    <p class="hint">Each line shows a term in the lambda calculus. Click a symbol, Shift-click to add, or drag to select a group.</p>
+    <label class="notation-option"><input type="checkbox" id="full-judgments" aria-controls="tree"> Show ∈ Λ on every line</label>
+    <div id="tree" tabindex="0" aria-label="Selectable proof tree"></div>
+  </section>
+  <section class="details" aria-label="Selection">
+    <div class="selection-head"><h2 id="selection-title">Selection</h2><button id="clear" disabled>Clear</button></div>
+    <div id="inspect" aria-live="polite"></div>
+    <div class="actions">
+      <button id="source-term" disabled>Show term</button><button id="source-rule" disabled>Show rule</button>
+      <button id="copy" disabled>Copy evidence</button><button id="ask" class="primary" disabled>Ask in Chat</button>
+    </div>
+  </section>
+  <section id="focus-note" hidden aria-live="polite"><div class="selection-head"><h2>Chat focus</h2><button id="clear-focus">Dismiss</button></div><p></p></section>
+  <section class="symbol-legend" aria-labelledby="legend-heading">
+    <h2 id="legend-heading">Symbol legend</h2>
+    <p class="legend-hint">Choose a type to highlight its matches. Choose it again to clear. ↗ opens Wikipedia.</p>
+    <ul>
+      <li>
+        <button type="button" data-category="variable" aria-pressed="false" aria-controls="tree"><span aria-hidden="true" class="legend-sample kind-variable">x, y</span> Variables</button>
+        <a href="https://en.wikipedia.org/wiki/Lambda_calculus#Definition" aria-label="Variables on Wikipedia" title="Variables on Wikipedia">↗</a>
+      </li>
+      <li>
+        <button type="button" data-category="constructor" aria-pressed="false" aria-controls="tree"><span aria-hidden="true" class="legend-sample kind-constructor">λ</span> Abstraction</button>
+        <a href="https://en.wikipedia.org/wiki/Lambda_calculus#Definition" aria-label="Abstraction on Wikipedia" title="Abstraction on Wikipedia">↗</a>
+      </li>
+      <li>
+        <button type="button" data-category="binder" aria-pressed="false" aria-controls="tree"><span aria-hidden="true" class="legend-sample">λ<i class="kind-binder">x</i>.</span> Parameter binder</button>
+        <a href="https://en.wikipedia.org/wiki/Free_variables_and_bound_variables" aria-label="Parameter binder on Wikipedia" title="Parameter binder on Wikipedia">↗</a>
+      </li>
+      <li>
+        <button type="button" data-category="body" aria-pressed="false" aria-controls="tree"><span aria-hidden="true" class="legend-sample">.</span> Start of body</button>
+        <a href="https://en.wikipedia.org/wiki/Lambda_calculus_definition#Notation" aria-label="Start of body on Wikipedia" title="Start of body on Wikipedia">↗</a>
+      </li>
+      <li>
+        <button type="button" data-category="application" aria-pressed="false" aria-controls="tree"><span aria-hidden="true" class="legend-sample"><i>f x</i></span> Application</button>
+        <a href="https://en.wikipedia.org/wiki/Function_application" aria-label="Application on Wikipedia" title="Application on Wikipedia">↗</a>
+      </li>
+      <li>
+        <button type="button" data-category="grouping" aria-pressed="false" aria-controls="tree"><span aria-hidden="true" class="legend-sample">( )</span> Grouping</button>
+        <a href="https://en.wikipedia.org/wiki/Lambda_calculus_definition#Notation" aria-label="Grouping on Wikipedia" title="Grouping on Wikipedia">↗</a>
+      </li>
+      <li>
+        <button type="button" data-category="membership" aria-pressed="false" aria-controls="tree"><span aria-hidden="true" class="legend-sample kind-judgment">∈</span> Membership</button>
+        <a href="https://en.wikipedia.org/wiki/Element_(mathematics)" aria-label="Membership on Wikipedia" title="Membership on Wikipedia">↗</a>
+      </li>
+      <li>
+        <button type="button" data-category="language" aria-pressed="false" aria-controls="tree"><span aria-hidden="true" class="legend-sample kind-language">Λ</span> Set of lambda terms</button>
+        <a href="https://en.wikipedia.org/wiki/Lambda_calculus#Definition" aria-label="Set of lambda terms on Wikipedia" title="Set of lambda terms on Wikipedia">↗</a>
+      </li>
+      <li>
+        <button type="button" data-category="judgment" aria-pressed="false" aria-controls="tree"><span aria-hidden="true" class="legend-sample"><i>M</i> ∈ Λ</span> Judgment</button>
+        <a href="https://en.wikipedia.org/wiki/Judgment_(mathematical_logic)" aria-label="Judgment on Wikipedia" title="Judgment on Wikipedia">↗</a>
+      </li>
+      <li>
+        <button type="button" data-category="inference" aria-pressed="false" aria-controls="tree"><span aria-hidden="true" class="legend-sample kind-inference">──</span> Inference bar</button>
+        <a href="https://en.wikipedia.org/wiki/Rule_of_inference" aria-label="Inference bar on Wikipedia" title="Inference bar on Wikipedia">↗</a>
+      </li>
+      <li>
+        <button type="button" data-category="rule" aria-pressed="false" aria-controls="tree"><span aria-hidden="true" class="legend-sample kind-rule">app</span> Rule name</button>
+        <a href="https://en.wikipedia.org/wiki/Rule_of_inference" aria-label="Rule name on Wikipedia" title="Rule name on Wikipedia">↗</a>
+      </li>
+    </ul>
+    <p id="legend-status" role="status" aria-live="polite"></p>
+  </section>
+  </div>
+  <section id="step-view" role="tabpanel" aria-labelledby="tab-stepper" hidden>
+    <p id="step-status" role="status">Loading reductions…</p>
+    <div id="step-content" hidden>
+      <div class="step-toolbar">
+        <div class="step-buttons" aria-label="Evaluation" role="group">
+          <button type="button" id="step-reset" aria-label="Restart" title="Restart">↺</button>
+          <button type="button" id="step-back" aria-label="Previous reduction" title="Previous reduction">←<span> Back</span></button>
+          <button type="button" id="step-next" class="primary">Next reduction →</button>
+          <button type="button" id="step-explain" aria-controls="step-explanation-panel step-source-walk" aria-expanded="false">Explain this reduction</button>
+        </div>
+        <div class="step-navigation">
+          <p id="step-position" role="status"></p>
+          <label id="step-jump-label" hidden><select id="step-jump" aria-label="Jump to state" title="Jump to state"></select></label>
+        </div>
+      </div>
+      <div id="step-pair">
+        <div class="step-term">
+          <span id="step-before-label">Current term</span>
+          <div class="step-term-frame">
+            <div id="step-term-measure" aria-hidden="true"></div>
+            <code id="step-before" tabindex="0" aria-labelledby="step-before-label"></code>
+          </div>
+        </div>
+      </div>
+      <section class="formation-section" aria-labelledby="step-proof-title">
+        <div class="formation-heading"><h2 id="step-proof-title">Formation tree</h2><span id="step-proof-key"></span></div>
+        <div id="step-proof" tabindex="0" aria-label="Well-formedness derivation of the current term"></div>
+      </section>
+      <section id="step-history" aria-labelledby="step-history-title">
+        <div class="history-heading">
+          <h2 id="step-history-title">Previous terms</h2>
+          <span id="history-cue" class="history-key">Hover for result · Click to revisit</span>
+        </div>
+        <ol id="step-history-terms"></ol>
+      </section>
+      <p id="step-reason" role="status" hidden></p>
+      <section id="step-explanation-panel" aria-label="Substitution" hidden>
+        <div id="step-after-box" class="step-term" hidden><span id="step-after-label"></span><code id="step-after" tabindex="0" aria-labelledby="step-after-label"></code></div>
+        <p id="step-substitution"></p>
+      </section>
+      <section id="step-source-section" class="step-source-section" aria-label="Rule walkthrough" hidden>
+        <div id="step-source-walk">
+          <div class="step-buttons" role="group" aria-label="Navigate source stops">
+            <span id="step-stop-position"></span>
+            <button type="button" id="step-stop-back">Previous source stop</button>
+            <button type="button" id="step-stop-next">Next source stop</button>
+          </div>
+          <div class="step-current" aria-live="polite" aria-atomic="true">
+            <h2 id="step-title"></h2>
+            <p id="step-explanation"></p>
+          </div>
+        </div>
+        <div class="step-source-heading">
+          <h2>Source</h2><span id="step-source-location"></span>
+        </div>
+        <div id="step-source" tabindex="0" aria-label="Source excerpt with current and previous locations">
+          <div id="step-listing">
+            <div id="step-rows"></div>
+            <div id="step-trail" aria-hidden="true">
+              <span id="step-ghost-2" class="step-arrow older" hidden>→</span>
+              <span id="step-ghost-1" class="step-arrow recent" hidden>→</span>
+              <span id="step-head" class="step-arrow">→</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </section>
+</main>
+<div id="marquee" hidden></div>
+<script nonce="{{nonce}}" src="{{stepper}}"></script>
+<script nonce="{{nonce}}" src="{{script}}"></script>
+</body>
+</html>

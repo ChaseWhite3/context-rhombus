@@ -1,0 +1,4 @@
+.redex-proof/
+compiled/
+node_modules/
+.DS_Store

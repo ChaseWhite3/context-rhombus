@@ -1,0 +1,24 @@
+/* Match the symbol roles of the proof viewer in both .rkt math views. */
+.kind-variable {
+  color: var(--vscode-symbolIcon-variableForeground, light-dark(#16568c, #9cdcfe));
+  font-style: italic;
+}
+.kind-constructor { color: var(--vscode-symbolIcon-keywordForeground, light-dark(#814600, #e5b862)); }
+.kind-literal { color: var(--vscode-debugTokenExpression-number, light-dark(#17613a, #a4d69f)); }
+.kind-judgment, .kind-language, .kind-rule, .kind-inference {
+  color: var(--vscode-symbolIcon-methodForeground, light-dark(#704293, #d2a8ec));
+}
+
+.reduction-scroll { max-width: 100%; overflow-x: auto; padding: .25rem; }
+.reduction-proof { display: inline-grid; justify-items: center; gap: .1rem; min-width: max-content; }
+.reduction-proof math, #reduction-terms math {
+  font: 1.17em "STIX Two Math", "Cambria Math", math;
+}
+.reduction-bar {
+  display: flex; align-items: center; gap: .45rem; justify-self: stretch;
+  min-width: 100%; padding: 2px .15rem; border: 0; border-radius: 2px; background: transparent;
+}
+.reduction-bar::before { content: ""; flex: 1; min-width: 2em; border-top: 1px solid currentColor; }
+.reduction-bar span { font-variant: small-caps; }
+.reduction-bar:not(:disabled):hover { background: var(--vscode-list-hoverBackground, #8882); }
+.reduction-bar:disabled { opacity: 1; }

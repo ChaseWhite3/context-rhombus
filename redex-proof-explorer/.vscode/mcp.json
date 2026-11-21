@@ -1,0 +1,13 @@
+{
+  "servers": {
+    "reflex": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${workspaceFolder}/mcp/server.mjs",
+        "--state",
+        "${workspaceFolder}/.redex-proof/selection.json"
+      ]
+    }
+  }
+}

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{nonce}}'; style-src {{source}};">
+  <link rel="stylesheet" href="{{style}}">
+  <link rel="stylesheet" href="{{mathStyle}}">
+  <title>Reflex Grammar Tree</title>
+</head>
+<body>
+  <header>
+    <h1>Grammar Tree</h1>
+    <span id="file"></span>
+  </header>
+  <main>
+    <section id="cursor" aria-labelledby="cursor-title" hidden>
+      <h2 id="cursor-title"></h2>
+      <p id="cursor-source"></p>
+      <p id="cursor-message" role="status"></p>
+      <div id="production-rule" role="group" aria-label="Grammar production" hidden></div>
+      <section id="rule-reduction" aria-label="Reduction example" hidden>
+        <div class="reduction-scroll"><div class="reduction-proof" id="reduction-proof"></div></div>
+        <p class="hint">→ is one reduction step. Select the bar to show the rule in the editor.</p>
+        <details id="reduction-context" hidden>
+          <summary>Full step</summary>
+          <div id="reduction-terms" class="reduction-scroll"></div>
+        </details>
+      </section>
+      <div class="cursor-actions">
+        <div id="cursor-sides" role="group" aria-label="Term to build" hidden>
+          <button type="button" id="cursor-before" aria-pressed="false">Before step</button>
+          <button type="button" id="cursor-after" aria-pressed="false">After step</button>
+        </div>
+        <button type="button" id="use-cursor" hidden>Use cursor term</button>
+        <button type="button" id="build-cursor" hidden>Build rule example</button>
+      </div>
+    </section>
+    <form id="entry" hidden>
+      <div class="selectors">
+        <label>Language<select id="language"></select></label>
+        <label>Nonterminal<select id="nonterminal"></select></label>
+      </div>
+      <pre id="bnf" aria-label="BNF alternatives for the selected nonterminal" hidden></pre>
+      <label for="term">Term</label><span id="example-origin" class="hint" hidden>Generated from the selected production</span>
+      <div class="term-field">
+        <textarea id="term" rows="2" spellcheck="false" autocapitalize="off"
+          placeholder="Enter a Racket term"></textarea>
+        <div id="term-mirror" aria-hidden="true" hidden></div>
+      </div>
+      <div class="actions">
+        <button id="derive" type="submit" title="Build tree (Ctrl+Enter or ⌘+Enter)" disabled>Build tree</button>
+        <button id="create-stepper" type="button" title="Use this term to draft a stepper for the source file" disabled>Create Stepper…</button>
+      </div>
+    </form>
+    <p id="notice" role="status">Reading grammar…</p>
+    <section id="formation" aria-labelledby="tree-heading" hidden>
+      <div class="tree-heading">
+        <h2 id="tree-heading" tabindex="-1">Formation tree</h2>
+        <span id="count"></span>
+        <div class="view-switch" role="group" aria-label="Tree presentation">
+          <button id="math-view" type="button" aria-pressed="true">Math view</button>
+          <button id="outline-view" type="button" aria-pressed="false">Outline</button>
+        </div>
+      </div>
+      <p id="tree-help" class="hint">Each bar derives membership in the grammar. Select a symbol or bar to reveal its BNF alternative.</p>
+      <div id="math-tree" aria-label="Mathematical formation tree"></div>
+      <div id="tree"></div>
+    </section>
+    <section id="math-legend" aria-labelledby="legend-heading" hidden>
+      <h2 id="legend-heading">Symbol key</h2>
+      <p class="hint">Choose a type to highlight its symbols. ↗ opens Wikipedia.</p>
+      <ul id="legend-types"></ul>
+      <p id="legend-status" class="hint" role="status"></p>
+    </section>
+  </main>
+  <script nonce="{{nonce}}" src="{{mathScript}}"></script>
+  <script nonce="{{nonce}}" src="{{script}}"></script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-{{nonce}}'; script-src 'nonce-{{nonce}}'">
+  <title>Review Stepper Draft</title>
+  <style nonce="{{nonce}}">
+    body { font: var(--vscode-font-size, 13px)/1.5 var(--vscode-font-family, sans-serif); padding: 10px 16px; }
+    h1 { font-size: 1.2rem; margin: 0 0 4px; }
+    .file { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+    pre { padding: 12px; overflow: auto; border: 1px solid var(--vscode-panel-border, #8886); background: var(--vscode-textCodeBlock-background); }
+    code { font-family: var(--vscode-editor-font-family, monospace); }
+    .terms { overflow-wrap: anywhere; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    button { border: 1px solid var(--vscode-button-border, transparent); border-radius: 2px; padding: 4px 9px; font: inherit; cursor: pointer; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+    button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+    button:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <h1>Review Stepper Draft</h1>
+  <div class="file">Append to <code>{{file}}</code></div>
+  <p class="terms">{{terms}}</p>
+  <p>{{summary}}</p>
+  <pre><code>{{snippet}}</code></pre>
+  <p>Add to Editor leaves the change unsaved. Opening the Reduction Stepper saves the file and runs the selected call.</p>
+  <div class="actions">
+    <button id="insert">Add to Editor</button>
+    <button id="run" class="secondary">Add, Save and Open Reduction Stepper</button>
+    <button id="cancel" class="secondary">Cancel</button>
+  </div>
+  <p id="progress" role="status"></p>
+  <script nonce="{{nonce}}">
+    const vscode = acquireVsCodeApi();
+    const buttons = document.querySelectorAll("button");
+    const progress = document.getElementById("progress");
+    for (const button of buttons) {
+      button.addEventListener("click", () => {
+        for (const action of buttons) action.disabled = true;
+        if (button.id === "run") progress.textContent = "Opening Reduction Stepper…";
+        vscode.postMessage({action: button.id});
+      });
+    }
+    window.addEventListener("message", ({data}) => {
+      if (data.type === "retry") {
+        for (const action of buttons) action.disabled = false;
+        progress.textContent = "";
+      }
+    });
+  </script>
+</body>
+</html>

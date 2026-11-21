@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{nonce}}'; style-src {{source}};">
+  <link rel="stylesheet" href="{{style}}">
+  <title>Reflex MCP Chat Setup</title>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>MCP Chat Setup</h1>
+        <p id="file" class="file"></p>
+      </div>
+      <button id="refresh" type="button" disabled>Refresh</button>
+    </header>
+    <section class="destination" aria-labelledby="destination-heading">
+      <h2 id="destination-heading"><label for="client">Open request in</label></h2>
+      <select id="client" disabled>
+        <option value="" hidden>Checking chat extensions…</option>
+        <option value="claudeCode" disabled>Claude Code</option>
+        <option value="vscode">VS Code Chat</option>
+      </select>
+    </section>
+    <section id="claude-setup" aria-labelledby="claude-server-heading" hidden>
+      <div class="section-heading">
+        <h2 id="claude-server-heading">Reflex tools in Claude Code</h2>
+        <span id="claude-server-status" role="status" aria-atomic="true">Checking…</span>
+      </div>
+      <p id="claude-server-detail" class="hint"></p>
+      <div class="actions">
+        <button id="connect-claude-server" type="button" hidden>Connect Reflex Tools</button>
+      </div>
+      <p class="hint">Claude Code uses your existing login. No separate API key is needed.</p>
+    </section>
+    <section id="vscode-server" aria-labelledby="server-heading" hidden>
+      <div class="section-heading">
+        <h2 id="server-heading">MCP server</h2>
+        <span id="server-status" role="status" aria-atomic="true">Checking…</span>
+      </div>
+      <p id="server-name"></p>
+      <p id="server-detail" class="hint"></p>
+      <div class="actions">
+        <button id="start-server" type="button" hidden>Start Server…</button>
+        <button id="manage-server" type="button" hidden>Manage Server…</button>
+      </div>
+    </section>
+    <section id="vscode-model" aria-labelledby="model-heading" hidden>
+      <h2 id="model-heading"><label for="model">Chat model</label></h2>
+      <select id="model" aria-describedby="model-hint" disabled>
+        <option value="">Use current Chat model</option>
+      </select>
+      <p id="model-hint" class="hint"></p>
+      <div class="actions">
+        <button id="connect-claude" type="button" disabled>Add Anthropic API Key…</button>
+        <button id="manage-models" type="button" disabled>Manage Models…</button>
+      </div>
+      <p class="hint">VS Code handles model sign-in and API keys.</p>
+    </section>
+    <footer>
+      <p id="error" role="alert"></p>
+      <p id="notice" role="status" class="hint"></p>
+      <div id="vscode-draft" hidden>
+        <button id="continue" class="primary" type="button" aria-describedby="draft-hint" disabled>Continue to Chat</button>
+        <p id="draft-hint" class="hint">Review your request in Chat. If prompted, enable the Reflex Stepper Assistant tools before sending.</p>
+      </div>
+      <div id="claude-draft" hidden>
+        <button id="open-claude-code" class="primary" type="button" aria-describedby="claude-draft-hint" disabled>Open in Claude Code</button>
+        <p id="claude-draft-hint" class="hint"></p>
+      </div>
+    </footer>
+  </main>
+  <script nonce="{{nonce}}" src="{{script}}"></script>
+</body>
+</html>

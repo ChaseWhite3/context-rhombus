@@ -1,0 +1,74 @@
+:root {
+  color-scheme: light dark;
+  --border: var(--vscode-panel-border, #8886);
+  --muted: var(--vscode-descriptionForeground, GrayText);
+  --mono: var(--vscode-editor-font-family, monospace);
+  --accent: var(--vscode-textLink-foreground, LinkText);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  padding: .6rem clamp(8px, 2vw, 20px) 1rem;
+  color: var(--vscode-editor-foreground, CanvasText);
+  background: var(--vscode-editor-background, Canvas);
+  font: var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, sans-serif);
+}
+header, .tree-heading, .actions, #pager { display: flex; gap: .4rem .8rem; align-items: baseline; flex-wrap: wrap; }
+header { justify-content: space-between; border-bottom: 1px solid var(--border); padding-bottom: .45rem; }
+h1, h2, p { margin: 0; }
+h1, h2 { font-size: 1.03rem; font-weight: 600; }
+#file { font: .9em var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+#entry { margin: .7rem 0; }
+label { display: block; font-weight: 600; margin-top: .5rem; }
+select, textarea {
+  display: block; width: 100%; min-width: 0; margin-top: .2rem; padding: .35rem .45rem;
+  font: inherit; border: 1px solid var(--vscode-input-border, var(--border)); border-radius: 2px;
+}
+select {
+  background: var(--vscode-dropdown-background, Field);
+  color: var(--vscode-dropdown-foreground, FieldText);
+  border-color: var(--vscode-dropdown-border, var(--border));
+}
+textarea {
+  resize: vertical; min-height: 3.25rem; font-family: var(--mono);
+  color: var(--vscode-input-foreground, FieldText); background: var(--vscode-input-background, Field);
+}
+.hint { color: var(--muted); font-size: .92em; }
+#signature { margin-top: .25rem; overflow-wrap: anywhere; }
+#signature code { font-family: var(--mono); }
+#examples { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .4rem; }
+#examples button {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: .92em var(--mono); padding: .1rem .4rem;
+}
+.actions { margin-top: .55rem; align-items: center; }
+button {
+  font: inherit; padding: .25rem .7rem; border-radius: 2px; cursor: pointer;
+  border: 1px solid var(--vscode-button-border, var(--border));
+  color: var(--vscode-button-secondaryForeground, ButtonText);
+  background: var(--vscode-button-secondaryBackground, ButtonFace);
+}
+button.primary { color: var(--vscode-button-foreground, #fff); background: var(--vscode-button-background, #0a66c2); }
+button:disabled { opacity: .55; cursor: default; }
+button:focus-visible, select:focus-visible, textarea:focus-visible, #tree:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, Highlight); outline-offset: 1px;
+}
+#notice { margin: .5rem 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+#notice.error { color: var(--vscode-errorForeground, #c00); }
+.tree-heading { justify-content: space-between; margin: .8rem 0 .3rem; }
+#pager { align-items: center; }
+#pager button { padding: 0 .5rem; }
+.proof-scroll { overflow: auto; max-width: 100%; padding: .6rem .2rem; border: 1px solid var(--border); border-radius: 3px; }
+.proof { display: inline-flex; flex-direction: column; align-items: stretch; min-width: max-content; padding: 0 .5rem; }
+.premises { display: flex; justify-content: center; align-items: flex-end; gap: .5rem; min-height: .4rem; }
+.rule-line { display: flex; align-items: center; gap: .4rem; }
+.rule-line::before { content: ""; flex: 1; min-width: 2.5em; border-top: 1px solid currentColor; }
+.rule-name {
+  font-variant: small-caps; white-space: nowrap; padding: 0 .2rem; border: 0; background: transparent;
+  color: var(--vscode-symbolIcon-methodForeground, light-dark(#704293, #d2a8ec));
+}
+button.rule-name:hover { background: var(--vscode-list-hoverBackground, #8882); text-decoration: underline; }
+button.rule-name[aria-pressed="true"] { outline: 1px solid var(--vscode-focusBorder, Highlight); }
+.conclusion { display: flex; justify-content: center; white-space: nowrap; padding: .2rem .25rem; }
+.conclusion math { font-family: "STIX Two Math", "Cambria Math", math; font-size: 1.17em; }

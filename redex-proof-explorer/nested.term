@@ -1,0 +1,2 @@
+(((lambda (f) f) (lambda (x) x))
+ ((lambda (g) g) (lambda (y) y)))

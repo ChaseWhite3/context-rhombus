@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{nonce}}'; style-src {{source}};">
+  <link rel="stylesheet" href="{{style}}">
+  <link rel="stylesheet" href="{{mathStyle}}">
+  <title>Reflex Reduction Stepper</title>
+</head>
+<body>
+  <header>
+    <h1>Reduction Stepper</h1>
+    <button id="source" class="link" type="button" hidden></button>
+  </header>
+  <p id="notice" role="status">Loading the stepper call…</p>
+  <main hidden>
+    <div class="navigation">
+      <button id="back" type="button" aria-label="Previous reduction">← Back</button>
+      <button id="next" class="primary" type="button">Next reduction →</button>
+      <span id="position" role="status"></span>
+    </div>
+    <section aria-labelledby="current-heading">
+      <div class="section-heading">
+        <h2 id="current-heading">Current term</h2>
+        <span class="relation">Relation <code id="relation"></code></span>
+      </div>
+      <pre id="current" tabindex="0" aria-labelledby="current-heading"></pre>
+      <button id="open-grammar" class="link" type="button" title="Open the Grammar Tree with this term" hidden>Inspect term in Grammar Tree ↗</button>
+    </section>
+    <section class="outcomes" aria-labelledby="outcomes-heading">
+      <h2 id="outcomes-heading"></h2>
+      <div id="options" aria-labelledby="outcomes-heading"></div>
+    </section>
+    <section id="history" aria-labelledby="history-heading" hidden>
+      <h2 id="history-heading">Previous terms</h2>
+      <ol id="trail"></ol>
+    </section>
+  </main>
+  <script nonce="{{nonce}}" src="{{mathScript}}"></script>
+  <script nonce="{{nonce}}" src="{{script}}"></script>
+</body>
+</html>

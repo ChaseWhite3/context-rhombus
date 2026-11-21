@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{nonce}}'; style-src {{source}};">
+  <link rel="stylesheet" href="{{style}}">
+  <link rel="stylesheet" href="{{mathStyle}}">
+  <title>Reflex Proof Tree</title>
+</head>
+<body>
+  <header>
+    <h1>Proof Tree</h1>
+    <span id="file"></span>
+  </header>
+  <main>
+    <form id="entry" hidden>
+      <label for="form">Judgment form</label>
+      <select id="form"></select>
+      <p id="signature" class="hint"></p>
+      <label for="judgment">Judgment</label>
+      <textarea id="judgment" rows="2" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+      <div id="examples" role="group" aria-label="Judgments used in this file" hidden></div>
+      <div class="actions">
+        <button id="derive" class="primary" type="submit">Build proof</button>
+        <span class="hint" id="shortcut"></span>
+      </div>
+    </form>
+    <p id="notice" role="status">Loading judgment forms…</p>
+    <section id="result" aria-labelledby="tree-title" hidden>
+      <div class="tree-heading">
+        <h2 id="tree-title">Derivation</h2>
+        <div id="pager" role="group" aria-label="Derivations" hidden>
+          <button id="previous" type="button" aria-label="Previous derivation">←</button>
+          <span id="position" role="status"></span>
+          <button id="next" type="button" aria-label="Next derivation">→</button>
+        </div>
+      </div>
+      <div id="tree" class="proof-scroll" tabindex="0" aria-labelledby="tree-title"></div>
+      <p class="hint">Premises are above each bar and the conclusion is below it. Select a rule name to show its clause in the editor.</p>
+    </section>
+  </main>
+  <script nonce="{{nonce}}" src="{{mathScript}}"></script>
+  <script nonce="{{nonce}}" src="{{script}}"></script>
+</body>
+</html>
