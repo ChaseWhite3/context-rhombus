@@ -1,0 +1,126 @@
+#lang rhombus/static
+
+// Run with: racket tests/basic.rhm
+// Prints Redex's test summary; any failure is reported with its location.
+
+import:
+  "../redex.rhm" open
+  "../examples/lambda.rhm" open
+
+// ---- terms ----
+
+test_equal(term_string(term((a (b 1 "s" #true) ()))), "(a (b 1 \"s\" #t) ())")
+test_equal(term_string(term((+ 1 $(2 * 3)))), "(+ 1 6)")
+test_equal(term_string(term(#{hyphen-ated})), "hyphen-ated")
+test_equal(term_string(term((x #{:} t))), "(x : t)")
+
+def two = 2
+test_equal(term((1 $two)), term((1 2)))
+
+// ---- languages and matching ----
+
+test_equal(redex_match(Lam, e, term((λ (x) (x 1)))), #true)
+test_equal(redex_match(Lam, v, term((f 1))), #false)
+test_equal(redex_match(Lam, E[(+ n_1 n_2)], term((if0 (+ 1 2) 3 4))), #true)
+test_equal(redex_match(Lam, (in_hole E v), term(((λ (x) x) 5))), #true)
+test_equal(redex_match(Lam, (e ...), term((1 2 3))), #true)
+
+language Ext:
+  ~extends: Lam
+  e: ....
+     (pair e e)
+  v: ....
+     (pair v v)
+
+test_equal(redex_match(Ext, v, term((pair 1 (λ (x) x)))), #true)
+test_equal(redex_match(Lam, e, term((pair 1 2))), #false)
+
+// ---- reduction relations ----
+
+test_step(red, (+ 1 2), 3)
+test_step(red, ((λ (x) (+ x x)) 4), (+ 4 4))
+test_step(red, (if0 0 1 2), 1)
+test_step(red, (if0 7 1 2), 2)
+test_reduces(red, ((λ (f) (f (+ 1 2))) (λ (y) (if0 y 10 (+ y 100)))), 103)
+test_equal(step(red, term(5)), [])
+test_equal(step_named(red, term((+ 1 2))), [["plus", 3]])
+test_equal(normal_forms(red, term((+ (+ 1 2) (+ 3 4)))), [10])
+
+// capture-avoiding substitution comes from `~binding_forms`: the free `y`
+// in the argument must not be captured by the `λ (y)` it moves under
+def avoided = step(red, term(((λ (x) (λ (y) x)) (λ (z) y))))[0]
+test_equal(redex_match(Lam, (λ (x_1) (λ (z) y)), avoided), #true)
+test_equal(term_string(avoided) == "(λ (y) (λ (z) y))", #false)
+
+language Count:
+  n: natural
+  s: (n ...)
+
+reduction count(Count):
+  ~domain: s
+  rule "drop zero":
+    (n_1 ... 0 n_2 ...) --> (n_1 ... n_2 ...)
+  rule dec:
+    (n_1 ... n n_2 ...) --> (n_1 ... n_3 n_2 ...)
+    ~when: term(n) > 0
+    ~where n_3: $(term(n) - 1)
+  (0 0 0) --> ()
+
+test_equal(step_named(count, term((0)))[0][0], "drop zero")
+test_reduces(count, (2 1), ())
+test_equal(step(count, term((1))), [term((0))])
+
+reduction count_more(Count):
+  ~extends: count
+  rule dup:
+    (n) --> (n n)
+    ~when: term(n) == 1
+
+test_equal(step(count_more, term((1))).length(), 2)
+
+// ---- metafunctions ----
+
+test_equal(term((add 2 3)), 5)
+test_equal(term((lookup ((x num) (y (num -> num))) y)), term((num -> num)))
+test_equal(term((extend ((x num)) y num)), term(((y num) (x num))))
+
+metafunction fact(Count):
+  ~contract: n -> n
+  (fact 0) = 1
+  case:
+    (fact n) = $(term(n) * term(n_2))
+    ~where n_2: (fact $(term(n) - 1))
+
+test_equal(term((fact 5)), 120)
+
+metafunction classify(Count):
+  case:
+    (classify n) = small
+    ~when: term(n) < 10
+  (classify n) = big
+
+test_equal(term((classify 3)), #'small)
+test_equal(term((classify 30)), #'big)
+
+// ---- judgments ----
+
+test_judgment((types () (+ 1 2) num))
+test_judgment((types ((f (num -> num))) (f (+ 1 2)) num))
+test_equal(judgment_holds((types () (1 2) t)), #false)
+test_equal(judgment_holds((types ((x num)) x t), t), [#'num])
+
+judgment sum(Count):
+  ~mode: I O
+  ~contract: s n
+  rule empty:
+    (sum () 0)
+  rule cons:
+    (sum (n_2 ...) n_3)
+    ~where n: $(term(n_1) + term(n_3))
+    ~when: #true
+    ----------------------
+    (sum (n_1 n_2 ...) n)
+
+test_equal(judgment_holds((sum (1 2 3) n), n), [6])
+
+test_results()

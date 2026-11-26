@@ -1,0 +1,93 @@
+#lang rhombus/static
+
+// Call-by-value lambda calculus with numbers, written with the Rhombus
+// front end. Everything below expands into ordinary Redex definitions.
+
+import:
+  "../redex.rhm" open
+
+export:
+  Lam
+  red
+  add
+  lookup
+  extend
+  types
+
+language Lam:
+  e: x
+     v
+     (e e)
+     (+ e e)
+     (if0 e e e)
+  v: n
+     (λ (x) e)
+  n: number
+  x: variable_not_otherwise_mentioned
+  // evaluation contexts
+  E: hole
+     (E e)
+     (v E)
+     (+ E e)
+     (+ v E)
+     (if0 E e e)
+  // types, for the judgment below
+  t: num
+     (t -> t)
+  Γ: ((x t) ...)
+  ~binding_forms:
+    (λ (x) e ~refers_to x)
+
+metafunction add(Lam):
+  ~contract: n n -> n
+  (add n_1 n_2) = $(term(n_1) + term(n_2))
+
+reduction red(Lam):
+  ~domain: e
+  rule beta_v:
+    E[((λ (x) e) v)] --> E[(substitute e x v)]
+  rule plus:
+    E[(+ n_1 n_2)] --> E[(add n_1 n_2)]
+  rule if0_true:
+    E[(if0 0 e_1 e_2)] --> E[e_1]
+  rule if0_false:
+    E[(if0 n e_1 e_2)] --> E[e_2]
+    ~when: term(n) != 0
+
+metafunction lookup(Lam):
+  ~contract: Γ x -> t
+  (lookup ((x t) (x_2 t_2) ...) x) = t
+  (lookup ((x_1 t_1) (x_2 t_2) ...) x) = (lookup ((x_2 t_2) ...) x)
+
+metafunction extend(Lam):
+  ~contract: Γ x t -> Γ
+  (extend ((x_1 t_1) ...) x t) = ((x t) (x_1 t_1) ...)
+
+judgment types(Lam):
+  ~mode: I I O
+  ~contract: Γ e t
+  rule num:
+    (types Γ n num)
+  rule var:
+    ~where t: (lookup Γ x)
+    --------------------
+    (types Γ x t)
+  rule plus:
+    (types Γ e_1 num)
+    (types Γ e_2 num)
+    --------------------
+    (types Γ (+ e_1 e_2) num)
+  rule app:
+    (types Γ e_1 (t_2 -> t_3))
+    (types Γ e_2 t_2)
+    --------------------
+    (types Γ (e_1 e_2) t_3)
+
+module main:
+  def prog = term(((λ (f) (f (+ 1 2))) (λ (y) (if0 y 10 (+ y 100)))))
+  println("program:  " ++ term_string(prog))
+  println("is an e?  " ++ to_string(redex_match(Lam, e, prog)))
+  println("one step: " ++ term_string(step(red, prog)[0]))
+  println("value:    " ++ term_string(normal_forms(red, prog)[0]))
+  println("type of (+ 1 2): "
+            ++ term_string(judgment_holds((types () (+ 1 2) t), t)[0]))

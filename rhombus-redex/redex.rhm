@@ -1,0 +1,891 @@
+#lang rhombus/static/and_meta
+
+// A Rhombus front end for PLT Redex.
+//
+// Every form here is a thin macro that rewrites shrubbery notation into
+// the corresponding Racket Redex form (`define-language`,
+// `reduction-relation`, `define-metafunction`, `define-judgment-form`,
+// `term`, ...). Nothing is reimplemented: the values you get back are
+// ordinary Redex languages, reduction relations, and S-expression terms,
+// so they interoperate with Racket Redex code and tools.
+
+import:
+  "private/shim.rkt" as rdx:
+    expose:
+      // Redex binds these names, and recognizes them by binding, so the
+      // generated code must refer to them from this module's scope.
+      #{define-language}
+      #{define-extended-language}
+      #{reduction-relation}
+      #{extend-reduction-relation}
+      #{define-metafunction}
+      #{define-judgment-form}
+      #{judgment-holds}
+      #{build-derivations}
+      #{judgment-form->rule-names}
+      #{redex-rule-matcher}
+      #{redex-register-judgment}
+      #{redex-search}
+      #{redex-term}
+      #{redex-match?}
+      #{test-->>}
+      #{test-->}
+      #{test-equal}
+      #{test-judgment-holds}
+      #{-->}
+      #{::=}
+      #{in-hole}
+      #{mf-apply}
+      hole
+      substitute
+      fresh
+      I
+      O
+      unquote
+      #{rhombus-escape}
+
+export:
+  language
+  reduction
+  metafunction
+  judgment
+  term
+  redex_match
+  judgment_holds
+  Derivation
+  Attempt
+  test_reduces
+  test_step
+  test_equal
+  test_judgment
+  test_results
+  step
+  step_named
+  normal_forms
+  term_string
+  print_term
+
+meta:
+  // Names that Redex leaves unbound and recognizes as literals. Giving
+  // them no lexical context keeps them unbound even if the user's module
+  // (or Rhombus itself) binds the same name.
+  fun bare(name :: String) :: Syntax:
+    Syntax.make_id(name)
+
+  // Rhombus identifiers cannot contain `-`, so the hyphenated Redex
+  // keywords get underscore spellings. The underscore spellings are
+  // translated before Redex sees them (Redex would otherwise read
+  // `in_hole` as nonterminal `in` with subscript `hole`).
+  def aliases :: Map:
+    { #'hole: 'hole',
+      #'in_hole: '#{in-hole}',
+      #'substitute: 'substitute',
+      #'mf_apply: '#{mf-apply}',
+      #'hide_hole: bare("hide-hole"),
+      #'side_condition: bare("side-condition"),
+      #'variable_except: bare("variable-except"),
+      #'variable_prefix: bare("variable-prefix"),
+      #'variable_not_otherwise_mentioned: bare("variable-not-otherwise-mentioned"),
+      #'variable_not_in: bare("variable-not-in") }
+
+  fun alias(id :: Syntax) :: Syntax:
+    let replacement = aliases.get(Syntax.unwrap(id), #false)
+    if replacement
+    | Syntax.relocate(replacement, id)
+    | in_space(id)
+
+  // See `in-judgment-space` in "private/shim.rkt"
+  fun in_space(id :: Syntax) :: Syntax:
+    rdx.#{in-judgment-space}(id)
+
+  // Embeds a Rhombus expression (a group) in generated Redex code. The
+  // identifier carries the expression's lexical context past Redex; see
+  // `rhombus-escape` in "private/shim.rkt".
+  fun esc(e :: Syntax):
+    let '$first $_ ...' = e
+    ['#{rhombus-escape}', Syntax.make_id("ctx", first), '($e)']
+
+  fun op_name(t :: Syntax) :: maybe(String):
+    match t
+    | '$(o :: Operator)': to_string(Syntax.unwrap_op(o))
+    | ~else: #false
+
+  fun is_op(t :: Syntax, name :: String) :: Boolean:
+    op_name(t) == name
+
+  fun is_dashes(t :: Syntax) :: Boolean:
+    let n = op_name(t)
+    n && (n!!.length() >= 3) && (n!!.replace("-", "", ~all: #true) == "")
+
+  fun group_terms(g :: Syntax) :: List:
+    match g
+    | '$t ...': [t, ...]
+
+  // `~refers_to` ==> `#:refers-to`
+  fun conv_keyword(k :: Syntax) :: Syntax:
+    let name = to_string(Syntax.unwrap(k)).replace("_", "-", ~all: #true)
+    Syntax.relocate(Syntax.make(Keyword.from_string(name)), k)
+
+  // ---- shrubbery notation ==> S-expression terms ----
+  //
+  // A group is a flat sequence of items, and a group with more than one
+  // item is a list. On top of that S-expression core:
+  //
+  //   (a b c)          list of the group's items (S-expression style)
+  //   (a, b + c)       list with one element per comma-separated group
+  //   [a, b + c]       same; brackets always mean one element per group
+  //   f(a, b + c)      `(f a (b + c))`: parens touching the previous term
+  //                    are arguments, one per group
+  //   E[e]             `(in-hole E e)`: brackets touching the previous term
+  //   head: g; ...     a block appends one element per group
+  //   head | g | ...   each alternative appends one element
+  //   $expr            escape to Rhombus (templates only)
+  //
+  // "Touching" means no whitespace, so `f(x)` is a call while `(f (x))` is
+  // still the two-element list it is in Racket.
+
+  // `[tag, group, ...]` for parens, brackets, blocks, and alternatives
+  fun compound(t :: Syntax) :: maybe(List):
+    let v = Syntax.unwrap(t)
+    if v is_a List | v | #false
+
+  fun tag(t :: Syntax):
+    let c = compound(t)
+    let name = c && Syntax.unwrap(c!![0])
+    // an operator unwraps to a list too, but it is an atom here
+    name != #'op && name
+
+  fun groups_of(t :: Syntax) :: List:
+    compound(t)!!.drop(1)
+
+  fun start_pos(t :: Syntax):
+    let s = Syntax.srcloc(t)
+    s && Srcloc.position(s!!)
+
+  fun end_pos(t :: Syntax):
+    let s = Syntax.srcloc(t)
+    let p = s && Srcloc.position(s!!)
+    let n = s && Srcloc.span(s!!)
+    p && n && (p!! + n!!)
+
+  // Is `t` written immediately after `prev`, with no space between?
+  fun touches(prev :: Syntax, t :: Syntax) :: Boolean:
+    let e = end_pos(prev)
+    (e && e == start_pos(t)) || #false
+
+  fun is_keyword(t :: Syntax) :: Boolean:
+    match t
+    | '$(_ :: Keyword)': #true
+    | ~else: #false
+
+  // A converted group as a single term
+  fun elem(items :: List, where_stx :: Syntax):
+    match items
+    | []: syntax_meta.error("expected a term", where_stx)
+    | [v]: v
+    | ~else: items
+
+  // The elements a group contributes to an enclosing list. Normally one,
+  // but trailing `~keyword term ...` annotations (`e ~refers_to x` in a
+  // binding form) attach to the enclosing list rather than to the element.
+  fun conv_elems(g :: Syntax, tmpl :: Boolean) :: List:
+    let ts = group_terms(g)
+    let k:
+      for any (t in ts, i in 0 ..):
+        i > 0 && is_keyword(t) && i
+    if k
+    | [elem(conv_terms(ts.take(k), tmpl), g), & conv_terms(ts.drop(k), tmpl)]
+    | [elem(conv_terms(ts, tmpl), g)]
+
+  fun per_group(groups :: List, tmpl :: Boolean) :: List:
+    for values(acc :~ List = []) (g in groups):
+      acc ++ conv_elems(g, tmpl)
+
+  fun conv_term(t :: Syntax, tmpl :: Boolean):
+    match tag(t)
+    | #'parens:
+        match groups_of(t)
+        | [g]: conv_terms(group_terms(g), tmpl)
+        | groups: per_group(groups, tmpl)
+    | #'brackets:
+        per_group(groups_of(t), tmpl)
+    | #false:
+        match t
+        | '$(id :: Identifier)': alias(id)
+        | '$(k :: Keyword)': conv_keyword(k)
+        | '$(o :: Operator)':
+            let name = to_string(Syntax.unwrap_op(o))
+            if name == "..."
+            | Syntax.relocate(rdx.#{racket-ellipsis}, o)
+            | in_space(Syntax.relocate(Syntax.make_id(name, o), o))
+        | ~else: t
+    | ~else:
+        syntax_meta.error("not allowed in a term", t)
+
+  // Arguments and plugs written directly after a term
+  fun postfix(v, prev :: Syntax, rest :: List, tmpl :: Boolean) :: List:
+    match rest
+    | []: [v]
+    | [b, & more]:
+        cond
+        | tag(b) == #'parens && touches(prev, b):
+            postfix([v, & per_group(groups_of(b), tmpl)], b, more, tmpl)
+        | tag(b) == #'brackets && touches(prev, b):
+            match groups_of(b)
+            | [g]: postfix(['#{in-hole}', v, conv_one(g, tmpl)], b, more, tmpl)
+            | ~else: syntax_meta.error("expected a single term to plug into the context", b)
+        | ~else:
+            List.cons(v, conv_terms(rest, tmpl))
+
+  // Converts a sequence of shrubbery terms to a sequence of Redex
+  // patterns (`tmpl` false) or term templates (`tmpl` true).
+  fun conv_terms(ts :: List, tmpl :: Boolean) :: List:
+    match ts
+    | []: []
+    | [t, & rest]:
+        cond
+        | tag(t) == #'block:
+            per_group(groups_of(t), tmpl) ++ conv_terms(rest, tmpl)
+        | tag(t) == #'alts:
+            (for List (alt :~ Syntax in groups_of(t)):
+               elem(per_group(groups_of(alt), tmpl), alt))
+              ++ conv_terms(rest, tmpl)
+        | is_op(t, "$"):
+            unless tmpl
+            | syntax_meta.error("`$` escapes are allowed only in term templates, not patterns", t)
+            match rest
+            | []: syntax_meta.error("expected an expression after `$`", t)
+            | [e, & more]:
+                postfix(['unquote', esc(e)], e, more, tmpl)
+        | ~else:
+            postfix(conv_term(t, tmpl), t, rest, tmpl)
+
+  // A sequence of terms as one term: a lone item is itself, and several
+  // items form a list
+  fun one_of(ts :: List, tmpl :: Boolean, where_stx :: Syntax):
+    elem(conv_terms(ts, tmpl), where_stx)
+
+  fun conv_one(g :: Syntax, tmpl :: Boolean):
+    one_of(group_terms(g), tmpl, g)
+
+  // Splits a group's terms at the first top-level use of operator `name`
+  fun split_at(g :: Syntax, name :: String) :: values(List, List):
+    let ts = group_terms(g)
+    recur loop(before :~ List = [], after :~ List = ts):
+      match after
+      | []:
+          // `fun (x): e --> e` reads as `fun (x): (e --> e)`
+          let swallowed = ts.length() > 0 && (tag(ts.last) == #'block || tag(ts.last) == #'alts)
+          syntax_meta.error("expected `" ++ name ++ "`"
+                              ++ (if swallowed
+                                  | "; a block or `|` alternative extends to the end of the line, so wrap the left-hand side in parentheses"
+                                  | ""),
+                            g)
+      | [t, & rest]:
+          if is_op(t, name)
+          | values(before, rest)
+          | loop(before.add(t), rest)
+
+  // Side clauses shared by rules, metafunction cases, and premises.
+  // `as_term` is true where Redex expects a term rather than an expression.
+  fun conv_extra(x :: Syntax, as_term :: Boolean):
+    match x
+    | '~when: $(e :: Group)':
+        if as_term
+        | [bare("side-condition"), ['unquote', esc(e)]]
+        | [bare("side-condition"), esc(e)]
+    | '~where $pat ...: $(tm :: Group)':
+        [bare("where"), one_of([pat, ...], #false, x), conv_one(tm, #true)]
+    | '~fresh: $(id :: Identifier) ...':
+        ['fresh', in_space(id), ...]
+    | ~else:
+        syntax_meta.error("expected `~when: expr`, `~where pattern: term`, or `~fresh: id ...`", x)
+
+  fun is_extra(x :: Syntax) :: Boolean:
+    match x
+    | '$(_ :: Keyword) $_ ...': #true
+    | ~else: #false
+
+  fun rule_name(names :: List, where_stx :: Syntax) :: List:
+    match names
+    | []: []
+    | [n]:
+        match n
+        | '$(id :: Identifier)': [Syntax.make(to_string(id))]
+        | '$(s :: String)': [s]
+        | ~else: syntax_meta.error("expected an identifier or string as the rule name", n)
+    | ~else: syntax_meta.error("expected a single rule name", where_stx)
+
+  fun conv_rule(names :: List, step :: Syntax, extras :: List):
+    let (lhs, rhs) = split_at(step, "-->")
+    ['#{-->}',
+     one_of(lhs, #false, step),
+     one_of(rhs, #true, step),
+     & rule_name(names, step),
+     & (for List (x in extras): conv_extra(x, #false))]
+
+  fun conv_case(eqn :: Syntax, extras :: List):
+    let (lhs, rhs) = split_at(eqn, "=")
+    [one_of(lhs, #false, eqn),
+     one_of(rhs, #true, eqn),
+     & (for List (x in extras): conv_extra(x, #false))]
+
+  fun conv_premise(line :: Syntax) :: List:
+    if is_extra(line)
+    | [conv_extra(line, #true)]
+    | let ts = group_terms(line)
+      // `(j term ...) ...` repeats a premise
+      if ts.length() > 1 && is_op(ts.last, "...")
+      | [one_of(ts.drop_last(1), #true, line), conv_term(ts.last, #true)]
+      | [conv_one(line, #true)]
+
+  // Returns `[rule, name, conclusion]`: the Redex rule, its name as a
+  // zero- or one-element list, and its conclusion pattern
+  fun conv_inference(names :: List, lines :: List, where_stx :: Syntax) :: List:
+    recur loop(premises :~ List = [], rest :~ List = lines):
+      match rest
+      | []:
+          // no dashes: the rule is an axiom, and its only line is the conclusion
+          match lines
+          | [concl]:
+              let c = conv_one(concl, #false)
+              let n = rule_name(names, where_stx)
+              [[c, & n], n, c]
+          | ~else:
+              syntax_meta.error("expected premises, a line of dashes, and a conclusion", where_stx)
+      | [line, & more]:
+          match line
+          | '$d' when is_dashes(d):
+              match more
+              | [concl]:
+                  let c = conv_one(concl, #false)
+                  let n = rule_name(names, where_stx)
+                  [[& premises, d_to_id(d), & n, c], n, c]
+              | ~else:
+                  syntax_meta.error("expected exactly one conclusion after the dashes", where_stx)
+          | ~else:
+              loop(premises ++ conv_premise(line), more)
+
+  fun d_to_id(d :: Syntax) :: Syntax:
+    Syntax.make_id(op_name(d)!!)
+
+  // Run-time information about one rule: see `redex-rule-matcher` in
+  // "private/shim.rkt". The judgment's name in the conclusion is replaced
+  // by `_`, and so are the outputs in the inputs-only pattern.
+  fun rule_matcher(lang :: Syntax, parts :: List, modes :: List) :: List:
+    match parts
+    | [_, n :: List, [_, & args]]:
+        if args.length() == modes.length()
+        | let name:
+            match n
+            | [str]: str
+            | ~else: '#false'
+          let inputs:
+            for List (a in args, m in modes):
+              if m == #'I | a | bare("_")
+          [expr_meta.pack_s_exp(['#{redex-rule-matcher}', lang, name,
+                                 [bare("_"), & args],
+                                 [bare("_"), & inputs]])]
+        | []
+    | ~else: []
+
+  // The term `(j arg ...)` for a use of judgment `j`. Either every
+  // position is given, or only the inputs are, in which case each output
+  // is the pattern `any_N`. Returns the term and the output patterns.
+  fun judgment_query(form :: Syntax, modes :: List, args :: List, where_stx :: Syntax,
+                     ~inputs_only: inputs_only = #false) :: values(List, List):
+    let n_in = (for values(n = 0) (m in modes): if m == #'I | n + 1 | n)
+    let outs :: List:
+      for List (m in modes, i in 1 ..):
+        skip_when m == #'I
+        Syntax.make_id("any_" +& i)
+    cond
+    | args.length() == n_in:
+        let (items, _, _):
+          for values(items :~ List = [], rest :~ List = args, outs_left :~ List = outs) (m in modes):
+            if m == #'I
+            | values(items.add(conv_one(rest[0], #true)), rest.drop(1), outs_left)
+            | values(items.add(outs_left[0]), rest, outs_left.drop(1))
+        values([form, & items], outs)
+    | args.length() == modes.length() && !inputs_only:
+        values([form, & (for List (a in args): conv_one(a, #true))], [])
+    | ~else:
+        syntax_meta.error("expected " +& n_in +& " input" +& (if n_in == 1 | "" | "s")
+                            +& (if inputs_only
+                                | ""
+                                | ", or all " +& modes.length() +& " positions"),
+                          where_stx)
+
+  // Expands a use of a judgment's name as a Rhombus expression. `tail` is
+  // everything after the name.
+  fun judgment_dispatch(form :: Syntax, matchers :: Syntax, mode_stx :: Syntax,
+                        self :: Syntax, tail :: Syntax) :: values(Syntax, Syntax):
+    let modes:
+      for List (m in group_terms(mode_stx)): Syntax.unwrap(m)
+    match tail
+    | '. rules $rest ...':
+        values('(rule_names($(expr_meta.pack_s_exp(['#{judgment-form->rule-names}', form]))))',
+               '$rest ...')
+    | '. holds ($(arg :: Group), ...) $rest ...':
+        let (q, _) = judgment_query(form, modes, [arg, ...], self)
+        values('($(expr_meta.pack_s_exp(['#{judgment-holds}', q])))', '$rest ...')
+    | '. solve ($(arg :: Group), ...) $rest ...':
+        let (q, outs) = judgment_query(form, modes, [arg, ...], self, ~inputs_only: #true)
+        let tmpl:
+          match outs
+          | [o]: o
+          | ~else: outs
+        values('(solutions($(expr_meta.pack_s_exp(['#{judgment-holds}', q, tmpl])),
+                           $(outs.length())))',
+               '$rest ...')
+    | '. derive ($(arg :: Group), ...) $rest ...':
+        let (q, _) = judgment_query(form, modes, [arg, ...], self)
+        values('(derivations($(expr_meta.pack_s_exp(['#{build-derivations}', q])), $matchers))',
+               '$rest ...')
+    | '. explain ($(arg :: Group), ...) $rest ...':
+        let (q, _) = judgment_query(form, modes, [arg, ...], self)
+        values('(explain(fun (): derivations($(expr_meta.pack_s_exp(['#{build-derivations}', q])),
+                                             $matchers),
+                         fun (): search($(expr_meta.pack_s_exp(['#{redex-search}',
+                                                                ['#{judgment-holds}', q]])))))',
+               '$rest ...')
+    | '. trace ($(arg :: Group), ...) $rest ...':
+        let (q, _) = judgment_query(form, modes, [arg, ...], self)
+        values('(search($(expr_meta.pack_s_exp(['#{redex-search}', ['#{judgment-holds}', q]]))))',
+               '$rest ...')
+    | '. $(other :: Identifier) $_ ...':
+        syntax_meta.error("unknown judgment operation; expected `holds`, `solve`, `derive`, `explain`, `trace`, or `rules`",
+                          other)
+    | '($(arg :: Group), ...) $rest ...':
+        let (q, _) = judgment_query(form, modes, [arg, ...], self)
+        values('($(expr_meta.pack_s_exp(['#{judgment-holds}', q])))', '$rest ...')
+    | ~else:
+        syntax_meta.error("a judgment must be called, as in `j(term, ...)`, or queried with `j.solve(...)`, `j.derive(...)`, `j.explain(...)`, `j.trace(...)`, or `j.rules`",
+                          self)
+
+  fun mode_id(m :: Syntax) :: Syntax:
+    match m
+    | 'I': 'I'
+    | 'O': 'O'
+    | ~else: syntax_meta.error("expected `I` or `O`", m)
+
+// language Name:
+//   ~extends: Parent              (optional)
+//   nt ...: pattern ...           (one or more alternatives per line)
+//           pattern ...
+//   ~binding_forms:               (optional)
+//     (λ (x) e ~refers_to x)
+defn.macro 'language $(name :: Identifier):
+              $clause
+              ...':
+  let mutable parent = #false
+  let mutable prods :~ List = []
+  let mutable bindings :~ List = []
+  for (c in [clause, ...]):
+    match c
+    | '~extends: $(p :: Identifier)':
+        parent := p
+    | '~binding_forms:
+         $bf
+         ...':
+        bindings := ['~#{binding-forms}', & List.append(conv_elems(bf, #false), ...)]
+    | '$(nt :: Identifier) ...:
+         $rhs
+         ...':
+        prods := prods.add([nt, ..., '#{::=}',
+                            & List.append(conv_elems(rhs, #false), ...)])
+    | ~else:
+        syntax_meta.error("expected `nonterminal ...: pattern ...`, `~extends: lang`, or `~binding_forms:`", c)
+  let head:
+    if parent
+    | ['#{define-extended-language}', name, parent]
+    | ['#{define-language}', name]
+  '$(defn_meta.pack_s_exp([& head, & prods, & bindings]))'
+
+// reduction name(Lang):
+//   ~domain: pattern              (optional)
+//   ~extends: other_relation      (optional)
+//   lhs --> rhs                   (anonymous rule)
+//   rule name:
+//     lhs --> rhs
+//     ~when: rhombus_expr
+//     ~where pattern: term
+//     ~fresh: x ...
+defn.macro 'reduction $(name :: Identifier)($(lang :: Identifier)):
+              $clause
+              ...':
+  let mutable base = #false
+  let mutable opts :~ List = []
+  let mutable rules :~ List = []
+  for (c in [clause, ...]):
+    match c
+    | '~domain: $(g :: Group)':
+        opts := opts ++ ['~domain', conv_one(g, #false)]
+    | '~extends: $(g :: Group)':
+        base := esc(g)
+    | 'rule $n ...:
+         $step
+         $extra
+         ...':
+        rules := rules.add(conv_rule([n, ...], step, [extra, ...]))
+    | ~else:
+        rules := rules.add(conv_rule([], c, []))
+  let head:
+    if base
+    | ['#{extend-reduction-relation}', base, lang]
+    | ['#{reduction-relation}', lang]
+  'def $name = $(expr_meta.pack_s_exp([& head, & opts, & rules]))'
+
+// metafunction name(Lang):
+//   ~contract: pattern ... -> pattern     (optional)
+//   (name pattern ...) = term             (simple case)
+//   case:
+//     (name pattern ...) = term
+//     ~when: rhombus_expr
+//     ~where pattern: term
+defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
+              $clause
+              ...':
+  let mutable contract :~ List = []
+  let mutable cases :~ List = []
+  for (c in [clause, ...]):
+    match c
+    | '~contract: $(g :: Group)':
+        contract := [name, bare(":"), & conv_terms(group_terms(g), #false)]
+    | 'case:
+         $eqn
+         $extra
+         ...':
+        cases := cases.add(conv_case(eqn, [extra, ...]))
+    | ~else:
+        cases := cases.add(conv_case(c, []))
+  '$(defn_meta.pack_s_exp(['#{define-metafunction}', lang, & contract, & cases]))'
+
+// judgment name(Lang):
+//   ~mode: I I O
+//   ~contract: pattern ...        (optional)
+//   rule name:
+//     premise
+//     ...
+//     ---------------
+//     conclusion
+// A premise is a judgment use such as `(types Γ e t)`, `~when: expr`, or
+// `~where pattern: term`. A rule with no dashes is an axiom.
+defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
+              $clause
+              ...':
+  let form = in_space(name)
+  let mutable mode = #false
+  let mutable opts :~ List = []
+  let mutable rules :~ List = []
+  let mutable all_parts :~ List = []
+  fun add_rule(parts :~ List):
+    rules := rules.add(parts[0])
+    all_parts := all_parts.add(parts)
+  for (c in [clause, ...]):
+    match c
+    | '~mode: $m ...':
+        mode := '$m ...'
+        opts := opts ++ ['~mode', [form, mode_id(m), ...]]
+    | '~contract: $(g :: Group)':
+        opts := opts ++ ['~contract', [form, & conv_terms(group_terms(g), #false)]]
+    | 'rule $n ...:
+         $line
+         ...':
+        add_rule(conv_inference([n, ...], [line, ...], c))
+    | ~else:
+        add_rule(conv_inference([], [c], c))
+  unless mode
+  | syntax_meta.error("expected a `~mode: I ... O ...` clause", name)
+  let modes:
+    for List (m in group_terms(mode)): Syntax.unwrap(m)
+  let matchers:
+    for values(ms :~ List = []) (parts in all_parts):
+      ms ++ rule_matcher(lang, parts, modes)
+  // The Redex judgment form is bound in the judgment space. In the
+  // expression space, the same name answers queries: `name(term, ...)`,
+  // `name.solve(...)`, `name.derive(...)`, `name.explain(...)`, `name.trace(...)`,
+  // `name.rules`.
+  '«
+     $(defn_meta.pack_s_exp(['#{define-judgment-form}', lang, & opts, & rules]))
+     def rule_matchers :: List:
+       PairList.to_list($(expr_meta.pack_s_exp(['#{redex-register-judgment}', name, & matchers])))
+     expr.macro '$name $('$')tail $('...')':
+       ~all_stx: stx
+       judgment_dispatch('$form', 'rule_matchers', '$mode', stx, '$('$')tail $('...')')
+   »'
+
+// term(template): builds an S-expression term; `$expr` escapes to Rhombus
+expr.macro 'term($(g :: Group))':
+  '$(expr_meta.pack_s_exp(['#{redex-term}', conv_one(g, #true)]))'
+
+// redex_match(Lang, pattern, expr): does the value of `expr` match?
+expr.macro 'redex_match($(lang :: Identifier), $(pat :: Group), $(e :: Group))':
+  '$(expr_meta.pack_s_exp(['#{redex-match?}', lang, conv_one(pat, #false),
+                           esc(e)]))'
+
+// judgment_holds((name term ...)): boolean
+// judgment_holds((name term ...), template): list of instantiated templates
+expr.macro
+| 'judgment_holds($(j :: Group))':
+    '$(expr_meta.pack_s_exp(['#{judgment-holds}', conv_one(j, #true)]))'
+| 'judgment_holds($(j :: Group), $(tmpl :: Group))':
+    'PairList.to_list($(expr_meta.pack_s_exp(['#{judgment-holds}', conv_one(j, #true),
+                                              conv_one(tmpl, #true)])))'
+
+// test_reduces(rel, from, to): `from` reduces in zero or more steps to exactly `to`
+expr.macro 'test_reduces($(rel :: Group), $(from :: Group), $(to :: Group))':
+  '$(expr_meta.pack_s_exp(['#{test-->>}', esc(rel),
+                           ['#{redex-term}', conv_one(from, #true)],
+                           ['#{redex-term}', conv_one(to, #true)]]))'
+
+// test_step(rel, from, to, ...): `from` reduces in one step to exactly the `to`s
+expr.macro 'test_step($(rel :: Group), $(from :: Group), $(to :: Group), ...)':
+  '$(expr_meta.pack_s_exp(['#{test-->}', esc(rel),
+                           ['#{redex-term}', conv_one(from, #true)],
+                           ['#{redex-term}', conv_one(to, #true)], ...]))'
+
+// test_equal(expr, expr): both sides are Rhombus expressions
+expr.macro 'test_equal($(a :: Group), $(b :: Group))':
+  '$(expr_meta.pack_s_exp(['#{test-equal}', esc(a), esc(b)]))'
+
+// test_judgment((name term ...))
+expr.macro 'test_judgment($(j :: Group))':
+  '$(expr_meta.pack_s_exp(['#{test-judgment-holds}', conv_one(j, #true)]))'
+
+// Prints a summary of the tests run so far
+fun test_results():
+  rdx.#{redex-test-results}()
+
+// All terms reachable from `t` in one step
+fun step(rel, t) :: List:
+  PairList.to_list(rdx.#{redex-step}(rel, t))
+
+// Like `step`, but each result is `[rule_name, term]`
+fun step_named(rel, t) :: List.of(List):
+  for List (p in PairList.to_list(rdx.#{redex-step/names}(rel, t))):
+    PairList.to_list(p)
+
+// All irreducible terms reachable from `t` in zero or more steps
+fun normal_forms(rel, t) :: List:
+  PairList.to_list(rdx.#{redex-step*}(rel, t))
+
+// A term in S-expression notation
+fun term_string(t) :: String:
+  rdx.#{term->string}(t)
+
+fun print_term(t):
+  println(rdx.#{term-pretty-string}(t))
+
+// ---- derivations ----
+
+// One rule application: the conclusion it proves, the rule's name, the
+// sub-derivations for its premises, and what the rule's variables stood
+// for, as `[name, term]` pairs taken from the conclusion.
+class Derivation(conclusion,
+                 rule :: maybe(String),
+                 premises :: List.of(Derivation),
+                 bindings :: List.of(List)):
+  // The derivation as a stack of frames, outermost first, one per rule
+  // application and indented by depth. A frame lists the rule's variable
+  // bindings, leaving out any that are unchanged from the frame above.
+  method stack_string() :: String:
+    let frames = stack_frames(this, 0, {})
+    let width:
+      for values(w = 0) (f in frames):
+        math.max(w, (f[0] :~ String).length())
+    let rule_width:
+      for values(w = 0) (f in frames):
+        math.max(w, (f[1] :~ String).length())
+    String.join(
+      for List (f in frames):
+        trim_right(pad(f[0], width + 2) +& pad(f[1], rule_width + 2) +& f[2]),
+      "\n"
+    )
+
+  method print_stack():
+    println(stack_string())
+
+fun pad(s :: String, n :: Int) :: String:
+  rdx.#{pad-right}(s, n)
+
+fun trim_right(s :: String) :: String:
+  rdx.#{trim-right}(s)
+
+fun stack_frames(d :: Derivation, depth :: Int, outer :: Map) :: List.of(List):
+  let shown:
+    for List (b in d.bindings):
+      skip_when outer.get(b[0], #false) == [b[1]]
+      b[0] +& " = " +& term_string(b[1])
+  let inner:
+    for values(m :~ Map = outer) (b in d.bindings):
+      m ++ { b[0]: [b[1]] }
+  let frame = [pad("", depth * 2) +& term_string(d.conclusion),
+               d.rule || "",
+               String.join(shown, ", ")]
+  for values(frames :~ List.of(List) = [frame]) (p in d.premises):
+    frames ++ stack_frames(p, depth + 1, inner)
+
+// The rules of the judgment that `t` is a use of, if it is registered
+fun matchers_of(t, default :: List) :: List:
+  let found:
+    match t
+    | PairList[head :: Symbol, & _]: rdx.#{registered-matchers}(head)
+    | ~else: #false
+  if found | PairList.to_list(found) | default
+
+fun derivation(d, matchers :: List) :: Derivation:
+  let name = rdx.#{derivation-rule-name}(d)
+  let conclusion = rdx.#{derivation-term}(d)
+  let bindings :: List:
+    for values(found :~ List = []) (m in matchers_of(conclusion, matchers)):
+      final_when found != []
+      if rdx.#{matcher-name}(m) == name
+      | for List (b in PairList.to_list(rdx.#{matcher-bindings}(m, conclusion))):
+          PairList.to_list(b)
+      | found
+  Derivation(conclusion,
+             name,
+             for List (sub in PairList.to_list(rdx.#{derivation-subs}(d))):
+               derivation(sub, matchers),
+             bindings)
+
+fun derivations(ds, matchers :: List) :: List.of(Derivation):
+  for List (d in PairList.to_list(ds)):
+    derivation(d, matchers)
+
+// ---- search traces ----
+
+// One call made while searching for a derivation, successful or not.
+//
+//   call      the call, with `_` at a judgment's output positions
+//   judgment  true for a judgment, false for a metafunction
+//   results   the conclusions (or value) the call produced; empty if a
+//             judgment failed, and #false if the call raised an exception
+//   attempts  the calls made while trying to answer this one
+//   rules     for a judgment: the rules whose conclusion matches the inputs
+//   error     on the outermost attempt only: the exception message, if any
+class Attempt(call,
+              judgment :: Boolean,
+              results :: maybe(List),
+              attempts :: List.of(Attempt),
+              rules :: List.of(String),
+              error :: maybe(String)):
+  method holds() :: Boolean:
+    match results
+    | [_, & _]: #true
+    | ~else: #false
+
+  // A judgment call that failed although none of its own subcalls did:
+  // the place the search could go no further
+  method stuck() :: Boolean:
+    judgment
+      && results == []
+      && (for all (a in attempts): !(a.judgment && !a.holds()))
+
+  // Every stuck attempt at or below this one
+  method stuck_points() :: List.of(Attempt):
+    for values(found :~ List.of(Attempt) = (if stuck() | [this] | [])) (a in attempts):
+      found ++ a.stuck_points()
+
+  // The search as a stack of frames, like `Derivation.stack_string`, but
+  // including the calls that failed
+  method stack_string() :: String:
+    let frames = attempt_frames(this, 0)
+    let width:
+      for values(w = 0) (f in frames):
+        math.max(w, (f[0] :~ String).length())
+    String.join(
+      for List (f in frames):
+        trim_right(pad(f[0], width + 2) +& pad(f[1], 7) +& f[2]),
+      "\n"
+    )
+
+  method print_stack():
+    println(stack_string())
+    when error
+    | println("error: " +& error)
+
+// The parts of a judgment's result that answer the `_`s in its call
+fun outputs_of(call, result) :: String:
+  match [call, result]
+  | [PairList[c, ...], PairList[r, ...]]:
+      String.join(
+        for List (c in [c, ...], r in [r, ...]):
+          skip_when c != #'_
+          term_string(r),
+        " "
+      )
+  | ~else: term_string(result)
+
+fun attempt_frames(a :: Attempt, depth :: Int) :: List.of(List):
+  let (status, detail):
+    cond
+    | !a.results: values("raises", "")
+    | !a.judgment: values("=", String.join(for List (r in a.results!!): term_string(r), " | "))
+    | a.holds():
+        values("holds", String.join(for List (r in a.results!!): outputs_of(a.call, r), " | "))
+    | ~else:
+        values("fails",
+               (if a.rules == []
+                | "no rule matches"
+                | "rules that match: " +& String.join(a.rules, ", "))
+                 +& (if a.stuck() | "  <- stuck here" | ""))
+  let frame = [pad("", depth * 2) +& term_string(a.call), status, detail]
+  for values(frames :~ List.of(List) = [frame]) (sub in a.attempts):
+    frames ++ attempt_frames(sub, depth + 1)
+
+fun attempt(n, error :: maybe(String)) :: Attempt:
+  let PairList[name, call, results, children] = n
+  let matchers = rdx.#{registered-matchers}(name)
+  Attempt(call,
+          matchers && #true,
+          cond
+          | !results: #false
+          // a judgment returns one value: the list of conclusions it reached
+          | matchers: PairList.to_list(PairList.first(results))
+          | ~else: PairList.to_list(results),
+          for List (c in PairList.to_list(children)):
+            attempt(c, #false),
+          if matchers
+          | for List (m in PairList.to_list(matchers)):
+              skip_when !rdx.#{matcher-applies?}(m, call)
+              rdx.#{matcher-name}(m) || "(unnamed)"
+          | [],
+          error)
+
+fun search(captured) :: Attempt:
+  let PairList[roots, error] = captured
+  match PairList.to_list(roots)
+  | [root, & _]: attempt(root, error)
+  | ~else: Attempt(#false, #false, #false, [], [], error || "nothing was searched")
+
+fun explain(derive :: () -> List.of(Derivation), trace :: () -> Attempt):
+  let ds :: List.of(Derivation):
+    try:
+      derive()
+      ~catch _ :: Exn.Fail: []
+  match ds
+  | []:
+      let found = trace()
+      println(cond
+              | found.error: "no derivation: the search raised an error"
+              | found.holds(): "no derivation: the judgment holds, but not with the outputs asked for"
+              | ~else: "no derivation; the search:")
+      found.print_stack()
+  | ~else:
+      for (d in ds, i in 0 ..):
+        when i > 0 | println("")
+        d.print_stack()
+
+// `judgment-holds` with a template returns a list of results: one term per
+// result for a single output, or a list of terms for several
+fun solutions(results, n_outputs :: Int) :: List:
+  for List (r in PairList.to_list(results)):
+    if n_outputs == 1
+    | r
+    | PairList.to_list(r)
+
+fun rule_names(names) :: List.of(String):
+  for List (n in PairList.to_list(names)):
+    to_string(n)

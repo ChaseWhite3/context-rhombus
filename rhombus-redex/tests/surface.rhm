@@ -1,0 +1,188 @@
+#lang rhombus/static
+
+// Run with: racket tests/surface.rhm
+// Rhombus-style notation is sugar for S-expression terms; these tests pin
+// down the translation and exercise a model written with it.
+
+import:
+  "../redex.rhm" open
+  "../examples/lambda_surface.rhm" open
+
+// ---- the translation ----
+
+// a group of several items is a list
+test_equal(term(a + b), term((a + b)))
+test_equal(term(x), #'x)
+
+// parens touching the previous term are arguments, one per group
+test_equal(term(f(a, b)), term((f a b)))
+test_equal(term(f(a + b, c)), term((f (a + b) c)))
+test_equal(term(f()), term((f)))
+test_equal(term(f(a)(b)), term(((f a) b)))
+test_equal(term((f a)(b)), term(((f a) b)))
+// with a space, parens are an ordinary element, as in Racket
+test_equal(term_string(term((f (a) b))), "(f (a) b)")
+
+// commas and brackets: one element per group
+test_equal(term((a, b + c)), term((a (b + c))))
+test_equal(term([a, b + c]), term((a (b + c))))
+test_equal(term([a + b]), term(((a + b))))
+test_equal(term([]), term(()))
+test_equal(term([x: t, y: u]), term(((x t) (y u))))
+
+// blocks and alternatives append elements
+test_equal(term(fun (x): x + 1), term((fun (x) (x + 1))))
+test_equal(term(x: t), term((x t)))
+test_equal(term(begin:
+                  a
+                  f(b)),
+           term((begin a (f b))))
+test_equal(term(if0 a | b | c + d), term((if0 a b (c + d))))
+test_equal(term(match e | p_1: e_1 | p_2: e_2), term((match e (p_1 e_1) (p_2 e_2))))
+
+// escapes, plugs, and negative numbers
+test_equal(term(f($(1 + 2), -4)), term((f 3 -4)))
+test_equal(term_string(term(f(hole)[x + 1])), "(f (x + 1))")
+test_equal(term_string(term((a [b]))), "(a (b))")
+
+// ---- a model written in the notation ----
+
+test_equal(redex_match(Lam, e, term(fun (x): x(1))), #true)
+test_equal(redex_match(Lam, e, term(1 + 2 + 3)), #false)
+test_equal(redex_match(Lam, e, term((1 + 2) + 3)), #true)
+test_equal(redex_match(Lam, E[n_1 + n_2], term(if0 (1 + 2) | 3 | 4)), #true)
+// there is no operator precedence: a group is a flat sequence of items
+test_equal(term(if0 1 + 2 | 3 | 4), term((if0 1 + 2 3 4)))
+test_equal(redex_match(Lam, Γ, term([x: num, f: num -> num])), #true)
+test_equal(redex_match(Lam, [e, ...], term([1, 2 + 3, f(4)])), #true)
+
+test_step(red, 1 + 2, 3)
+test_step(red, (fun (x): x + x)(4), 4 + 4)
+test_step(red, if0 0 | 1 | 2, 1)
+test_step(red, if0 7 | 1 | 2, 2)
+test_reduces(red, (fun (f): f(1 + 2))(fun (y): if0 y | 10 | y + 100), 103)
+test_equal(step_named(red, term((1 + 2) + 3)), [["plus", term(3 + 3)]])
+
+// capture-avoiding substitution still comes from `~binding_forms`
+def avoided = step(red, term((fun (x): fun (y): x)(fun (z): y)))[0]
+test_equal(redex_match(Lam, fun (x_1): fun (z): y, avoided), #true)
+test_equal(avoided == term(fun (y): fun (z): y), #false)
+
+test_equal(term(add(2, 3)), 5)
+test_equal(term(lookup([x: num, y: num -> num], y)), term(num -> num))
+
+test_judgment(types([], 1 + 2, num))
+test_judgment(types([f: num -> num], f(1 + 2), num))
+test_equal(judgment_holds(types([], 1(2), t)), #false)
+test_equal(judgment_holds(types([x: num], x, t), t), [#'num])
+
+// a premise can still be repeated with `...`
+language Seq:
+  n: natural
+  s: [n, ...]
+
+judgment all_zero(Seq):
+  ~mode: I
+  rule all:
+    zero(n) ...
+    ------------------
+    all_zero([n, ...])
+
+judgment zero(Seq):
+  ~mode: I
+  rule z:
+    zero(0)
+
+test_equal(judgment_holds(all_zero([0, 0, 0])), #true)
+test_equal(judgment_holds(all_zero([0, 1])), #false)
+
+// ---- judgments as queries ----
+
+// the judgment's name is an expression: give every position, or only the
+// inputs to ask whether some output exists
+test_equal(types([], 1 + 2, num), #true)
+test_equal(types([], 1 + 2, num -> num), #false)
+test_equal(types([], 1 + 2), #true)
+test_equal(types([], 1(2)), #false)
+test_equal(types.holds([x: num], x), #true)
+test_equal(if types([], 1, num) | "ok" | "no", "ok")
+
+// `solve` takes the inputs and returns the outputs
+test_equal(types.solve([f: num -> num], f(1 + 2)), [#'num])
+test_equal(types.solve([], 1(2)), [])
+test_equal(types.rules, ["num", "var", "plus", "app"])
+
+judgment split(Seq):
+  ~mode: I O O
+  rule cut:
+    split([n_1, n_2, ...], n_1, [n_2, ...])
+
+test_equal(split.solve([1, 2, 3]), [[1, term([2, 3])]])
+test_equal(split([1, 2, 3], 1, [2, 3]), #true)
+
+// `derive` returns the proofs themselves
+def [proof] = types.derive([f: num -> num], f(1 + 2))
+test_equal(proof.rule, "app")
+test_equal(term_string(proof.conclusion), "(types ((f (num -> num))) (f (1 + 2)) num)")
+test_equal(for List (p in proof.premises): p.rule, ["var", "plus"])
+test_equal(for List (p in proof.premises[1].premises): term_string(p.conclusion),
+           ["(types ((f (num -> num))) 1 num)", "(types ((f (num -> num))) 2 num)"])
+test_equal(["e_2", term(1 + 2)] in proof.bindings, #true)
+test_equal(types.derive([], 1(2)), [])
+
+// the stack view: one frame per rule application, indented by depth, with
+// the bindings each rule introduced
+def stack = types.derive([], 1 + 2)[0].stack_string().split("\n")
+test_equal(stack.length(), 3)
+test_equal(stack[0].starts_with("(types () (1 + 2) num)  plus  "), #true)
+test_equal(stack[0].contains("e_1 = 1"), #true)
+test_equal(stack[1], "  (types () 1 num)      num   n = 1")
+// a binding unchanged from the enclosing frame is not repeated
+test_equal(stack[0].contains("Γ = ()"), #true)
+test_equal(stack[1].contains("Γ"), #false)
+
+// ---- search traces ----
+
+// `trace` records every judgment call made during the search, including
+// the ones that fail
+def ok = types.trace([f: num -> num], f(1))
+test_equal(ok.holds(), #true)
+test_equal(term_string(ok.call), "(types ((f (num -> num))) (f 1) _)")
+test_equal(for List (a in ok.attempts): a.holds(), [#true, #true])
+test_equal(ok.stuck_points(), [])
+test_equal(ok.stack_string().split("\n")[1],
+           "  (types ((f (num -> num))) f _)    holds  (num -> num)")
+
+// 2(3) is not well typed: `app` matches, its first premise holds, and the
+// result `num` is not a function type
+def bad = types.trace([], 1 + 2(3))
+test_equal(bad.holds(), #false)
+test_equal(bad.rules, ["plus"])
+test_equal(bad.stuck(), #false)
+test_equal(for List (a in bad.stuck_points()): term_string(a.call), ["(types () (2 3) _)"])
+test_equal(bad.stuck_points()[0].rules, ["app"])
+test_equal(bad.stack_string().split("\n"),
+           ["(types () (1 + (2 3)) _)  fails  rules that match: plus",
+            "  (types () 1 _)          holds  num",
+            "  (types () (2 3) _)      fails  rules that match: app  <- stuck here",
+            "    (types () 2 _)        holds  num"])
+
+// no rule has a conclusion that matches a `fun`
+def none = types.trace([], fun (x): x)
+test_equal(none.stuck(), #true)
+test_equal(none.rules, [])
+test_equal(none.stack_string(), "(types () (fun (x) x) _)  fails  no rule matches  <- stuck here")
+
+// an error during the search (here, an unbound variable in `lookup`) is
+// kept with the trace rather than lost
+def raised = types.trace([], 1 + y)
+test_equal(raised.results, #false)
+test_equal(raised.error, "lookup: no clauses matched for (lookup () y)")
+test_equal(for List (a in raised.attempts): a.results && #true, [#true, #false])
+
+// a trace follows calls into other judgments, with their own rules
+def zeros = all_zero.trace([0, 1])
+test_equal(for List (a in zeros.attempts): [term_string(a.call), a.holds(), a.rules],
+           [["(zero 0)", #true, ["z"]], ["(zero 1)", #false, []]])
+
+test_results()

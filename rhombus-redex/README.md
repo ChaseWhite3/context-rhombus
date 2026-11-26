@@ -1,0 +1,295 @@
+# rhombus-redex
+
+A Rhombus front end for [PLT Redex](https://docs.racket-lang.org/redex/).
+You write languages, reduction relations, metafunctions, and judgment forms
+in shrubbery notation; each form is a thin macro that expands into the
+corresponding Racket Redex form. Nothing in Redex is reimplemented.
+
+```
+#lang rhombus/static
+import: "redex.rhm" open
+
+language Lam:
+  e: x
+     v
+     e(e)
+     e + e
+  v: n
+     fun (x): e
+  n: number
+  x: variable_not_otherwise_mentioned
+  E: hole
+     E(e)
+     v(E)
+     E + e
+     v + E
+  ~binding_forms:
+    fun (x): e ~refers_to x
+
+reduction red(Lam):
+  rule beta_v:
+    E[(fun (x): e)(v)] --> E[substitute(e, x, v)]
+  rule plus:
+    E[n_1 + n_2] --> E[$(term(n_1) + term(n_2))]
+
+normal_forms(red, term((fun (x): x + 1)(41)))   // [42]
+```
+
+Requires Racket with the `rhombus` and `redex` packages (developed against
+Racket 9.3).
+
+```bash
+racket examples/lambda.rhm
+```
+
+```bash
+racket examples/lambda_surface.rhm
+```
+
+```bash
+racket tests/basic.rhm
+```
+
+```bash
+racket tests/surface.rhm
+```
+
+## What you get back
+
+`Lam` is a real Redex language, `red` is a real `reduction-relation` value,
+and terms are ordinary S-expressions. A Racket module can `require` a
+module written with this front end and use it with stock Redex:
+
+```racket
+(require redex/reduction-semantics (file "examples/lambda.rhm"))
+(apply-reduction-relation* red (term ((λ (x) (+ x 1)) 41)))  ; '(42)
+(term (add 2 3))                                             ; 5
+```
+
+Judgments are the exception: a judgment's name is a Rhombus expression
+form (next section), so query judgments from Rhombus rather than with
+Racket's `judgment-holds`.
+
+## Judgments as queries
+
+In Racket Redex a judgment's name only means something inside
+`judgment-holds`. Here the name itself is an expression, and it knows the
+judgment's mode:
+
+```
+judgment types(Lam):
+  ~mode: I I O
+  rule app:
+    types(Γ, e_1, t_2 -> t_3)
+    types(Γ, e_2, t_2)
+    ------------------------
+    types(Γ, e_1(e_2), t_3)
+  ...
+
+types([], 1 + 2, num)                    // #true: every position given
+types([], 1 + 2)                         // #true: inputs only, "has some type"
+types.solve([f: num -> num], f(1 + 2))   // [num]: inputs in, outputs back
+types.rules                              // ["num", "var", "plus", "app"]
+types.derive([], 1 + 2)                  // List.of(Derivation)
+types.explain([f: num -> num], f(1 + 2)) // prints each derivation as a stack
+types.trace([], 1 + 2(3))                // Attempt: the whole search, failures included
+```
+
+A `Derivation` has `conclusion`, `rule`, `premises`, and `bindings` (what
+the rule's variables stood for), plus `stack_string()` and `print_stack()`.
+The stack view prints one frame per rule application, indented by depth:
+
+```
+(types ((f (num -> num))) (f (1 + 2)) num)   app   e_1 = f, e_2 = (1 + 2), t_3 = num, Γ = ((f (num -> num)))
+  (types ((f (num -> num))) f (num -> num))  var   t = (num -> num), x = f
+  (types ((f (num -> num))) (1 + 2) num)     plus  e_1 = 1, e_2 = 2
+    (types ((f (num -> num))) 1 num)         num   n = 1
+    (types ((f (num -> num))) 2 num)         num   n = 2
+```
+
+Each frame shows the bindings its rule introduced; a binding unchanged from
+the enclosing frame (`Γ` above) is not repeated.
+
+When there is no derivation, `explain` prints the search instead: every
+judgment call that was made, whether it held, and where it got stuck.
+
+```
+no derivation; the search:
+(types () (1 + (2 3)) _)  fails  rules that match: plus
+  (types () 1 _)          holds  num
+  (types () (2 3) _)      fails  rules that match: app  <- stuck here
+    (types () 2 _)        holds  num
+```
+
+Read it as: `plus` was the only rule for `1 + 2(3)`; its first premise
+held; its second premise, typing `2(3)`, failed. For that call `app`
+matched and typing `2` gave `num`, but nothing below it failed, so this is
+where the search ran out: `num` is not the function type `app` needs.
+
+`j.trace(...)` returns the same search as an `Attempt` (`call`, `results`,
+`attempts`, `rules`, `error`, with `holds()`, `stuck()`, `stuck_points()`,
+`stack_string()`, `print_stack()`), for successful queries too. "Rules that
+match" are the rules whose conclusion matches the call's inputs. `_` marks
+an output position. If the search raises an error, such as a metafunction
+with no matching clause, the trace keeps the calls made up to that point
+and the message.
+
+This works through a binding space. The Redex judgment form is bound to the
+name in a separate `judgment` space, so the plain name is free to be the
+expression form, and one `export` carries both. Identifiers inside terms
+are looked up in the judgment space first, which is how a premise such as
+`types(Γ, e_2, t_2)` finds the judgment form.
+
+## Term and pattern notation
+
+Terms are S-expressions underneath, and you can write them that way. On top
+of that, Rhombus-style notation is available as sugar, so an object language
+can look like `fun (x): e`, `e(e)`, `e + e`, or `if0 e | e | e`.
+
+| You write | Redex sees | Rule |
+| --- | --- | --- |
+| `(f a b)` | `(f a b)` | parentheses around one group: a list of its items |
+| `a + b` | `(a + b)` | a group of several items is a list |
+| `f(a, b + c)` | `(f a (b + c))` | parentheses *touching* the previous term are arguments, one per comma-separated group |
+| `[a, b + c]`, `(a, b + c)` | `(a (b + c))` | brackets, or parentheses with commas: one element per group |
+| `fun (x): e + 1` | `(fun (x) (e + 1))` | a block appends one element per group |
+| `if0 e \| a \| b` | `(if0 e a b)` | each alternative appends one element |
+| `match e \| p: a \| ...` | `(match e (p a) ...)` | |
+| `[x: t, ...]` | `((x t) ...)` | |
+| `E[e]` | `(in-hole E e)` | brackets *touching* the previous term plug a context |
+| `e_1`, `n ...` | `e_1`, `n ...` | subscripts and ellipses as in Redex |
+| `$x`, `$(a + b)` | `,x`, `,(+ a b)` | escape to a Rhombus expression (templates only) |
+| `~refers_to` | `#:refers-to` | keywords; `_` becomes `-` |
+| `in_hole`, `hide_hole`, `side_condition`, `variable_except`, `variable_prefix`, `variable_not_otherwise_mentioned`, `mf_apply` | the hyphenated name | Rhombus identifiers cannot contain `-` |
+| `#{any-name}` | `any-name` | escape hatch, e.g. `#{:}`, `#{..._1}` |
+
+Three things to know:
+
+- **Whitespace matters before `(` and `[`.** `f(x)` is the call `(f x)`, while
+  `f (x)` is the two items `f` and `(x)`. That is what lets `fun (x): e` and
+  Racket-style `(λ (x) e)` keep their meaning. Rhombus itself does not make
+  this distinction.
+- **There is no operator precedence.** A group is a flat sequence, so
+  `1 + 2 + 3` is the five-element list `(1 + 2 + 3)`. Write `(1 + 2) + 3`,
+  just as you would nest S-expressions.
+- **A block or `|` runs to the end of the line.** In a rule, write
+  `(fun (x): e)(v) --> ...` or `E[if0 0 | e_1 | e_2] --> ...`, not
+  `fun (x): e --> ...`.
+
+Since the sugar only changes how lists are written, the two styles mix
+freely and metafunction calls work either way: `subst(e, x, v)` and
+`(subst e x v)` are the same term. Compare
+[examples/lambda.rhm](examples/lambda.rhm) (S-expression style) with
+[examples/lambda_surface.rhm](examples/lambda_surface.rhm) (Rhombus style).
+
+Inside a `$` escape, `term(x)` reads a pattern variable. An escape takes one
+shrubbery term, so write `$(f(x))`, not `$f(x)`.
+
+## Forms
+
+```
+language Name:
+  ~extends: Parent                    // optional: define-extended-language
+  nt ...: pattern                     // one alternative per line
+  ~binding_forms:
+    pattern-with-~refers_to ...
+
+reduction name(Lang):
+  ~domain: pattern
+  ~extends: other_relation
+  lhs --> rhs                         // anonymous rule
+  rule name_or_string:
+    lhs --> rhs
+    ~when: rhombus_expr               // side-condition
+    ~where pattern: term
+    ~fresh: x ...
+
+metafunction name(Lang):
+  ~contract: pattern ... -> pattern
+  (name pattern ...) = term
+  case:
+    (name pattern ...) = term
+    ~when: rhombus_expr
+    ~where pattern: term
+
+judgment name(Lang):
+  ~mode: I I O
+  ~contract: pattern ...
+  rule name_or_string:
+    (name term ...)                   // premise: judgment use,
+    ~where pattern: term              //   ~where, or ~when
+    ------------------------
+    (name pattern ...)                // conclusion
+  rule axiom:
+    (name pattern ...)                // no dashes: just a conclusion
+```
+
+Wherever a form shows `(name term ...)`, the call spelling
+`name(term, ...)` is the same term.
+
+Expressions and functions:
+
+| Form | Meaning |
+| --- | --- |
+| `term(template)` | build a term |
+| `redex_match(Lang, pattern, expr)` | does the value match? (`redex-match?`) |
+| `j(term, ...)`, `j.holds(term, ...)` | does the judgment hold? All positions, or inputs only |
+| `j.solve(input, ...)` | list of outputs (a list of lists if several outputs) |
+| `j.derive(term, ...)` | list of `Derivation`s |
+| `j.explain(term, ...)` | print each derivation as a stack, or the failed search |
+| `j.trace(term, ...)` | the search as an `Attempt`, failures included |
+| `j.rules` | rule names |
+| `judgment_holds((j term ...))`, `judgment_holds((j term ...), template)` | Redex's `judgment-holds`, for output patterns other than "anything" |
+| `step(rel, t)` | terms reachable in one step, as a `List` |
+| `step_named(rel, t)` | `[rule_name, term]` pairs |
+| `normal_forms(rel, t)` | `apply-reduction-relation*` |
+| `term_string(t)`, `print_term(t)` | S-expression rendering |
+| `test_step(rel, from, to, ...)` | `test-->` |
+| `test_reduces(rel, from, to)` | `test-->>` |
+| `test_equal(expr, expr)`, `test_judgment((j term ...))`, `test_results()` | Redex's test forms |
+
+## How it works
+
+- [redex.rhm](redex.rhm) holds the macros. Each one converts shrubbery
+  terms to an S-expression tree and hands it to Redex with
+  `defn_meta.pack_s_exp` / `expr_meta.pack_s_exp`.
+- [private/shim.rkt](private/shim.rkt) re-exports Redex to Rhombus and
+  handles two interop details:
+  - Redex recognizes `::=`, `-->`, `hole`, `in-hole`, `I`, `O`, and the
+    template `...` by *binding*, so the generated code uses identifiers
+    from the shim's scope rather than the ones typed in the Rhombus module.
+  - Judgment forms are bound in their own binding space (an interned
+    scope), added to the judgment's name and to identifiers inside terms.
+  - Redex rebuilds the syntax of rule bodies, which drops the lexical
+    context Rhombus needs to interpret literals inside `$` escapes. The
+    `rhombus-escape` macro reattaches it.
+
+## Limitations
+
+- The Rhombus-style notation is sugar for lists, not a parser for your
+  grammar: no operator precedence or associativity, and results print as
+  S-expressions (`term_string` shows `(fun (x) (x + 1))`, not `fun (x): x + 1`).
+- `:` and `|` are shrubbery punctuation and never appear in a term. To use
+  them as symbols, write `#{:}` / `#{\|}`.
+- A value spliced in with `$` must already be a Redex term: symbols, numbers,
+  strings, and `PairList`s. A Rhombus `List` is not converted.
+- Not wrapped yet: `redex-check` and term generation, `define-relation`,
+  `define-union-language`, `context-closure` / `compatible-closure`,
+  `traces` / `stepper` (GUI), and typesetting (`render-language` etc.). The
+  values are real Redex values, so these can be used from a Racket module in
+  the meantime.
+- Rule names written as identifiers keep their underscores (`beta_v`).
+- A search trace is made of judgment calls. It shows which call got stuck
+  and which rules matched it, but not which premise or `~when` condition
+  inside a rule failed; that has to be read off the calls beneath it.
+  Metafunction calls made from `~where` clauses are not recorded (only an
+  error they raise is).
+- Tracing uses Redex's `current-traced-metafunctions` hook with caching off,
+  and discards anything printed while the search runs.
+- "Rules that match" looks judgments up by name, so two judgments with the
+  same name in one program share the most recently defined one's rules.
+- A frame's bindings come from matching the rule's conclusion, so variables
+  that appear only in premises are not listed, unnamed rules list none, and
+  neither does a rule whose conclusion calls a metafunction.
+- A term whose head is a judgment's name is read as a use of that judgment,
+  as in Racket Redex, so `term(types(...))` is an error.
