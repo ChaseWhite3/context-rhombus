@@ -9,7 +9,8 @@
          racket/trace
          racket/port
          rhombus/parse
-         (for-syntax racket/base))
+         (for-syntax racket/base)
+         "surface.rkt")
 
 (provide (except-out (all-from-out redex/reduction-semantics) term)
          (rename-out [term redex-term])
@@ -23,6 +24,12 @@
          redex-register-judgment
          registered-matchers
          redex-search
+         redex-surface-language
+         redex-language-value
+         render-term
+         render-judgment-term
+         render-judgment-outputs
+         render-binding
          matcher-bindings
          derivation-rule-name
          pad-right
@@ -70,10 +77,24 @@
 ;; name share an entry; the one defined last wins.
 (define judgment-registry (make-hasheq))
 
-(define-syntax-rule (redex-register-judgment name matcher ...)
+;; `contract` is the judgment's `#:contract` patterns, one per position, or
+;; #f; with `lang`, it says how to print each position of a use.
+(define-syntax-rule (redex-register-judgment name lang contract matcher ...)
   (let ([ms (list matcher ...)])
     (hash-set! judgment-registry (quote name) ms)
+    (register-judgment-surface! (quote name) lang (quote contract))
     ms))
+
+;; (redex-surface-language lang (parent) (nonterminal layout ...) ...)
+;; or with `()` when there is no parent;
+;; records how the language's productions were written; see "surface.rkt".
+(define-syntax redex-surface-language
+  (syntax-rules ()
+    [(_ lang () row ...) (register-language! lang #f (quote (row ...)))]
+    [(_ lang (parent) row ...) (register-language! lang parent (quote (row ...)))]))
+
+;; A language's name is not an expression in Rhombus; this makes it one.
+(define-syntax-rule (redex-language-value lang) lang)
 
 ;; -> (listof matcher), or #f if `name` is not a judgment
 (define (registered-matchers name)

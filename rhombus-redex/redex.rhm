@@ -26,6 +26,8 @@ import:
       #{redex-rule-matcher}
       #{redex-register-judgment}
       #{redex-search}
+      #{redex-surface-language}
+      #{redex-language-value}
       #{redex-term}
       #{redex-match?}
       #{test-->>}
@@ -63,6 +65,8 @@ export:
   step_named
   normal_forms
   term_string
+  surface_string
+  print_surface
   print_term
 
 meta:
@@ -267,6 +271,114 @@ meta:
 
   fun conv_one(g :: Syntax, tmpl :: Boolean):
     one_of(group_terms(g), tmpl, g)
+
+  // ---- layouts ----
+  //
+  // A production's layout records the punctuation it was written with,
+  // alongside the shape of the pattern, so that terms can be printed back
+  // the same way. These functions mirror the conversion above; the
+  // format is described in "private/surface.rkt".
+
+  fun lay_sym(name :: String) :: Syntax:
+    Syntax.make_id(name)
+
+  fun lay_str(s :: String):
+    [lay_sym("S"), Syntax.make(s)]
+
+  fun lay_item(pre :: String, context :: String, layout):
+    [lay_sym("I"), Syntax.make(pre), lay_sym(context), layout]
+
+  fun lay_node(kind :: String, parts :: List):
+    [lay_sym("L"), lay_sym(kind), & parts]
+
+  // An element followed by `...` repeats
+  fun lay_repeat(parts :: List, where_stx :: Syntax) :: List:
+    when parts.length() == 0
+    | throw "no layout"
+    // only an element can repeat, not punctuation
+    match parts.last
+    | [kind :: Syntax, pre, context, layout]:
+        if Syntax.unwrap(kind) == #'I
+        | parts.drop_last(1).add([lay_sym("R"), pre, context, layout])
+        | throw "no layout"
+    | ~else: throw "no layout"
+
+  fun is_blocky(ts :: List) :: Boolean:
+    for any (t :~ Syntax in ts):
+      tag(t) == #'block || tag(t) == #'alts
+
+  // A group as one element
+  fun lay_group(g :: Syntax):
+    let ts = group_terms(g)
+    match lay_seq(ts)
+    | [[_, _, _, layout]] when !is_blocky(ts): layout
+    | parts: lay_node(if is_blocky(ts) | "blocky" | "bare", parts)
+
+  // One element per group, as for commas, blocks, and arguments
+  fun lay_elems(groups :: List, sep :: String, context :: String) :: List:
+    for values(parts :~ List = []) (g :~ Syntax in groups):
+      match g
+      | '$(d :: Operator)' when is_op(d, "..."): lay_repeat(parts, g)
+      | ~else: parts.add(lay_item(sep, context, lay_group(g)))
+
+  fun lay_term(t :: Syntax):
+    match tag(t)
+    | #'parens:
+        match groups_of(t)
+        | [g]: lay_node("closed", [lay_str("("), & lay_seq(group_terms(g)), lay_str(")")])
+        | groups: lay_node("closed", [lay_str("("), & lay_elems(groups, ", ", "elem"), lay_str(")")])
+    | #'brackets:
+        lay_node("closed", [lay_str("["), & lay_elems(groups_of(t), ", ", "elem"), lay_str("]")])
+    | #false:
+        match t
+        | '$(_ :: Keyword)': throw "no layout"
+        | ~else: [lay_sym("A"), conv_term(t, #false)]
+    | ~else: throw "no layout"
+
+  fun lay_postfix(layout, prev :: Syntax, rest :: List) :: values(Any, List):
+    match rest
+    | [b, & more]:
+        cond
+        | tag(b) == #'parens && touches(prev, b):
+            lay_postfix(lay_node("closed",
+                                 [lay_item("", "item", layout),
+                                  lay_str("("),
+                                  & lay_elems(groups_of(b), ", ", "elem"),
+                                  lay_str(")")]),
+                        b, more)
+        | tag(b) == #'brackets && touches(prev, b): throw "no layout"
+        | ~else: values(layout, rest)
+    | ~else: values(layout, rest)
+
+  fun lay_seq(ts :: List) :: List:
+    recur loop(ts :~ List = ts, parts :~ List = []):
+      match ts
+      | []: parts
+      | [t :: Syntax, & rest]:
+          cond
+          | tag(t) == #'block:
+              loop(rest, parts ++ [lay_str(": ")] ++ lay_elems(groups_of(t), "; ", "tail"))
+          | tag(t) == #'alts:
+              loop(rest,
+                   for values(parts :~ List = parts) (alt :~ Syntax in groups_of(t)):
+                     let body:
+                       match groups_of(alt)
+                       | [g]: lay_group(g)
+                       | groups: lay_node("bare", lay_elems(groups, "; ", "tail"))
+                     parts ++ [lay_str(" | "), lay_item("", "alt", body)])
+          | is_op(t, "..."):
+              loop(rest, lay_repeat(parts, t))
+          | is_op(t, "$"): throw "no layout"
+          | ~else:
+              let (layout, rest) = lay_postfix(lay_term(t), t, rest)
+              loop(rest, parts.add(lay_item(" ", "item", layout)))
+
+  // The layout of a production, or `#false` if it uses notation that
+  // cannot be printed back (such a term prints as an S-expression)
+  fun production_layout(g :: Syntax):
+    try:
+      lay_group(g)
+      ~catch _: '#false'
 
   // Splits a group's terms at the first top-level use of operator `name`
   fun split_at(g :: Syntax, name :: String) :: values(List, List):
@@ -480,6 +592,7 @@ defn.macro 'language $(name :: Identifier):
               ...':
   let mutable parent = #false
   let mutable prods :~ List = []
+  let mutable rows :~ List = []
   let mutable bindings :~ List = []
   for (c in [clause, ...]):
     match c
@@ -494,13 +607,21 @@ defn.macro 'language $(name :: Identifier):
          ...':
         prods := prods.add([nt, ..., '#{::=}',
                             & List.append(conv_elems(rhs, #false), ...)])
+        let layouts = [production_layout(rhs), ...]
+        rows := rows ++ [[nt, & layouts], ...]
     | ~else:
         syntax_meta.error("expected `nonterminal ...: pattern ...`, `~extends: lang`, or `~binding_forms:`", c)
   let head:
     if parent
     | ['#{define-extended-language}', name, parent]
     | ['#{define-language}', name]
-  '$(defn_meta.pack_s_exp([& head, & prods, & bindings]))'
+  // Besides the Redex language, record how its productions were written,
+  // for printing terms back in the same notation
+  let definition = defn_meta.pack_s_exp([& head, & prods, & bindings])
+  let surface:
+    expr_meta.pack_s_exp(['#{redex-surface-language}', name, (if parent | [parent] | []), & rows])
+  '$definition
+   def surface_info = $surface'
 
 // reduction name(Lang):
 //   ~domain: pattern              (optional)
@@ -576,6 +697,7 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
               ...':
   let form = in_space(name)
   let mutable mode = #false
+  let mutable contract = '#false'
   let mutable opts :~ List = []
   let mutable rules :~ List = []
   let mutable all_parts :~ List = []
@@ -588,7 +710,9 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
         mode := '$m ...'
         opts := opts ++ ['~mode', [form, mode_id(m), ...]]
     | '~contract: $(g :: Group)':
-        opts := opts ++ ['~contract', [form, & conv_terms(group_terms(g), #false)]]
+        let positions = conv_terms(group_terms(g), #false)
+        contract := positions
+        opts := opts ++ ['~contract', [form, & positions]]
     | 'rule $n ...:
          $line
          ...':
@@ -609,7 +733,8 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
   '«
      $(defn_meta.pack_s_exp(['#{define-judgment-form}', lang, & opts, & rules]))
      def rule_matchers :: List:
-       PairList.to_list($(expr_meta.pack_s_exp(['#{redex-register-judgment}', name, & matchers])))
+       PairList.to_list($(expr_meta.pack_s_exp(['#{redex-register-judgment}', name, lang, contract,
+                                                & matchers])))
      expr.macro '$name $('$')tail $('...')':
        ~all_stx: stx
        judgment_dispatch('$form', 'rule_matchers', '$mode', stx, '$('$')tail $('...')')
@@ -652,6 +777,17 @@ expr.macro 'test_equal($(a :: Group), $(b :: Group))':
 // test_judgment((name term ...))
 expr.macro 'test_judgment($(j :: Group))':
   '$(expr_meta.pack_s_exp(['#{test-judgment-holds}', conv_one(j, #true)]))'
+
+// surface_string(Lang, expr): the term as it would be written in `Lang`,
+// using the notation of the production that matches it
+expr.macro 'surface_string($(lang :: Identifier), $(e :: Group))':
+  '(render_term($(expr_meta.pack_s_exp(['#{redex-language-value}', lang])), $e))'
+
+expr.macro 'print_surface($(lang :: Identifier), $(e :: Group))':
+  '(println(render_term($(expr_meta.pack_s_exp(['#{redex-language-value}', lang])), $e)))'
+
+fun render_term(lang, t) :: String:
+  rdx.#{render-term}(lang, t)
 
 // Prints a summary of the tests run so far
 fun test_results():
@@ -716,11 +852,11 @@ fun stack_frames(d :: Derivation, depth :: Int, outer :: Map) :: List.of(List):
   let shown:
     for List (b in d.bindings):
       skip_when outer.get(b[0], #false) == [b[1]]
-      b[0] +& " = " +& term_string(b[1])
+      b[0] +& " = " +& rdx.#{render-binding}(d.conclusion, b[0], b[1])
   let inner:
     for values(m :~ Map = outer) (b in d.bindings):
       m ++ { b[0]: [b[1]] }
-  let frame = [pad("", depth * 2) +& term_string(d.conclusion),
+  let frame = [pad("", depth * 2) +& rdx.#{render-judgment-term}(d.conclusion),
                d.rule || "",
                String.join(shown, ", ")]
   for values(frames :~ List.of(List) = [frame]) (p in d.premises):
@@ -806,32 +942,23 @@ class Attempt(call,
     when error
     | println("error: " +& error)
 
-// The parts of a judgment's result that answer the `_`s in its call
-fun outputs_of(call, result) :: String:
-  match [call, result]
-  | [PairList[c, ...], PairList[r, ...]]:
-      String.join(
-        for List (c in [c, ...], r in [r, ...]):
-          skip_when c != #'_
-          term_string(r),
-        " "
-      )
-  | ~else: term_string(result)
-
 fun attempt_frames(a :: Attempt, depth :: Int) :: List.of(List):
   let (status, detail):
     cond
     | !a.results: values("raises", "")
     | !a.judgment: values("=", String.join(for List (r in a.results!!): term_string(r), " | "))
     | a.holds():
-        values("holds", String.join(for List (r in a.results!!): outputs_of(a.call, r), " | "))
+        let outputs:
+          for List (r in a.results!!):
+            to_string(rdx.#{render-judgment-outputs}(a.call, r))
+        values("holds", String.join(outputs, " | "))
     | ~else:
         values("fails",
                (if a.rules == []
                 | "no rule matches"
                 | "rules that match: " +& String.join(a.rules, ", "))
                  +& (if a.stuck() | "  <- stuck here" | ""))
-  let frame = [pad("", depth * 2) +& term_string(a.call), status, detail]
+  let frame = [pad("", depth * 2) +& rdx.#{render-judgment-term}(a.call), status, detail]
   for values(frames :~ List.of(List) = [frame]) (sub in a.attempts):
     frames ++ attempt_frames(sub, depth + 1)
 

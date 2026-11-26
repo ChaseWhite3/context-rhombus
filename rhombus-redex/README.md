@@ -100,11 +100,11 @@ the rule's variables stood for), plus `stack_string()` and `print_stack()`.
 The stack view prints one frame per rule application, indented by depth:
 
 ```
-(types ((f (num -> num))) (f (1 + 2)) num)   app   e_1 = f, e_2 = (1 + 2), t_3 = num, Γ = ((f (num -> num)))
-  (types ((f (num -> num))) f (num -> num))  var   t = (num -> num), x = f
-  (types ((f (num -> num))) (1 + 2) num)     plus  e_1 = 1, e_2 = 2
-    (types ((f (num -> num))) 1 num)         num   n = 1
-    (types ((f (num -> num))) 2 num)         num   n = 2
+types([f: num -> num], f(1 + 2), num)    app   e_1 = f, e_2 = 1 + 2, t_3 = num, Γ = [f: num -> num]
+  types([f: num -> num], f, num -> num)  var   t = num -> num, x = f
+  types([f: num -> num], 1 + 2, num)     plus  e_1 = 1, e_2 = 2
+    types([f: num -> num], 1, num)       num   n = 1
+    types([f: num -> num], 2, num)       num   n = 2
 ```
 
 Each frame shows the bindings its rule introduced; a binding unchanged from
@@ -115,10 +115,10 @@ judgment call that was made, whether it held, and where it got stuck.
 
 ```
 no derivation; the search:
-(types () (1 + (2 3)) _)  fails  rules that match: plus
-  (types () 1 _)          holds  num
-  (types () (2 3) _)      fails  rules that match: app  <- stuck here
-    (types () 2 _)        holds  num
+types([], 1 + 2(3), _)  fails  rules that match: plus
+  types([], 1, _)       holds  num
+  types([], 2(3), _)    fails  rules that match: app  <- stuck here
+    types([], 2, _)     holds  num
 ```
 
 Read it as: `plus` was the only rule for `1 + 2(3)`; its first premise
@@ -133,6 +133,9 @@ match" are the rules whose conclusion matches the call's inputs. `_` marks
 an output position. If the search raises an error, such as a metafunction
 with no matching clause, the trace keeps the calls made up to that point
 and the message.
+
+Stacks and traces print terms in the language's own notation (next
+section), using the judgment's `~contract` to know what each position is.
 
 This works through a binding space. The Redex judgment form is bound to the
 name in a separate `judgment` space, so the plain name is free to be the
@@ -184,6 +187,29 @@ freely and metafunction calls work either way: `subst(e, x, v)` and
 
 Inside a `$` escape, `term(x)` reads a pattern variable. An escape takes one
 shrubbery term, so write `$(f(x))`, not `$f(x)`.
+
+## Printing terms back
+
+A `language` remembers how each production was written, so a term can be
+printed in the same notation instead of as an S-expression:
+
+```
+def prog = term((fun (f): f(1 + 2))(fun (y): if0 y | 10 | y + 100))
+
+term_string(prog)                     // "((fun (f) (f (1 + 2))) (fun (y) (if0 y 10 (y + 100))))"
+surface_string(Lam, prog)             // "(fun (f): f(1 + 2))(fun (y): if0 y | 10 | y + 100)"
+surface_string(Lam, step(red, prog)[0])
+                                      // "(fun (y): if0 y | 10 | y + 100)(1 + 2)"
+```
+
+Printing is driven by the grammar: a term is matched against the
+language's productions, the first one that fits supplies the punctuation,
+and each part is printed as the nonterminal the production says it is.
+Parentheses are added only where the text would otherwise read back as a
+different term. A list that no production describes prints as an
+S-expression, and so does everything in a language written in
+S-expression style. An extended language uses its own productions and its
+parent's.
 
 ## Forms
 
@@ -244,6 +270,7 @@ Expressions and functions:
 | `step_named(rel, t)` | `[rule_name, term]` pairs |
 | `normal_forms(rel, t)` | `apply-reduction-relation*` |
 | `term_string(t)`, `print_term(t)` | S-expression rendering |
+| `surface_string(Lang, t)`, `print_surface(Lang, t)` | the term in `Lang`'s own notation |
 | `test_step(rel, from, to, ...)` | `test-->` |
 | `test_reduces(rel, from, to)` | `test-->>` |
 | `test_equal(expr, expr)`, `test_judgment((j term ...))`, `test_results()` | Redex's test forms |
@@ -253,6 +280,8 @@ Expressions and functions:
 - [redex.rhm](redex.rhm) holds the macros. Each one converts shrubbery
   terms to an S-expression tree and hands it to Redex with
   `defn_meta.pack_s_exp` / `expr_meta.pack_s_exp`.
+- [private/surface.rkt](private/surface.rkt) prints terms back using the
+  layouts that `language` records.
 - [private/shim.rkt](private/shim.rkt) re-exports Redex to Rhombus and
   handles two interop details:
   - Redex recognizes `::=`, `-->`, `hole`, `in-hole`, `I`, `O`, and the
@@ -267,8 +296,17 @@ Expressions and functions:
 ## Limitations
 
 - The Rhombus-style notation is sugar for lists, not a parser for your
-  grammar: no operator precedence or associativity, and results print as
-  S-expressions (`term_string` shows `(fun (x) (x + 1))`, not `fun (x): x + 1`).
+  grammar: no operator precedence or associativity.
+- Printed terms use one space between items and print on one line, so
+  spacing is not preserved (`e.first` prints as `e . first`) and long terms
+  are not wrapped.
+- Printing picks the first production that fits. If two productions of
+  different nonterminals have the same shape, a term printed on its own
+  (rather than as part of a larger term or a judgment) may get the wrong
+  one's punctuation. Productions written with `E[e]` or `$` have no
+  printed form.
+- `surface_string` uses Redex's internal `compile-pattern` / `match-pattern`
+  to test nonterminal membership, which is not a documented interface.
 - `:` and `|` are shrubbery punctuation and never appear in a term. To use
   them as symbols, write `#{:}` / `#{\|}`.
 - A value spliced in with `$` must already be a Redex term: symbols, numbers,

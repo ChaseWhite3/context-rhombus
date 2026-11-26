@@ -134,11 +134,11 @@ test_equal(types.derive([], 1(2)), [])
 // the bindings each rule introduced
 def stack = types.derive([], 1 + 2)[0].stack_string().split("\n")
 test_equal(stack.length(), 3)
-test_equal(stack[0].starts_with("(types () (1 + 2) num)  plus  "), #true)
+test_equal(stack[0].starts_with("types([], 1 + 2, num)  plus  "), #true)
 test_equal(stack[0].contains("e_1 = 1"), #true)
-test_equal(stack[1], "  (types () 1 num)      num   n = 1")
+test_equal(stack[1], "  types([], 1, num)    num   n = 1")
 // a binding unchanged from the enclosing frame is not repeated
-test_equal(stack[0].contains("Γ = ()"), #true)
+test_equal(stack[0].contains("Γ = []"), #true)
 test_equal(stack[1].contains("Γ"), #false)
 
 // ---- search traces ----
@@ -151,7 +151,7 @@ test_equal(term_string(ok.call), "(types ((f (num -> num))) (f 1) _)")
 test_equal(for List (a in ok.attempts): a.holds(), [#true, #true])
 test_equal(ok.stuck_points(), [])
 test_equal(ok.stack_string().split("\n")[1],
-           "  (types ((f (num -> num))) f _)    holds  (num -> num)")
+           "  types([f: num -> num], f, _)   holds  num -> num")
 
 // 2(3) is not well typed: `app` matches, its first premise holds, and the
 // result `num` is not a function type
@@ -162,16 +162,16 @@ test_equal(bad.stuck(), #false)
 test_equal(for List (a in bad.stuck_points()): term_string(a.call), ["(types () (2 3) _)"])
 test_equal(bad.stuck_points()[0].rules, ["app"])
 test_equal(bad.stack_string().split("\n"),
-           ["(types () (1 + (2 3)) _)  fails  rules that match: plus",
-            "  (types () 1 _)          holds  num",
-            "  (types () (2 3) _)      fails  rules that match: app  <- stuck here",
-            "    (types () 2 _)        holds  num"])
+           ["types([], 1 + 2(3), _)  fails  rules that match: plus",
+            "  types([], 1, _)       holds  num",
+            "  types([], 2(3), _)    fails  rules that match: app  <- stuck here",
+            "    types([], 2, _)     holds  num"])
 
 // no rule has a conclusion that matches a `fun`
 def none = types.trace([], fun (x): x)
 test_equal(none.stuck(), #true)
 test_equal(none.rules, [])
-test_equal(none.stack_string(), "(types () (fun (x) x) _)  fails  no rule matches  <- stuck here")
+test_equal(none.stack_string(), "types([], fun (x): x, _)  fails  no rule matches  <- stuck here")
 
 // an error during the search (here, an unbound variable in `lookup`) is
 // kept with the trace rather than lost
@@ -184,5 +184,45 @@ test_equal(for List (a in raised.attempts): a.results && #true, [#true, #false])
 def zeros = all_zero.trace([0, 1])
 test_equal(for List (a in zeros.attempts): [term_string(a.call), a.holds(), a.rules],
            [["(zero 0)", #true, ["z"]], ["(zero 1)", #false, []]])
+
+// ---- printing terms back ----
+
+// `surface_string` prints a term in the notation of the production that
+// matches it. Each string below is also the source of the term, so these
+// are round trips.
+test_equal(surface_string(Lam, term(fun (x): x + 1)), "fun (x): x + 1")
+test_equal(surface_string(Lam, term(f(1)(2))), "f(1)(2)")
+test_equal(surface_string(Lam, term((1 + 2) + 3)), "(1 + 2) + 3")
+test_equal(surface_string(Lam, term(1 + (2 + 3))), "1 + (2 + 3)")
+test_equal(surface_string(Lam, term((fun (x): x) + 1)), "(fun (x): x) + 1")
+test_equal(surface_string(Lam, term(fun (x): fun (y): x + y)), "fun (x): fun (y): x + y")
+test_equal(surface_string(Lam, term((fun (f): f(1 + 2))(fun (y): if0 y | 10 | y + 100))),
+           "(fun (f): f(1 + 2))(fun (y): if0 y | 10 | y + 100)")
+test_equal(surface_string(Lam, term(if0 (if0 1 | 2 | 3) | (fun (x): x) | (if0 1 | 2 | 3))),
+           "if0 (if0 1 | 2 | 3) | (fun (x): x) | (if0 1 | 2 | 3)")
+test_equal(surface_string(Lam, term([x: num, g: (num -> num) -> num])),
+           "[x: num, g: (num -> num) -> num]")
+test_equal(surface_string(Lam, term([])), "[]")
+test_equal(surface_string(Lam, term(x)), "x")
+// a list that no production describes prints as an S-expression, with the
+// parts that are recognized still in their own notation
+test_equal(surface_string(Lam, term((weird 1 (2 + 3) "s"))), "(weird 1 (2 + 3) \"s\")")
+test_equal(surface_string(Lam, step(red, term((fun (x): x + x)(4)))[0]), "4 + 4")
+
+// an extension prints with its own productions and its parent's
+language Pairs:
+  ~extends: Lam
+  e: ....
+     pair(e, e)
+     e.first
+
+test_equal(surface_string(Pairs, term(pair(1 + 2, fun (x): x).first)),
+           "pair(1 + 2, fun (x): x) . first")
+test_equal(surface_string(Lam, term((#{a-b} #{:} ->))), "(#{a-b} #{:} ->)")
+test_equal(surface_string(Lam, term(pair(1 + 2, 3))), "(pair (1 + 2) 3)")
+
+// rule variables in a derivation print the same way
+test_equal(["e_2 = 1 + 2" in types.derive([f: num -> num], f(1 + 2))[0].stack_string().split(", ")],
+           [#true])
 
 test_results()

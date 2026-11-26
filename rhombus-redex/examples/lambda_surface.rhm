@@ -85,13 +85,14 @@ judgment types(Lam):
 
 module main:
   def prog = term((fun (f): f(1 + 2))(fun (y): if0 y | 10 | y + 100))
-  println("program:  " ++ term_string(prog))
+  println("program:  " ++ surface_string(Lam, prog))
+  println("as data:  " ++ term_string(prog))
   println("is an e?  " ++ to_string(redex_match(Lam, e, prog)))
-  println("one step: " ++ term_string(step(red, prog)[0]))
-  println("value:    " ++ term_string(normal_forms(red, prog)[0]))
+  println("one step: " ++ surface_string(Lam, step(red, prog)[0]))
+  println("value:    " ++ surface_string(Lam, normal_forms(red, prog)[0]))
   println("")
   println("well typed?  " +& types([], 1 + 2, num))
-  println("its type:    " +& term_string(types.solve([f: num -> num], f(1 + 2))[0]))
+  println("f's type:    " +& surface_string(Lam, types.solve([f: num -> num], f)[0]))
   println("")
   println("why f(1 + 2) has a type, given f: num -> num:")
   types.explain([f: num -> num], f(1 + 2))
