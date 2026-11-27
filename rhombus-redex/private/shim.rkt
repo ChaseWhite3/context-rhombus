@@ -24,6 +24,7 @@
          redex-register-judgment
          registered-matchers
          redex-search
+         redex-check/quiet
          redex-surface-language
          redex-language-value
          render-term
@@ -92,6 +93,12 @@
   (syntax-rules ()
     [(_ lang () row ...) (register-language! lang #f (quote (row ...)))]
     [(_ lang (parent) row ...) (register-language! lang parent (quote (row ...)))]))
+
+;; `redex-check` that reports a counterexample by returning it, not printing
+(define-syntax redex-check/quiet
+  (syntax-rules ()
+    [(_ lang pat prop) (redex-check lang pat prop #:print? #f)]
+    [(_ lang pat prop n) (redex-check lang pat prop #:attempts n #:print? #f)]))
 
 ;; A language's name is not an expression in Rhombus; this makes it one.
 (define-syntax-rule (redex-language-value lang) lang)

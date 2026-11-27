@@ -225,4 +225,68 @@ test_equal(surface_string(Lam, term(pair(1 + 2, 3))), "(pair (1 + 2) 3)")
 test_equal(["e_2 = 1 + 2" in types.derive([f: num -> num], f(1 + 2))[0].stack_string().split(", ")],
            [#true])
 
+// ---- nonterminals as annotations ----
+
+// `Lang.nt` is an annotation: a term that matches the nonterminal
+fun eval(p :: Lam.e) :: Lam.v:
+  normal_forms(red, p)[0]
+
+test_equal(eval(term((fun (x): x + 1)(2))), 3)
+test_equal(term(1 + 2) is_a Lam.e, #true)
+test_equal(term(1 + 2) is_a Lam.v, #false)
+test_equal(term(fun) is_a Lam.e, #false)
+test_equal(term([x: num]) is_a Lam.Γ, #true)
+test_equal(try:
+             eval(term(1 + fun))
+             ~catch _ :: Exn.Fail: "rejected",
+           "rejected")
+// an extended language's annotations see its extra productions
+test_equal(term(pair(1, 2)) is_a Pairs.e, #true)
+test_equal(term(pair(1, 2)) is_a Lam.e, #false)
+
+// ---- judgments as binding patterns ----
+
+// As a pattern, a judgment matches a value it holds for. `_` marks the
+// input the value goes in; outputs are ordinary Rhombus patterns.
+fun type_of(p):
+  match p
+  | types([], _, t): surface_string(Lam, t)
+  | ~else: "ill-typed"
+
+test_equal(type_of(term(1 + 2)), "num")
+test_equal(type_of(term(1(2))), "ill-typed")
+
+def types([f: num -> num], _, f_type) = term(f)
+test_equal(f_type, term(num -> num))
+
+// an output pattern can be more specific than a variable
+fun returns_num(p):
+  match p
+  | types([f: num -> num], _, #'num): #true
+  | ~else: #false
+
+test_equal([returns_num(term(f(1))), returns_num(term(f))], [#true, #false])
+
+// the matched value can go in any input position
+fun typable_under(env):
+  match env
+  | types(_, x + 1, _): #true
+  | ~else: #false
+
+test_equal([typable_under(term([x: num])), typable_under(term([y: num, x: num -> num]))],
+           [#true, #false])
+
+match term([4, 5, 6])
+| split(_, first, PairList[more, ...]):
+    test_equal([first, [more, ...]], [4, [5, 6]])
+
+// ---- random testing ----
+
+// `find_counterexample` returns a term that falsifies the property, or
+// #false when every generated term passes
+test_equal(find_counterexample(Lam, n, term(n) is_a Number), #false)
+test_equal(find_counterexample(Lam, e, redex_match(Lam, e, term(e)), ~attempts: 50), #false)
+test_equal(find_counterexample(Lam, n_1 + n_2, #false) is_a Lam.e, #true)
+test_equal(generate_term(Lam, t, 3) is_a Lam.t, #true)
+
 test_results()

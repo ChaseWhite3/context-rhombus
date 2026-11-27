@@ -137,6 +137,34 @@ and the message.
 Stacks and traces print terms in the language's own notation (next
 section), using the judgment's `~contract` to know what each position is.
 
+### In patterns and annotations
+
+The same name works in two more binding spaces. As a *binding pattern*, a
+judgment matches a value it holds for: `_` marks the input the value goes
+in, the other inputs are terms, and each output is an ordinary Rhombus
+pattern matched against the first solution.
+
+```
+fun type_of(p):
+  match p
+  | types([], _, t): surface_string(Lam, t)
+  | ~else: "ill-typed"
+
+type_of(term(1 + 2))   // "num"
+type_of(term(1(2)))    // "ill-typed"
+
+def types([f: num -> num], _, f_type) = term(f)   // f_type is the term num -> num
+```
+
+And a language's nonterminals are *annotations*, checked like any other:
+
+```
+fun eval(p :: Lam.e) :: Lam.v:
+  normal_forms(red, p)[0]
+
+term(1 + 2) is_a Lam.e   // #true
+```
+
 This works through a binding space. The Redex judgment form is bound to the
 name in a separate `judgment` space, so the plain name is free to be the
 expression form, and one `export` carries both. Identifiers inside terms
@@ -265,6 +293,10 @@ Expressions and functions:
 | `j.explain(term, ...)` | print each derivation as a stack, or the failed search |
 | `j.trace(term, ...)` | the search as an `Attempt`, failures included |
 | `j.rules` | rule names |
+| `j(term, ..., _, ..., pattern, ...)` in a pattern | match a value the judgment holds for, binding its outputs |
+| `Lang.nt` in an annotation | a term matching nonterminal `nt` |
+| `find_counterexample(Lang, pattern, expr)`, optionally `~attempts: n` | random testing (`redex-check`): a term that makes `expr` false, or `#false` |
+| `generate_term(Lang, pattern, size)` | a random term (`generate-term`) |
 | `judgment_holds((j term ...))`, `judgment_holds((j term ...), template)` | Redex's `judgment-holds`, for output patterns other than "anything" |
 | `step(rel, t)` | terms reachable in one step, as a `List` |
 | `step_named(rel, t)` | `[rule_name, term]` pairs |
@@ -311,8 +343,7 @@ Expressions and functions:
   them as symbols, write `#{:}` / `#{\|}`.
 - A value spliced in with `$` must already be a Redex term: symbols, numbers,
   strings, and `PairList`s. A Rhombus `List` is not converted.
-- Not wrapped yet: `redex-check` and term generation, `define-relation`,
-  `define-union-language`, `context-closure` / `compatible-closure`,
+- Not wrapped yet: `define-relation`, `define-union-language`, `context-closure` / `compatible-closure`,
   `traces` / `stepper` (GUI), and typesetting (`render-language` etc.). The
   values are real Redex values, so these can be used from a Racket module in
   the meantime.
@@ -329,5 +360,9 @@ Expressions and functions:
 - A frame's bindings come from matching the rule's conclusion, so variables
   that appear only in premises are not listed, unnamed rules list none, and
   neither does a rule whose conclusion calls a metafunction.
+- A judgment used as a pattern runs the judgment twice (once to test, once
+  to bind), and binds only the first solution.
+- Forms that take a language take a plain name, so a language imported
+  under a prefix (`m.Lam`) has to be imported without one.
 - A term whose head is a judgment's name is read as a use of that judgment,
   as in Racket Redex, so `term(types(...))` is an error.

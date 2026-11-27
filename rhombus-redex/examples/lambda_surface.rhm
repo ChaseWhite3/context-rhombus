@@ -83,6 +83,15 @@ judgment types(Lam):
     ------------------------
     types(Γ, e_1(e_2), t_3)
 
+// A language's nonterminals are annotations, and a judgment is a pattern
+fun eval(p :: Lam.e) :: Lam.v:
+  normal_forms(red, p)[0]
+
+fun type_of(p :: Lam.e) :: String:
+  match p
+  | types([], _, t): surface_string(Lam, t)
+  | ~else: "ill-typed"
+
 module main:
   def prog = term((fun (f): f(1 + 2))(fun (y): if0 y | 10 | y + 100))
   println("program:  " ++ surface_string(Lam, prog))
@@ -93,6 +102,8 @@ module main:
   println("")
   println("well typed?  " +& types([], 1 + 2, num))
   println("f's type:    " +& surface_string(Lam, types.solve([f: num -> num], f)[0]))
+  println("eval:        " +& eval(prog))
+  println("type_of:     " +& type_of(term((1 + 2) + 3)) +& ", " +& type_of(term(1(2))))
   println("")
   println("why f(1 + 2) has a type, given f: num -> num:")
   types.explain([f: num -> num], f(1 + 2))

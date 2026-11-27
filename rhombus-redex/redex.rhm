@@ -26,6 +26,8 @@ import:
       #{redex-rule-matcher}
       #{redex-register-judgment}
       #{redex-search}
+      #{redex-check/quiet}
+      #{generate-term}
       #{redex-surface-language}
       #{redex-language-value}
       #{redex-term}
@@ -66,6 +68,8 @@ export:
   normal_forms
   term_string
   surface_string
+  find_counterexample
+  generate_term
   print_surface
   print_term
 
@@ -575,6 +579,44 @@ meta:
         syntax_meta.error("a judgment must be called, as in `j(term, ...)`, or queried with `j.solve(...)`, `j.derive(...)`, `j.explain(...)`, `j.trace(...)`, or `j.rules`",
                           self)
 
+  // Expands a use of a judgment's name as a binding pattern. One input
+  // is written `_` and stands for the value being matched; the other
+  // inputs are terms; each output is a Rhombus binding pattern, matched
+  // against the first solution.
+  fun judgment_bind(form :: Syntax, mode_stx :: Syntax, args :: Syntax) :: Syntax:
+    let modes:
+      for List (m in group_terms(mode_stx)): Syntax.unwrap(m)
+    let groups :: List:
+      match args
+      | '($(g :: Group), ...)': [g, ...]
+      | ~else: syntax_meta.error("expected parentheses after the judgment's name", args)
+    unless groups.length() == modes.length()
+    | syntax_meta.error("expected all " +& modes.length() +& " positions", args)
+    let (items, outs, n_subjects):
+      for values(items :~ List = [], outs :~ List = [], n = 0) (g :~ Syntax in groups, m in modes, i in 1 ..):
+        cond
+        | m == #'O:
+            values(items.add(Syntax.make_id("any_" +& i)), outs.add(g), n)
+        | (match g | '_': #true | ~else: #false):
+            values(items.add(['unquote', esc('subject')]), outs, n + 1)
+        | ~else:
+            values(items.add(conv_one(g, #true)), outs, n)
+    unless n_subjects == 1
+    | syntax_meta.error("expected exactly one input written `_`, standing for the value being matched",
+                        args)
+    let answers:
+      for List (m in modes, i in 1 ..):
+        skip_when m == #'I
+        Syntax.make_id("any_" +& i)
+    let q = expr_meta.pack_s_exp(['#{judgment-holds}', [form, & items], answers])
+    let [out, ...] = outs
+    let holds = '(fun (subject): has_solution($q))'
+    '([$out, ...] :: converting(fun (subject :: satisfying($holds)) :~ List: first_solution($q)))'
+
+  // `Lang.nt` as an annotation
+  fun language_annot(lang :: Syntax, nt :: Syntax) :: Syntax:
+    'satisfying($(expr_meta.pack_s_exp(['#{redex-match?}', lang, conv_term(nt, #false)])))'
+
   fun mode_id(m :: Syntax) :: Syntax:
     match m
     | 'I': 'I'
@@ -620,8 +662,13 @@ defn.macro 'language $(name :: Identifier):
   let definition = defn_meta.pack_s_exp([& head, & prods, & bindings])
   let surface:
     expr_meta.pack_s_exp(['#{redex-surface-language}', name, (if parent | [parent] | []), & rows])
-  '$definition
-   def surface_info = $surface'
+  // In the annotation space, `name.nt` is "a term that matches `nt`"
+  '«
+     $definition
+     def surface_info = $surface
+     annot.macro '$name . $('$')(nt :: Identifier)':
+       language_annot('$name', nt)
+   »'
 
 // reduction name(Lang):
 //   ~domain: pattern              (optional)
@@ -729,7 +776,8 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
   // The Redex judgment form is bound in the judgment space. In the
   // expression space, the same name answers queries: `name(term, ...)`,
   // `name.solve(...)`, `name.derive(...)`, `name.explain(...)`, `name.trace(...)`,
-  // `name.rules`.
+  // `name.rules`. In the binding space, `name(term, ..., _, ..., pattern, ...)`
+  // matches a value that the judgment holds for.
   '«
      $(defn_meta.pack_s_exp(['#{define-judgment-form}', lang, & opts, & rules]))
      def rule_matchers :: List:
@@ -738,6 +786,8 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
      expr.macro '$name $('$')tail $('...')':
        ~all_stx: stx
        judgment_dispatch('$form', 'rule_matchers', '$mode', stx, '$('$')tail $('...')')
+     bind.macro '$name $('$')args $('$')tail $('...')':
+       values(judgment_bind('$form', '$mode', args), '$('$')tail $('...')')
    »'
 
 // term(template): builds an S-expression term; `$expr` escapes to Rhombus
@@ -788,6 +838,35 @@ expr.macro 'print_surface($(lang :: Identifier), $(e :: Group))':
 
 fun render_term(lang, t) :: String:
   rdx.#{render-term}(lang, t)
+
+// find_counterexample(Lang, pattern, expr): random testing with Redex's
+// `redex-check`. Generates terms matching `pattern` and evaluates `expr`
+// for each, with the pattern's variables available through `term`.
+// Returns a term for which `expr` is false, or #false if none was found.
+expr.macro
+| 'find_counterexample($(lang :: Identifier), $(pat :: Group), $(prop :: Group))':
+    let check:
+      expr_meta.pack_s_exp(['#{redex-check/quiet}', lang, conv_one(pat, #false), esc(prop)])
+    '(counterexample($check))'
+| 'find_counterexample($(lang :: Identifier), $(pat :: Group), $(prop :: Group), ~attempts: $(n :: Group))':
+    let check:
+      expr_meta.pack_s_exp(['#{redex-check/quiet}', lang, conv_one(pat, #false), esc(prop), esc(n)])
+    '(counterexample($check))'
+
+fun counterexample(result):
+  if result == #true
+  | #false
+  | rdx.#{counterexample-term}(result)
+
+// generate_term(Lang, pattern, size): a random term matching `pattern`
+expr.macro 'generate_term($(lang :: Identifier), $(pat :: Group), $(size :: Group))':
+  '$(expr_meta.pack_s_exp(['#{generate-term}', lang, conv_one(pat, #false), esc(size)]))'
+
+fun has_solution(results) :: Boolean:
+  results != PairList[]
+
+fun first_solution(results) :: List:
+  PairList.to_list(PairList.first(results))
 
 // Prints a summary of the tests run so far
 fun test_results():
