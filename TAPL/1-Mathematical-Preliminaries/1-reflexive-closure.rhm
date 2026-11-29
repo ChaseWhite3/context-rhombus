@@ -14,7 +14,24 @@
 //   raco test 1-reflexive-closure.rhm   the checks
 
 // If you already have the Lean 4 extension installed, and it can run its backslash input in other file types. I switched it on for Rhombus and Racket files in `~/context/.vscode/settings.json`. Type a backslash and a short name and it turns into the symbol:
-
+// {
+//   // Type the symbols of the TAPL lessons with a backslash, as in Lean:
+//   // \in ∈   \all ∀   \ex ∃   \sub ⊆   \un ∪   \=> ⇒   \le ≤   \or ∨
+//   // \lam λ  \to →    \|- ⊢   \G Γ     \_1 ₁   \--- ─  and the ones below.
+//   // This is the Lean 4 extension's input mode, switched on for Rhombus and
+//   // Racket files. The list is in TAPL/sets.rhm.
+//   "lean4.input.languages": ["lean4", "lean", "rhombus", "racket"],
+//   "lean4.input.customTranslations": {
+//     ";;": "⨾",
+//     "conv": "°",
+//     "'": "′",
+//     "''": "″",
+//     "diff": "∖",
+//     "pow": "𝒫",
+//     "step": "⟶",
+//     "bar": "──────────────────────"
+//   }
+// }
 // | Type   | Get | Type   | Get |
 // |--------|-----|--------|-----|
 // | `\in`  | ∈   | `\all` | ∀   |
@@ -126,6 +143,85 @@ judgment closure(Rel):
 // (2-symmetric-closure.rhm), and the transitive closure is the join of a
 // sequence built with composition (3-transitive-closure.rhm).
 
+// ---------------------------------------------------------------------------
+// THE BOOK'S DEFINITIONS, BY NUMBER
+//
+// Each definition of Chapter 2 that the exercise leans on, in the notation
+// of ../sets.rhm. A definition gives a name to a property; it asserts
+// nothing, so there is nothing in it to check. What can be checked is a
+// statement that uses the names, and the test module does that.
+//
+// Written this way a definition is also a procedure: given finite sets it
+// answers true or false. That is more than the book's definition, which
+// applies to any set, and it is why a check here can only ever cover the
+// finite cases it is run on.
+//
+// 2.1.1  Sets.  {a, b} by listing, { x | x ∈ S, ... } by comprehension,
+//        ∅, S ∖ T, and 𝒫(S). The size |S| is S.length(): a bar cannot be
+//        written here, because it already separates the parts of a set.
+// 2.1.2  ℕ and countable sets have no finite check, and are left out.
+
+// 2.1.3  An n-place relation on S₁, ..., Sₙ is a set of tuples R ⊆ S₁ × ... × Sₙ.
+// 2.1.5  For n = 2: a binary relation on S and T, and on S when they are the
+//        same. s R t is written (s, t) ∈ R.
+fun is_relation(R, S, T): R ⊆ S × T
+fun is_relation_on(R, S): is_relation(R, S, S)
+
+// 2.1.4  A one-place relation P on S is a predicate; P(s) means s ∈ P.
+fun is_predicate(P, S): P ⊆ S
+fun holds(P, s): s ∈ P
+
+// 2.1.7  The domain and the range of R.
+fun dom(R): { s | (s, t) ∈ R }
+fun range(R): { t | (s, t) ∈ R }
+
+// 2.1.8  R is a partial function if (s, t₁) ∈ R and (s, t₂) ∈ R give t₁ = t₂,
+//        and a total function from S if also dom(R) = S.
+fun is_partial_function(R): ∀ ((s, t₁) ∈ R, (s, t₂) ∈ R): t₁ == t₂
+fun is_total_function(R, S): is_partial_function(R) && dom(R) == S
+
+// 2.1.9  A partial function R is defined on s if s ∈ dom(R).
+fun is_defined(R, s): s ∈ dom(R)
+
+// 2.1.10 P is preserved by R if s R t and P(s) give P(t).
+fun is_preserved(P, R): ∀ (s, t) ∈ R: holds(P, s) ⇒ holds(P, t)
+
+// 2.2.1  R on S is reflexive, symmetric, transitive, antisymmetric.
+fun is_reflexive(R, S): ∀ s ∈ S: (s, s) ∈ R
+fun is_symmetric(R): ∀ (s, t) ∈ R: (t, s) ∈ R
+fun is_transitive(R): ∀ ((s, t) ∈ R, (t, u) ∈ R): (s, u) ∈ R
+fun is_antisymmetric(R): ∀ ((s, t) ∈ R, (t, s) ∈ R): s == t
+
+// 2.2.2  Preorder, partial order, total order.
+fun is_preorder(R, S): is_reflexive(R, S) && is_transitive(R)
+fun is_partial_order(R, S): is_preorder(R, S) && is_antisymmetric(R)
+fun is_total_order(R, S):
+  is_partial_order(R, S) && (∀ s t ∈ S: (s, t) ∈ R || (t, s) ∈ R)
+
+// 2.2.3  j is a join of s and t in the partial order R on S: it is above
+//        both, and below anything else that is. A meet is the same thing
+//        with the order turned round.
+fun is_join(j, s, t, R, S):
+  j ∈ S && (s, j) ∈ R && (t, j) ∈ R
+    && (∀ k ∈ S: (s, k) ∈ R && (t, k) ∈ R ⇒ (j, k) ∈ R)
+fun is_meet(m, s, t, R, S):
+  m ∈ S && (m, s) ∈ R && (m, t) ∈ R
+    && (∀ n ∈ S: (n, s) ∈ R && (n, t) ∈ R ⇒ (n, m) ∈ R)
+
+// 2.2.4  An equivalence on S.
+fun is_equivalence(R, S): is_reflexive(R, S) && is_transitive(R) && is_symmetric(R)
+
+// 2.2.5  C is the reflexive closure of R on S: the smallest reflexive
+//        relation that contains R. "Smallest" is spelled out as the book
+//        does, against every other candidate T.
+fun is_reflexive_closure(C, R, S):
+  is_reflexive(C, S) && R ⊆ C
+    && (∀ T ⊆ S × S: is_reflexive(T, S) && R ⊆ T ⇒ C ⊆ T)
+
+// 2.2.6  The relation the exercise defines. This is the book's formula; the
+//        judgment at the top of the file is the same thing as rules.
+fun prime(R, S): R ∪ { (s, s) | s ∈ S }
+
 // R′ by the judgment, on the three-element set of relations.rhm
 fun F(R :: Set) :: Set:
   as_relation(closure.solve([a, b, c], $(as_term(R))))
@@ -161,15 +257,64 @@ module test:
   check relations.length() ~is 512
   claim ∀ R ∈ relations: F(R) == R ∪ { (s, s) | s ∈ S }
 
+  // CHECKING IN WITH THE DEFINITIONS
+  //
+  // The exercise, word for word: for a relation R on a set S, R′ is the
+  // reflexive closure of R. Checked for every R on every S ⊆ {a, b, c}.
+  def U = {#'a, #'b, #'c}
+  claim ∀ (S ⊆ U, R ⊆ S × S): is_reflexive_closure(prime(R, S), R, S)
+  // The three steps of the proof, each a statement of its own. A step that
+  // was wrong, or that the proof skipped, shows up here as a counterexample.
+  claim ∀ (S ⊆ U, R ⊆ S × S): is_reflexive(prime(R, S), S)        // (1)
+  claim ∀ (S ⊆ U, R ⊆ S × S): R ⊆ prime(R, S)                     // (2)
+  claim ∀ (S ⊆ U, R ⊆ S × S, T ⊆ S × S):                          // (3)
+    is_reflexive(T, S) && R ⊆ T ⇒ prime(R, S) ⊆ T
+  // and the judgment is the formula
+  claim ∀ R ∈ relations: F(R) == prime(R, S)
+  // The definition has teeth: R itself is its own reflexive closure only
+  // when it is reflexive already, and the full relation is reflexive and
+  // contains R but is not the smallest.
+  claim ∀ R ⊆ U × U: is_reflexive_closure(R, R, U) == is_reflexive(R, U)
+  check is_reflexive_closure(U × U, ∅, U) ~is #false
+  check is_reflexive_closure(prime(∅, U), ∅, U) ~is #true
+
+  // The other definitions, on small examples.
+  def R = {(#'a, #'b), (#'b, #'c)}
+  check is_relation_on(R, U) ~is #true
+  check dom(R) ~is {#'a, #'b}                                     // 2.1.7
+  check range(R) ~is {#'b, #'c}
+  check is_partial_function(R) ~is #true                          // 2.1.8
+  check is_total_function(R, U) ~is #false                        //   c has no image
+  check is_partial_function(R ∪ {(#'a, #'c)}) ~is #false
+  check is_defined(R, #'a) && !is_defined(R, #'c) ~is #true       // 2.1.9
+  check is_preserved({#'b, #'c}, R) ~is #true                     // 2.1.10: b R c stays inside
+  check is_preserved({#'a}, R) ~is #false                         //   a R b leaves {a}
+  check is_reflexive(R, U) ~is #false                             // 2.2.1
+  check is_symmetric(R) ~is #false
+  check is_transitive(R) ~is #false
+  check is_antisymmetric(R) ~is #true
+  check is_equivalence(U × U, U) ~is #true                        // 2.2.4
+  // 2.2.2 and 2.2.3, on the subsets of U ordered by inclusion: a partial
+  // order that is not total, where the join is the union and the meet the
+  // intersection. This is the lattice the algebraic proof works in, one
+  // level down: there the elements are relations.
+  def subsets = 𝒫(U)
+  def inclusion = { (A, B) | A B ∈ subsets, A ⊆ B }
+  check is_partial_order(inclusion, subsets) ~is #true
+  check is_total_order(inclusion, subsets) ~is #false
+  claim ∀ A B ∈ subsets: is_join(A ∪ B, A, B, inclusion, subsets)
+  claim ∀ A B ∈ subsets: is_meet(A ∩ B, A, B, inclusion, subsets)
+  // a join is unique
+  claim ∀ A B J ∈ subsets: is_join(J, A, B, inclusion, subsets) ⇒ J == A ∪ B
+
   // CHECKS OF THE ALGEBRA, on every relation on S. None is a proof: the
   // proofs above hold for any S. Here a relation is a set of pairs, ≤ is
   // inclusion, ∨ is union, and F is the judgment.
-  fun is_reflexive(T): identity ≤ T
   claim ∀ R ∈ relations: F(R) == R ∨ identity
   // Reflexive, Extensive and Least, and the adjunction, monotonicity,
   // idempotence and fixed points that follow. 64 of the 512 relations are
   // reflexive.
-  check check_closure_operator(F, is_reflexive) ~is 64
+  check check_closure_operator(F, fun (T): is_reflexive(T, S)) ~is 64
   // monotonicity had this many pairs to cover
   check { (R, T) | R T ∈ relations, R ≤ T }.length() ~is 19683
 

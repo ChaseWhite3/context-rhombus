@@ -31,7 +31,7 @@
 // file to be told its name.)
 //
 //   \in ∈    \nin ∉   \sub ⊆   \un ∪    \cap ∩    \diff ∖   \x ×   \pow 𝒫
-//   \all ∀   \ex ∃    \=> ⇒    \ne ≠
+//   \all ∀   \ex ∃    \=> ⇒    \ne ≠    \empty ∅
 //   \le ≤    \or ∨    \conv °  \;; ⨾    \Or ⋁
 //   \lam λ   \to →    \|- ⊢    \G Γ     \|-> ↦    \step ⟶
 //   \_1 ₁    \_i ᵢ    \' ′     \'' ″    \^+ ⁺
@@ -41,7 +41,7 @@ export:
   rename:
     braces as #%braces
     parens as #%parens
-  ∈ ∉ ⊆ ∪ ∩ ∖ × ⇒
+  ∈ ∉ ⊆ ∪ ∩ ∖ × ⇒ ≠ ∅
   ∀ ∃
   𝒫
   claim
@@ -95,6 +95,11 @@ operator x ∈ a:
 operator x ∉ a:
   ~order: order_comparison
   !member(x, a)
+operator x ≠ y:
+  ~order: order_comparison
+  x != y
+// the empty set
+expr.macro '∅': 'Set{}'
 operator a ⊆ b:
   ~order: order_comparison
   subset(a, b)
