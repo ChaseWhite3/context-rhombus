@@ -1,0 +1,5 @@
+# Racket build output (raco make / DrRacket / language server)
+compiled/
+
+# Editor backup files
+*~
