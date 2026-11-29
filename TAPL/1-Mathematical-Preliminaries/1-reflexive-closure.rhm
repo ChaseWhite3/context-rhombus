@@ -6,6 +6,12 @@
 //   R′ = R ∪ {(s,s) | s ∈ S}
 //
 // A union has two ways in, so the judgment has two rules.
+//
+// The proof is given twice below the rules: once pair by pair, as the book
+// would, and once in the algebra of relations, where no pair is mentioned.
+//
+//   racket 1-reflexive-closure.rhm      the examples
+//   raco test 1-reflexive-closure.rhm   the checks
 import:
   "../../rhombus-redex/redex.rhm" open
 
@@ -26,6 +32,90 @@ judgment closure(Rel):
     s ∈ S
     ────────────────────────
     closure(S, R, (s, s))
+
+// ---------------------------------------------------------------------------
+// THE PROOF, PAIR BY PAIR
+//
+// Definition 2.2.5: the reflexive closure of R is the smallest reflexive
+// relation that contains R. Three things to show.
+//
+//   (1) R′ is reflexive.   Take any s ∈ S. Rule "refl" gives (s,s) ∈ R′.
+//   (2) R′ contains R.     Take any (s,t) ∈ R. Rule "in R" gives (s,t) ∈ R′.
+//   (3) R′ is the smallest. Let T be reflexive and contain R, and take any
+//       (s,t) ∈ R′. Its derivation ends in one of the two rules:
+//         "in R":  (s,t) ∈ R, and R ⊆ T, so (s,t) ∈ T.
+//         "refl":  t = s and s ∈ S, and T is reflexive, so (s,s) ∈ T.
+//       Either way (s,t) ∈ T. So R′ ⊆ T.
+//
+// ---------------------------------------------------------------------------
+// THE PROOF, IN THE ALGEBRA OF RELATIONS
+//
+// The relations on S, ordered by inclusion, are a lattice. Write R ≤ T for
+// R ⊆ T, R ∨ T for the union, and 1 for the identity relation
+// {(s,s) | s ∈ S}. These are the morphisms S → S of the allegory of sets and
+// relations, with its order, its unions and its identity; nothing below
+// uses composition or converse. A relation T is reflexive exactly when
+// 1 ≤ T. The definition above reads
+//
+//   F(R) = R ∨ 1
+//
+// All that is used of ∨ is that it is the least upper bound:
+//
+//   (J1)  A ≤ A ∨ B
+//   (J2)  B ≤ A ∨ B
+//   (J3)  if A ≤ C and B ≤ C then A ∨ B ≤ C
+//
+// and of ≤ that it is reflexive and transitive.
+//
+//   Reflexive.    1 ≤ R ∨ 1 = F(R), by J2. So F(R) is reflexive.
+//   Extensive.    R ≤ R ∨ 1 = F(R), by J1.
+//   Least.        Let T be reflexive with R ≤ T. Then R ≤ T and 1 ≤ T, so
+//                 F(R) = R ∨ 1 ≤ T by J3.
+//
+// Those three are (1), (2) and (3): F(R) is the reflexive closure of R.
+// The rest follows from them without looking at ∨ again.
+//
+//   Adjunction.   For reflexive T:   F(R) ≤ T  if and only if  R ≤ T.
+//                 Left to right: R ≤ F(R) ≤ T, by Extensive and transitivity.
+//                 Right to left: Least.
+//   Monotone.     If R ≤ T then R ≤ T ≤ F(T), and F(T) is reflexive, so
+//                 F(R) ≤ F(T) by Least.
+//   Idempotent.   F(F(R)) ≤ F(R) by Least, taking T = F(R), which is
+//                 reflexive and above itself. F(R) ≤ F(F(R)) by Extensive.
+//   Fixed points. F(R) = R exactly when R is reflexive: if 1 ≤ R then
+//                 F(R) ≤ R by Least, and R ≤ F(R); conversely 1 ≤ F(R) = R.
+//
+// These four use only Reflexive, Extensive and Least, so they hold for any
+// closure; relations.rhm states that once, for the lessons that follow.
+//
+// Extensive, monotone and idempotent together say F is a closure operator.
+// The adjunction says more exactly what kind: writing U for the inclusion of
+// the reflexive relations among all relations on S,
+//
+//   F(R) ≤ T   if and only if   R ≤ U(T)
+//
+// so F is left adjoint to U. Both sides are orders, so this is a Galois
+// connection: an adjunction between two partially ordered sets.
+//
+// WHERE THE TWO PROOFS MEET
+//
+// The judgment is the join, written out one pair at a time.
+//
+//   rule "in R"   is J1: whatever is in R is in R ∨ 1.
+//   rule "refl"   is J2: whatever is in 1 is in R ∨ 1.
+//   J3 is that there are no other rules: a pair is in R ∨ 1 only by one of
+//                 the two. That is the case analysis of step (3), and what
+//                 `closure.by` reports.
+//
+// The algebra forgets one thing the judgment keeps. When (a,a) is already in
+// R it is in R ∨ 1 for two reasons, and `closure.by` gives both rules; in
+// the lattice R ∨ 1 is one relation and has no memory of how a pair got
+// there.
+//
+// The same shape gives the other closures of 2.2.5, each needing more of the
+// allegory: the symmetric closure is R ∨ R°, with converse
+// (2-symmetric-closure.rhm), and the transitive closure is the join of a
+// sequence built with composition (3-transitive-closure.rhm).
 
 module main:
   println("R′ for S = {a,b,c}, R = {(a,b),(b,c)}:")
@@ -76,3 +166,43 @@ module test:
     def found = for Set (p in closure.solve([a, b, c], $(relation(pairs)))):
       PairList.to_list(p)
     check found ~is expected
+
+  // CHECKS OF THE ALGEBRA, on every relation on {a, b, c}. None is a proof:
+  // the proofs above hold for any S. Here a relation is a set of pairs,
+  // ≤ is inclusion, and F is the judgment.
+  def [every, ...] = for List (pairs in relations): Set(& pairs)
+  fun F(r :: Set) :: Set:
+    for Set (p in closure.solve([a, b, c], $(relation(for List (x in r): x)))):
+      PairList.to_list(p)
+  fun leq(r :: Set, t :: Set): for all (p in r): p in t
+  def identity = Set(& (for List (s in elements): [s, s]))
+  def [closed, ...] = [F(every), ...]
+  def reflexive = for List (t in [every, ...]):
+    keep_when leq(identity, t)
+    t
+  check reflexive.length() ~is 64
+
+  for (r in [every, ...], fr in [closed, ...]):
+    check fr ~is r ++ identity                 // F(R) = R ∨ 1
+    check leq(identity, fr) ~is #true          // reflexive
+    check leq(r, fr) ~is #true                 // extensive
+    check F(fr) ~is fr                         // idempotent
+    check (fr == r) ~is leq(identity, r)       // fixed points: the reflexive relations
+    // the adjunction, which has Least as its right-to-left half
+    for (t in reflexive):
+      check leq(fr, t) ~is leq(r, t)
+  // monotone: over the 19683 pairs with R ≤ T
+  def mutable below = 0
+  for (r in [every, ...], fr in [closed, ...]):
+    for (t in [every, ...], ft in [closed, ...]):
+      when leq(r, t)
+      | below := below + 1
+        check leq(fr, ft) ~is #true
+  check below ~is 19683
+
+  // J1, J2 and J3 are the rules: every derivation ends in one of the two,
+  // and a pair in both R and 1 has both.
+  check closure.rules ~is ["in R", "refl"]
+  check closure.by([a, b], [(a, b)], (a, b)) ~is ["in R"]       // J1
+  check closure.by([a, b], [(a, b)], (b, b)) ~is ["refl"]       // J2
+  check closure.by([a, b], [(a, b)], (b, a)) ~is []             // J3: no other way in

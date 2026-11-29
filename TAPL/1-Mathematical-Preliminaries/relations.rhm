@@ -1,0 +1,123 @@
+#lang rhombus
+// What the closure lessons share: the language of relations on a set, the
+// algebra of relations as Rhombus functions to check against, and the part
+// of each proof that is the same for every closure.
+import:
+  "../../rhombus-redex/redex.rhm" open
+
+export:
+  Rel
+  elements
+  relations
+  identity
+  as_term
+  as_relation
+  leq
+  converse
+  compose
+  check_closure_operator
+
+language Rel:
+  ~strict
+  s: variable_not_otherwise_mentioned
+  S: [s, ...]
+  R: [(s, s), ...]
+
+// ---------------------------------------------------------------------------
+// THE PART OF THE PROOF EVERY CLOSURE SHARES
+//
+// The relations on S, ordered by inclusion, are a partially ordered set.
+// Take any property of relations, and any operation F on relations, with
+//
+//   (C1)  F(R) has the property
+//   (C2)  R ≤ F(R)
+//   (C3)  if T has the property and R ≤ T, then F(R) ≤ T
+//
+// These say F(R) is the smallest relation with the property that contains R:
+// the closure of R under the property, in the sense of Definition 2.2.5.
+// Each lesson proves C1, C2 and C3 for its own F. The rest follows from the
+// three alone, by the order being reflexive and transitive.
+//
+//   Adjunction.   For T with the property:  F(R) ≤ T  if and only if  R ≤ T.
+//                 Left to right: R ≤ F(R) ≤ T, by C2.
+//                 Right to left: C3.
+//   Monotone.     If R ≤ T then R ≤ T ≤ F(T) by C2, and F(T) has the property
+//                 by C1, so F(R) ≤ F(T) by C3.
+//   Idempotent.   F(F(R)) ≤ F(R) by C3, taking T = F(R): it has the property
+//                 by C1 and is above itself. F(R) ≤ F(F(R)) by C2.
+//   Fixed points. F(R) = R exactly when R has the property. If it has, then
+//                 F(R) ≤ R by C3, and R ≤ F(R) by C2. Conversely F(R) has it
+//                 by C1.
+//
+// Extensive (C2), monotone and idempotent say F is a closure operator. The
+// adjunction says F is left adjoint to the inclusion of the relations with
+// the property among all relations. Both are orders, so this is a Galois
+// connection.
+
+// ---------------------------------------------------------------------------
+// The algebra, on a three-element set, to check the judgments against. A
+// relation is a set of pairs.
+
+def elements = [#'a, #'b, #'c]
+
+def all_pairs:
+  for List:
+    each x in elements
+    each y in elements
+    [x, y]
+
+fun subsets(xs :: List):
+  match xs
+  | []: [[]]
+  | [x, & rest]:
+      def r = subsets(rest)
+      r ++ (for List (sub in r): [x] ++ sub)
+
+// every relation on the three elements: 512 of them
+def relations :: List = for List (pairs in subsets(all_pairs)): Set(& pairs)
+
+// 1, the identity relation
+def identity = Set(& (for List (s in elements): [s, s]))
+
+// a set of pairs as a Redex term, and the pairs a judgment gave as a set
+fun as_term(r :: Set):
+  for PairList (p in r): PairList[p[0], p[1]]
+fun as_relation(results :: List) :: Set:
+  for Set (p in results): PairList.to_list(p)
+
+// R ≤ T
+fun leq(r :: Set, t :: Set): for all (p in r): p in t
+
+// R°, the converse
+fun converse(r :: Set) :: Set:
+  for Set (p in r): [p[1], p[0]]
+
+// R;T, the composite: s to u when s is R-related to some t that is T-related to u
+fun compose(r :: Set, t :: Set) :: Set:
+  for Set:
+    each p in r
+    each q in t
+    keep_when p[1] == q[0]
+    [p[0], q[1]]
+
+// C1, C2, C3 and what follows from them, for F on every relation.
+// Returns how many relations have the property.
+fun check_closure_operator(F, has_property) :: Int:
+  def closures = for List (r in relations): F(r)
+  def with_property = for List (t in relations):
+    keep_when has_property(t)
+    t
+  for (r in relations, fr in closures):
+    check has_property(fr) ~is #true                 // C1
+    check leq(r, fr) ~is #true                       // C2
+    check F(fr) ~is fr                               // idempotent
+    check (fr == r) ~is has_property(r)              // fixed points
+    // the adjunction, whose right-to-left half is C3
+    for (t in with_property):
+      check leq(fr, t) ~is leq(r, t)
+  // monotone, over every pair with R ≤ T
+  for (r in relations, fr in closures):
+    for (t in relations, ft in closures):
+      when leq(r, t)
+      | check leq(fr, ft) ~is #true
+  with_property.length()

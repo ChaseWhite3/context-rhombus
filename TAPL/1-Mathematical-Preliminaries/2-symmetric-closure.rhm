@@ -1,0 +1,120 @@
+#lang rhombus
+// The symmetric closure of Definition 2.2.5, written with rhombus-redex.
+//
+//   Rˢ = R ∪ {(t,s) | (s,t) ∈ R}
+//
+// As with the reflexive closure, a union has two ways in, so the judgment
+// has two rules. What is new is the converse: the second rule reads R
+// backwards.
+//
+//   racket 2-symmetric-closure.rhm      the examples
+//   raco test 2-symmetric-closure.rhm   the checks
+import:
+  "../../rhombus-redex/redex.rhm" open
+  "relations.rhm" open
+
+judgment symmetric(Rel):
+  ~mode: I O
+  ~contract: R (s, s)
+  rule "in R":
+    (s₁, s₂) ∈ R
+    ──────────────────────────
+    symmetric(R, (s₁, s₂))
+  rule "converse":
+    (s₂, s₁) ∈ R
+    ──────────────────────────
+    symmetric(R, (s₁, s₂))
+
+// ---------------------------------------------------------------------------
+// THE PROOF, PAIR BY PAIR
+//
+// R is symmetric if (t,s) ∈ R whenever (s,t) ∈ R (2.2.1).
+//
+//   (1) Rˢ is symmetric.  Take (s,t) ∈ Rˢ. Its derivation ends in one of the
+//       two rules.
+//         "in R":      (s,t) ∈ R, so rule "converse" gives (t,s) ∈ Rˢ.
+//         "converse":  (t,s) ∈ R, so rule "in R" gives (t,s) ∈ Rˢ.
+//   (2) Rˢ contains R.    Rule "in R".
+//   (3) Rˢ is the smallest. Let T be symmetric and contain R, and take
+//       (s,t) ∈ Rˢ.
+//         "in R":      (s,t) ∈ R ⊆ T.
+//         "converse":  (t,s) ∈ R ⊆ T, and T is symmetric, so (s,t) ∈ T.
+//
+// ---------------------------------------------------------------------------
+// THE PROOF, IN THE ALGEBRA OF RELATIONS
+//
+// Besides the order ≤ and the join ∨ of the reflexive closure, this uses the
+// converse R°, which reads a relation backwards. The definition reads
+//
+//   G(R) = R ∨ R°
+//
+// A relation T is symmetric exactly when T° ≤ T. Of the converse all that
+// is used is
+//
+//   (V1)  R°° = R
+//   (V2)  if R ≤ T then R° ≤ T°
+//   (V3)  (R ∨ T)° = R° ∨ T°
+//
+// which hold in any allegory with unions, and of the join that it is the
+// least upper bound, J1, J2 and J3 of the reflexive closure.
+//
+//   C1, symmetric.  G(R)° = (R ∨ R°)° = R° ∨ R°° = R° ∨ R = G(R), by V3,
+//                   V1 and the join not minding the order of its parts. So
+//                   G(R)° ≤ G(R).
+//   C2, extensive.  R ≤ R ∨ R° = G(R), by J1.
+//   C3, least.      Let T be symmetric with R ≤ T. Then R° ≤ T° by V2, and
+//                   T° ≤ T, so R° ≤ T. With R ≤ T, J3 gives R ∨ R° ≤ T.
+//
+// So G(R) is the symmetric closure of R. That G is monotone and idempotent,
+// that its fixed points are the symmetric relations, and that it is left
+// adjoint to the inclusion of the symmetric relations, all follow from C1,
+// C2 and C3 alone: see relations.rhm.
+//
+// WHERE THE TWO PROOFS MEET
+//
+//   rule "in R"      is J1: whatever is in R is in R ∨ R°.
+//   rule "converse"  is J2, with the converse written out: (s₁,s₂) is in R°
+//                    exactly when (s₂,s₁) is in R.
+//   J3 is that there are no other rules.
+//
+// Step (1) pair by pair swaps the two rules; in the algebra the same step is
+// V3 swapping the two halves of the join. A pair that R holds both ways
+// round is in G(R) by both rules, which `symmetric.by` reports and the
+// lattice does not see.
+
+fun G(r :: Set) :: Set:
+  as_relation(symmetric.solve($(as_term(r))))
+
+module main:
+  println("Rˢ for R = {(a,b),(b,c)}:")
+  def pairs = for List (p in symmetric.solve([(a, b), (b, c)])):
+    surface_string(Rel, p)
+  println("  " ++ String.join(pairs, " "))
+  println("why is (b,a) in Rˢ?")
+  symmetric.explain([(a, b), (b, c)], (b, a))
+  println("why is (a,c) in Rˢ?")
+  symmetric.explain([(a, b), (b, c)], (a, c))
+
+module test:
+  check symmetric([(a, b), (b, c)], (a, b)) ~is #true
+  check symmetric([(a, b), (b, c)], (b, a)) ~is #true
+  check symmetric([(a, b), (b, c)], (a, a)) ~is #false     // not the reflexive closure
+  check symmetric([(a, b), (b, c)], (a, c)) ~is #false     // nor the transitive one
+
+  // J1, J2 and J3 are the rules
+  check symmetric.rules ~is ["in R", "converse"]
+  check symmetric.by([(a, b)], (a, b)) ~is ["in R"]
+  check symmetric.by([(a, b)], (b, a)) ~is ["converse"]
+  check symmetric.by([(a, b)], (a, c)) ~is []
+  // a pair R holds both ways round is in for two reasons
+  check symmetric.by([(a, b), (b, a)], (a, b)) ~is ["in R", "converse"]
+
+  // CHECKS OF THE ALGEBRA, on every relation on {a, b, c}. None is a proof.
+  fun is_symmetric(t): leq(converse(t), t)
+  for (r in relations):
+    check G(r) ~is r ++ converse(r)                       // G(R) = R ∨ R°
+    check converse(converse(r)) ~is r                     // V1
+    check converse(r ++ identity) ~is converse(r) ++ identity   // V3, with 1° = 1
+  // C1, C2, C3, and the adjunction, monotonicity, idempotence and fixed
+  // points that follow. 64 of the 512 relations are symmetric.
+  check check_closure_operator(G, is_symmetric) ~is 64

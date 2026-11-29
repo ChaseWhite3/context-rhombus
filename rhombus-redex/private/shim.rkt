@@ -32,6 +32,7 @@
          registered-matchers
          side:∈ side:∉ side:≠ side:=
          redex-alpha-equivalent?
+         redex-uses
          redex-unique-result
          call-with-renaming
          term-language
@@ -336,6 +337,20 @@
   (syntax-case stx ()
     [(_ ctx (_ g))
      #`(rhombus-expression #,(reattach #'ctx #'g))]))
+
+;; (redex-uses id ...)
+;;
+;; Redex finds a judgment or metafunction named in a rule by its name, and
+;; the name does not survive into the expanded program as a reference. So an
+;; editor has nothing to follow from it: no arrow, and no "go to definition".
+;; This records each such name as a use of what it is bound to, which is the
+;; way a macro tells the editor about a reference it consumed.
+(define-syntax (redex-uses stx)
+  (syntax-case stx ()
+    [(_ id ...)
+     (syntax-property #'(void)
+                      'disappeared-use
+                      (map syntax-local-introduce (syntax->list #'(id ...))))]))
 
 (define (redex-alpha-equivalent? lang a b) (and (alpha-equivalent? lang a b) #t))
 

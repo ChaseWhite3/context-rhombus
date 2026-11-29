@@ -1,0 +1,172 @@
+#lang rhombus
+// TAPL Exercise 2.2.7, written with rhombus-redex: a constructive definition
+// of the transitive closure.
+//
+//   R₀   = R
+//   Rᵢ₊₁ = Rᵢ ∪ {(s,u) | for some t, (s,t) ∈ Rᵢ and (t,u) ∈ Rᵢ}
+//   R⁺   = the union of all the Rᵢ
+//
+// Show that R⁺ is really the transitive closure of R.
+//
+// The judgment below is one stage: given Rᵢ it gives the pairs of Rᵢ₊₁. It
+// has two rules for the two sides of the union. What is new is composition:
+// the second rule goes through a middle point.
+//
+//   racket 3-transitive-closure.rhm      the examples
+//   raco test 3-transitive-closure.rhm   the checks
+import:
+  "../../rhombus-redex/redex.rhm" open
+  "relations.rhm" open
+
+judgment grows(Rel):
+  ~mode: I O
+  ~contract: R (s, s)
+  rule "old":
+    (s₁, s₂) ∈ R
+    ──────────────────────
+    grows(R, (s₁, s₂))
+  rule "compose":
+    (s₁, s₂) ∈ R
+    (s₂, s₃) ∈ R
+    ──────────────────────
+    grows(R, (s₁, s₃))
+
+// R₀, R₁, ... up to the first stage that adds nothing. On a finite set there
+// is one, and every later stage equals it, so it is the union of them all.
+fun stages(r :: Set) :: List:
+  def next = as_relation(grows.solve($(as_term(r))))
+  if next == r
+  | [r]
+  | List.cons(r, stages(next))
+
+// R⁺
+fun plus(r :: Set) :: Set:
+  def all = stages(r)
+  all[all.length() - 1]
+
+// ---------------------------------------------------------------------------
+// THE PROOF, PAIR BY PAIR
+//
+// R is transitive if (s,u) ∈ R whenever (s,t) ∈ R and (t,u) ∈ R (2.2.1).
+// First, the stages only grow: Rᵢ ⊆ Rᵢ₊₁ by rule "old", so Rᵢ ⊆ Rⱼ for i ≤ j.
+//
+//   (1) R⁺ contains R.   R = R₀ ⊆ R⁺.
+//   (2) R⁺ is transitive. Take (s,t) and (t,u) in R⁺: say (s,t) ∈ Rᵢ and
+//       (t,u) ∈ Rⱼ. Let m be the larger of i and j. Both pairs are in Rₘ,
+//       so rule "compose" gives (s,u) ∈ Rₘ₊₁ ⊆ R⁺.
+//   (3) R⁺ is the smallest. Let T be transitive and contain R. By induction
+//       on i, Rᵢ ⊆ T.
+//         i = 0:  R₀ = R ⊆ T.
+//         i + 1:  take a pair of Rᵢ₊₁. Its derivation ends in one of the two
+//                 rules.
+//                   "old":      it is in Rᵢ ⊆ T, by the induction hypothesis.
+//                   "compose":  it is (s,u) with (s,t) and (t,u) in Rᵢ ⊆ T,
+//                               and T is transitive, so (s,u) ∈ T.
+//       Every pair of R⁺ is in some Rᵢ, so R⁺ ⊆ T.
+//
+// ---------------------------------------------------------------------------
+// THE PROOF, IN THE ALGEBRA OF RELATIONS
+//
+// Besides the order ≤ and the join ∨, this uses composition: R;T relates s
+// to u when s is R-related to some t that is T-related to u. A relation T
+// is transitive exactly when T;T ≤ T. The definition reads
+//
+//   R₀ = R       Rᵢ₊₁ = Rᵢ ∨ Rᵢ;Rᵢ       R⁺ = ⋁ Rᵢ
+//
+// with ⋁ the join of the whole sequence: the least relation above every
+// Rᵢ. Of composition all that is used is
+//
+//   (M1)  if R ≤ R′ and T ≤ T′ then R;T ≤ R′;T′
+//   (M2)  (⋁ Aᵢ);(⋁ Bⱼ) = ⋁ Aᵢ;Bⱼ, the join on the right over every i and j
+//
+// M1 holds in any allegory. M2 needs composition to distribute over the
+// joins of a sequence, which it does for relations between sets. This is
+// the one place the proof asks for more than a lattice: the reflexive and
+// symmetric closures are finite joins, and this one is not.
+//
+//   The stages grow.  Rᵢ ≤ Rᵢ ∨ Rᵢ;Rᵢ = Rᵢ₊₁ by J1, so Rᵢ ≤ Rⱼ for i ≤ j.
+//   C2, extensive.    R = R₀ ≤ ⋁ Rᵢ = R⁺.
+//   C1, transitive.   R⁺;R⁺ = (⋁ Rᵢ);(⋁ Rⱼ) = ⋁ Rᵢ;Rⱼ by M2. For each i and
+//                     j, with m the larger, Rᵢ;Rⱼ ≤ Rₘ;Rₘ by M1 and the
+//                     stages growing, and Rₘ;Rₘ ≤ Rₘ₊₁ ≤ R⁺ by J2. So every
+//                     Rᵢ;Rⱼ is below R⁺, and so is their join.
+//   C3, least.        Let T be transitive with R ≤ T. By induction on i,
+//                     Rᵢ ≤ T: R₀ = R ≤ T; and if Rᵢ ≤ T then Rᵢ;Rᵢ ≤ T;T by
+//                     M1, and T;T ≤ T, so Rᵢ₊₁ = Rᵢ ∨ Rᵢ;Rᵢ ≤ T by J3. T is
+//                     above every Rᵢ, so it is above their join R⁺.
+//
+// So R⁺ is the transitive closure of R. That the operation is monotone and
+// idempotent, that its fixed points are the transitive relations, and that
+// it is left adjoint to the inclusion of the transitive relations, follow
+// from C1, C2 and C3 alone: see relations.rhm.
+//
+// WHERE THE TWO PROOFS MEET
+//
+//   rule "old"      is J1: whatever is in Rᵢ is in Rᵢ ∨ Rᵢ;Rᵢ.
+//   rule "compose"  is J2, with the composite written out: (s₁,s₃) is in
+//                   Rᵢ;Rᵢ exactly when some s₂ has (s₁,s₂) and (s₂,s₃) in Rᵢ.
+//   J3 is that there are no other rules, which is the case analysis inside
+//                   the induction of step (3).
+//
+// The induction on i is in both proofs, and is not something the lattice
+// does for us: it is how one reasons about the join of a sequence built by
+// repeating a step. A pair that Rᵢ holds outright and also through a middle
+// point is in Rᵢ₊₁ by both rules, which `grows.by` reports.
+
+module main:
+  def r = Set([#'a, #'b], [#'b, #'c], [#'c, #'a])
+  fun show(t :: Set): surface_string(Rel, as_term(t))
+  println("the stages for R = {(a,b),(b,c),(c,a)}:")
+  for (stage in stages(r), i in 0 ..):
+    println("  R" +& i +& " = " ++ show(stage))
+  println("why is (a,c) in R₁?")
+  grows.explain([(a, b), (b, c), (c, a)], (a, c))
+
+module test:
+  check grows([(a, b), (b, c)], (a, b)) ~is #true
+  check grows([(a, b), (b, c)], (a, c)) ~is #true
+  check grows([(a, b), (b, c)], (c, a)) ~is #false
+  check plus(Set([#'a, #'b], [#'b, #'c])) ~is Set([#'a, #'b], [#'b, #'c], [#'a, #'c])
+  // a cycle closes up to everything
+  check plus(Set([#'a, #'b], [#'b, #'c], [#'c, #'a])).length() ~is 9
+
+  // J1, J2 and J3 are the rules
+  check grows.rules ~is ["old", "compose"]
+  check grows.by([(a, b), (b, c)], (a, b)) ~is ["old"]
+  check grows.by([(a, b), (b, c)], (a, c)) ~is ["compose"]
+  check grows.by([(a, b), (b, c)], (c, a)) ~is []
+  // a pair held outright and also through a middle point is in for two reasons
+  check grows.by([(a, b), (b, c), (a, c)], (a, c)) ~is ["old", "compose"]
+  // the derivation shows the middle point
+  check grows.derive([(a, b), (b, c)], (a, c))[0].stack_string().split("\n").drop(1) ~is ["  [a, b] ∈ [(a, b), (b, c)]", "  [b, c] ∈ [(a, b), (b, c)]"]
+
+  // CHECKS OF THE ALGEBRA, on every relation on {a, b, c}. None is a proof.
+  fun is_transitive(t): leq(compose(t, t), t)
+  def transitive = for List (t in relations):
+    keep_when is_transitive(t)
+    t
+  // the relation holding every pair
+  def everything = for Set:
+    each x in elements
+    each y in elements
+    [x, y]
+  for (r in relations):
+    def all = stages(r)
+    // one stage is Rᵢ ∨ Rᵢ;Rᵢ, and the stages grow
+    for (stage in all, later in all.drop(1)):
+      check later ~is stage ++ compose(stage, stage)
+      check leq(stage, later) ~is #true
+    // on three elements two stages are enough
+    check all.length() <= 3 ~is #true
+    // Definition 2.2.5 read literally: R⁺ is what every transitive relation
+    // containing R has in common
+    def common = for values(common = everything) (t in transitive):
+      if leq(r, t)
+      | for Set (p in common):
+          keep_when p in t
+          p
+      | common
+    check plus(r) ~is common
+  // C1, C2, C3, and the adjunction, monotonicity, idempotence and fixed
+  // points that follow. 171 of the 512 relations are transitive.
+  check check_closure_operator(plus, is_transitive) ~is 171

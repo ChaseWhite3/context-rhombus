@@ -27,6 +27,7 @@ import:
       #{redex-register-judgment}
       #{redex-register-clauses}
       #{redex-unique-result}
+      #{redex-uses}
       #{side:∈}
       #{side:∉}
       #{side:≠}
@@ -261,6 +262,13 @@ meta:
   def mutable checking :: Boolean = #false
   def mutable defining :: List = []
 
+  // The judgments and metafunctions named in the rules being converted, for
+  // the editor: see `redex-uses` in "private/shim.rkt"
+  def mutable uses :: List = []
+
+  fun record_uses() :: Syntax:
+    expr_meta.pack_s_exp(['#{redex-uses}', & uses])
+
   fun info_of(lang :: Syntax) :: maybe(LangInfo):
     match rdx.#{language-info}(lang)
     | PairList[PairList[PairList[name, level, assoc], ...], PairList[kw, ...], PairList[nt, ...],
@@ -276,6 +284,7 @@ meta:
     current_info := lang && info_of(lang!!)
     checking := check
     defining := names
+    uses := []
     strict_defining := #false
 
   fun prefix_of(name :: String) :: String:
@@ -461,7 +470,11 @@ meta:
         | '$(id :: Identifier)':
             unless head || aliases.has_key(Syntax.unwrap(id))
             | check_name(id, rdx.#{redex-name}(to_string(id)))
-            alias(id)
+            let converted = alias(id)
+            when !aliases.has_key(Syntax.unwrap(id))
+                   && ((to_string(id) in defining) || rdx.#{bound-id?}(id))
+            | uses := uses.add(converted)
+            converted
         | '$(k :: Keyword)': conv_keyword(k)
         | '$(o :: Operator)':
             let name = to_string(Syntax.unwrap_op(o))
@@ -1349,7 +1362,10 @@ defn.macro 'reduction $(name :: Identifier)($(lang :: Identifier)):
     if base
     | ['#{extend-reduction-relation}', base, lang]
     | ['#{reduction-relation}', lang]
-  'def $name = $(expr_meta.pack_s_exp([& head, & opts, & rules]))'
+  '«
+     def $name = $(expr_meta.pack_s_exp([& head, & opts, & rules]))
+     def uses_recorded = $(record_uses())
+   »'
 
 // metafunction name(Lang):
 //   ~contract: pattern ... -> pattern     (optional)
@@ -1425,8 +1441,12 @@ defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
                                   ['#{judgment-holds}', [clauses, & args, any_result],
                                    any_result]]]]]))
        def clause_surface = $(expr_meta.pack_s_exp(['#{redex-register-clauses}', clauses, lang, name]))
+       def uses_recorded = $(record_uses())
      »'
-  | '$(defn_meta.pack_s_exp(['#{define-metafunction}', lang, & contract, & cases]))'
+  | '«
+       $(defn_meta.pack_s_exp(['#{define-metafunction}', lang, & contract, & cases]))
+       def uses_recorded = $(record_uses())
+     »'
 
 // judgment name(Lang):
 //   ~mode: I I O
@@ -1490,6 +1510,7 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
   // matches a value that the judgment holds for.
   '«
      $(defn_meta.pack_s_exp(['#{define-judgment-form}', lang, & opts, & rules]))
+     def uses_recorded = $(record_uses())
      def rule_matchers :: List:
        PairList.to_list($(expr_meta.pack_s_exp(['#{redex-register-judgment}', name, lang, contract,
                                                 notation, & matchers])))
