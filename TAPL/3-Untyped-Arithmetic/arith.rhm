@@ -1,0 +1,235 @@
+#lang rhombus
+// TAPL Figures 3-1 and 3-2 (booleans and numbers: syntax and evaluation) and
+// Figures 8-1 and 8-2 (their typing rules), written in the notation of
+// ../notation/math.rhm, in the book's syntax: succ t, if t then t else t.
+// Each `judgment` becomes a Redex judgment form.
+//
+//   racket arith.rhm        the examples below
+//   raco test arith.rhm     the checks
+//
+// The proofs are written out after the rules, each step naming the rule it
+// leans on. The checks at the end try the same statements on 1848 small
+// terms. A check that passes is not a proof: it says the rules as typed into
+// this file have no counterexample among those terms.
+import:
+  "../notation/math.rhm" open
+
+export:
+  Step_all
+  Step_steps
+  Step_why
+  Type_all
+  Type_why
+
+language Arith:
+  t ::= true | false | if t then t else t | zero | succ t | pred t | iszero t
+  v ::= true | false | nv
+  nv ::= zero | succ nv
+  T ::= Bool | Nat
+
+// t ⟶ t′: one step of evaluation.
+judgment Step(t) gives t in Arith:
+  notation t ⟶ t
+  rule "E-IfTrue":
+    ───────────────────────────────
+    if true then t₂ else t₃ ⟶ t₂
+  rule "E-IfFalse":
+    ────────────────────────────────
+    if false then t₂ else t₃ ⟶ t₃
+  rule "E-If":
+    t₁ ⟶ t₁′
+    ──────────────────────────────────────────────────
+    if t₁ then t₂ else t₃ ⟶ if t₁′ then t₂ else t₃
+  rule "E-Succ":
+    t₁ ⟶ t₁′
+    ──────────────────────
+    succ t₁ ⟶ succ t₁′
+  rule "E-PredZero":
+    ───────────────────
+    pred zero ⟶ zero
+  rule "E-PredSucc":
+    ────────────────────────
+    pred (succ nv₁) ⟶ nv₁
+  rule "E-Pred":
+    t₁ ⟶ t₁′
+    ──────────────────────
+    pred t₁ ⟶ pred t₁′
+  rule "E-IszeroZero":
+    ─────────────────────
+    iszero zero ⟶ true
+  rule "E-IszeroSucc":
+    ───────────────────────────
+    iszero (succ nv₁) ⟶ false
+  rule "E-Iszero":
+    t₁ ⟶ t₁′
+    ──────────────────────────
+    iszero t₁ ⟶ iszero t₁′
+
+// t : T. The type is what the rules compute, so it is the output.
+judgment Type(t) gives T in Arith:
+  notation t : T
+  rule "T-True":
+    ─────────────
+    true : Bool
+  rule "T-False":
+    ──────────────
+    false : Bool
+  rule "T-If":
+    t₁ : Bool
+    t₂ : T
+    t₃ : T
+    ────────────────────────────
+    if t₁ then t₂ else t₃ : T
+  rule "T-Zero":
+    ────────────
+    zero : Nat
+  rule "T-Succ":
+    t₁ : Nat
+    ────────────────
+    succ t₁ : Nat
+  rule "T-Pred":
+    t₁ : Nat
+    ────────────────
+    pred t₁ : Nat
+  rule "T-IsZero":
+    t₁ : Nat
+    ───────────────────
+    iszero t₁ : Bool
+
+// ---------------------------------------------------------------------------
+// THE PROOFS, with the rule each step leans on.
+//
+// Determinacy of one-step evaluation (3.5.4). If t ⟶ t′ and t ⟶ t″ then
+// t′ = t″. By induction on the derivation of t ⟶ t′, by its last rule.
+//   E-IfTrue:    t = if true then t₂ else t₃. The other derivation cannot end
+//                in E-IfFalse (the guard is true, not false) nor in E-If
+//                (true does not step: no rule has true on its left). So it
+//                ends in E-IfTrue too, and both give t₂.
+//   E-IfFalse:   the same, with false.
+//   E-If:        t₁ ⟶ t₁′. The guard steps, so it is neither true nor false,
+//                and the other derivation ends in E-If as well, with
+//                t₁ ⟶ t₁″. By the induction hypothesis t₁′ = t₁″.
+//   E-Succ, E-Pred, E-Iszero:  the other derivation ends in the same rule,
+//                because the argument steps and so is not a numeric value:
+//                a numeric value nv does not step, by induction on nv
+//                (zero has no rule; succ nv₁ would need nv₁ to step).
+//   E-PredZero, E-PredSucc, E-IszeroZero, E-IszeroSucc:  the argument is a
+//                numeric value, so it does not step, which rules out E-Pred
+//                and E-Iszero; the two rules for zero and for succ nv₁ do
+//                not overlap.
+// Step_by asks which rules a step can end in.
+//
+// Inversion (8.2.2) and uniqueness of types (8.2.4). Each form of term is
+// the conclusion of exactly one typing rule, so a derivation of t : T ends
+// in that rule and its premises hold; by induction on t the type is unique.
+//
+// Canonical forms (8.3.1). A value of type Bool is true or false; a value of
+// type Nat is a numeric value. By the grammar of v and inversion.
+//
+// Progress (8.3.2). If t : T then t is a value or t ⟶ t′ for some t′.
+// By induction on the derivation of t : T.
+//   T-True, T-False, T-Zero:  t is a value.
+//   T-If:      t₁ : Bool. If t₁ steps, E-If applies. Otherwise it is a value,
+//              so true or false by canonical forms, and E-IfTrue or
+//              E-IfFalse applies.
+//   T-Succ:    t₁ : Nat. If t₁ steps, E-Succ applies. Otherwise it is a
+//              numeric value by canonical forms, and so is succ t₁.
+//   T-Pred:    t₁ : Nat. If t₁ steps, E-Pred applies. Otherwise it is zero or
+//              succ nv₁, and E-PredZero or E-PredSucc applies.
+//   T-IsZero:  the same, with E-Iszero, E-IszeroZero and E-IszeroSucc.
+//
+// Preservation (8.3.3). If t : T and t ⟶ t′ then t′ : T.
+// By induction on the derivation of t : T.
+//   T-True, T-False, T-Zero:  t does not step.
+//   T-If:      E-IfTrue and E-IfFalse give a branch, of type T by the
+//              premises. E-If uses the induction hypothesis on t₁ and T-If.
+//   T-Succ:    only E-Succ applies; the induction hypothesis and T-Succ.
+//   T-Pred:    E-PredZero gives zero : Nat. E-PredSucc gives nv₁, and
+//              inversion on succ nv₁ : Nat gives nv₁ : Nat. E-Pred uses the
+//              induction hypothesis.
+//   T-IsZero:  E-IszeroZero and E-IszeroSucc give true or false : Bool.
+//              E-Iszero uses the induction hypothesis.
+
+def example = tm(if iszero (pred (succ zero)) then succ zero else zero)
+
+module main:
+  println("evaluating " ++ show(example))
+  for (t in Step_steps(example)):
+    println("  " ++ show(t))
+  println("why the first step holds:")
+  print(Step_why(example, Step_all(example)[0]))
+  println("its type, and why:")
+  print(Type_why(example, tm(Nat)))
+  println("a stuck term has no step and no type:")
+  def stuck = tm(succ true)
+  println("  " ++ show(stuck) ++ "  steps: " +& Step_all(stuck).length()
+            ++ "  types: " +& Type_all(stuck).length())
+
+module test:
+  // Every term up to a given nesting depth.
+  fun terms(depth):
+    def leaves = [tm(true), tm(false), tm(zero)]
+    if depth == 0
+    | leaves
+    | def smaller = terms(depth - 1)
+      def unary = for List:
+        each head in [#'succ, #'pred, #'iszero]
+        each t in smaller
+        [head, t]
+      def ifs = for List:
+        each a in smaller
+        each b in smaller
+        each c in smaller
+        [#'if, a, b, c]
+      leaves ++ unary ++ (if depth == 1 | ifs | [])
+
+  fun is_value(t):
+    match t
+    | #'true: #true
+    | #'false: #true
+    | _: is_numeric(t)
+  fun is_numeric(t):
+    match t
+    | #'zero: #true
+    | [#'succ, n]: is_numeric(n)
+    | _: #false
+
+  check Step_steps(example)[Step_steps(example).length() - 1] ~is [#'succ, #'zero]
+  check Type_all(example) ~is [#'Nat]
+  check Type_all(tm(if true then zero else false)) ~is []
+
+  // CHECKS OF THE THEOREMS. None of these is a proof: a proof covers every
+  // term by induction, as written above.
+  // The terms: the constants, every term one level deep, succ, pred and
+  // iszero of each of those, and the conditionals built below. 1848 in all.
+  // and every conditional over the constants and their succ, pred, iszero
+  def shallow = terms(0) ++ (for List:
+                               each head in [#'succ, #'pred, #'iszero]
+                               each t in terms(0)
+                               [head, t])
+  def conditionals = for List:
+    each a in shallow
+    each b in shallow
+    each c in shallow
+    [#'if, a, b, c]
+  def all = terms(2) ++ conditionals
+  check all.length() ~is 1848
+  def mutable typed = 0
+  def mutable stepped = 0
+  for (t in all):
+    def nexts = Step_all(t)
+    def types = Type_all(t)
+    check nexts.length() <= 1 ~is #true                    // 3.5.4 determinacy
+    for (next in nexts):
+      check Step_by(t, next).length() ~is 1                // by exactly one rule
+    check types.length() <= 1 ~is #true                    // 8.2.4 uniqueness of types
+    when types.length() == 1
+    | typed := typed + 1
+      check Type_by(t, types[0]).length() ~is 1            // 8.2.2 inversion: one last rule
+      check is_value(t) || nexts.length() == 1 ~is #true   // 8.3.2 progress
+      for (next in nexts):
+        stepped := stepped + 1
+        check Type_all(next) ~is types                     // 8.3.3 preservation
+  // the sweep is not vacuous
+  // how much of the sweep the typed theorems actually cover
+  check [typed, stepped] ~is [72, 67]

@@ -1,0 +1,12 @@
+#lang rhombus
+// Languages used from another module: importing a language's name brings its
+// term reader, operators and all.
+import:
+  "math.rhm" open
+  "check.rhm" open
+
+module test:
+  check show(tm(Ctx: Nat → Nat × Bool), #'Ctx) ~is "Nat → Nat × Bool"
+  check tm(Ctx: a → b → c) ~is tm(Ctx: a → (b → c))
+  check tm(Flip: a → b → c) ~is tm(Flip: (a → b) → c)
+  check tm(Expr: 1 - 2 - 3) ~is tm(Expr: (1 - 2) - 3)

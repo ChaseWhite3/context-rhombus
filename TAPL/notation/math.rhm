@@ -1,0 +1,749 @@
+#lang rhombus
+// Maths-like notation for Redex models.
+//
+//   language Arith:
+//     t ::= true | false | if(t, t, t)
+//
+//   judgment Step(t) gives t in Arith:
+//     notation t ⟶ t
+//     rule "E-If":
+//       t₁ ⟶ t₁′
+//       ──────────────────────────────────
+//       if(t₁, t₂, t₃) ⟶ if(t₁′, t₂, t₃)
+//
+//   tm(if(true, false, true))
+//
+// This file parses the notation. redex-math.rkt turns the result into
+// define-language and define-judgment-form, and its comments say what each
+// form produces.
+//
+//   f(a, b)      a term with constructor f       Redex (f a b)
+//   (a, b)       a tuple                         Redex (a b)
+//   {a, ...}     a set, kept as a list           Redex (a ...)
+//   a × b        an infix operator from the grammar   Redex (× a b)
+//   (a → b) → c  brackets around one term only group it
+//   t₁  t′  t₁′  distinct t's                    Redex t_1 t_′ t_1′
+//   x ∈ Y        x is somewhere in the list Y
+//   x ∉ Y        x is nowhere in the list Y
+//   a ≠ b        a and b are different terms
+//   a = b        a names, or has to match, the term b. When b is f(...)
+//                for a metafunction f and no clause of f applies, the rule
+//                does not apply.
+//   a is a v     a belongs to the syntactic category v
+//   [x ↦ s] t    t with s for x, avoiding capture
+//
+// A name in a rule has to be a metavariable, that is a nonterminal with or
+// without a subscript or prime, or a literal of the grammar. Any other name
+// is refused. Side conditions appear in derivations as steps of their own.
+//
+// A grammar alternative can also be written the way the book writes it, and
+// terms are then written that way too:
+//
+//   t ::= x | true | if t then t else t | t t | λ x: T. t
+//
+//   λ x: T. t           a keyword form: a name that is not a nonterminal,
+//   if t then t else t  then nonterminals with literals between them.
+//                       Redex (λ x T t), (if t t t). Its last part runs as
+//                       far right as it can.
+//   t t                 application by juxtaposition, grouping to the left
+//                       and tighter than any operator. Redex (app t t).
+//
+// λ and its name need a space between them: λx is one name. A form holding a
+// colon has to come last on its line of alternatives, since the colon takes
+// the rest of the line.
+//   J(a, b) gives c   judgment J of a and b has the result c; judgment
+//                     names start with a capital
+//
+// Each language gets a Rhombus space of its own for its terms, so an operator
+// means what that language says and nothing in another. Rhombus parses the
+// terms; a language can say how its operators bind, tightest first. Without
+// this an operator binds looser than those before it and associates to the
+// right:
+//
+//   operators:
+//     × left
+//     + - left        one level, shared
+//     → right
+//     < none          a < b < c needs brackets
+//
+// A language can say which names its forms bind. Terms that differ only in
+// bound names are then equal, and substitution renames to avoid capture:
+//
+//   binding:
+//     λ(x, T, t) binds x in t
+//
+// tm(L: term) is a term of language L; tm(term) means the language defined
+// last. show(term, #'L) prints with L's operators.
+//
+// A judgment can say how it is written, and is then recognised that way in
+// its own rules and in the judgments defined after it:
+//
+//   judgment Type(t) gives T in Arith:
+//     notation t : T
+//     rule "T-Succ":
+//       t₁ : Nat
+//       ───────────────
+//       succ(t₁) : Nat
+import:
+  rhombus/meta open
+  "redex-math.rkt" open
+  meta:
+    "registry.rkt" as reg
+
+export:
+  language
+  judgment
+  metafunction
+  tm
+  show
+
+// A language's name is bound here to the reader of its terms:  L: term
+space.enforest lang_term:
+  space_path tapl/notation/lang_term
+  macro_definer macro
+  meta_namespace lang_term_meta:
+    parse_syntax_class Parsed
+
+meta:
+  fun source(t): t.to_source_string()
+  fun key(t): Symbol.from_string(source(t))
+
+  fun is_parens(t):
+    match t
+    | '($_, ...)': #true
+    | ~else: #false
+
+  // --- terms ---------------------------------------------------------------
+  // A term is parsed by its language's space into nested brackets, with
+  // strings standing for operator names and the ellipsis:
+  //   T₁ × T₂ → Bool   is   ("→", ("×", T₁, T₂), Bool)
+
+  fun parse_group(lang, g):
+    def '$t ...' = g
+    match '$lang: $t ...'
+    | '$(p :: lang_term_meta.Parsed)': p
+    | ~else: syntax_meta.error("not a term of " ++ to_string(lang.unwrap()), g)
+
+  // an element of a tuple, a set or an argument list
+  fun item(lang, g):
+    if source(g) == "..."
+    | '"..."'
+    | parse_group(lang, g)
+
+  // The nested brackets as the S-expression Redex reads. Each reading of a
+  // term is a macro expansion of its own, which would leave the same name
+  // in a premise and in a conclusion looking like two different variables;
+  // so every name is given the scopes of the one language identifier the
+  // caller holds.
+  fun to_sexp(p, lang):
+    match p
+    | '("#%name", $x)': reg.rescope(x, lang)
+    | '($g, ...)': [to_sexp(g, lang), ...]
+    | '$(s :: String)': Syntax.make(Symbol.from_string(s.unwrap()))
+    | '$x':
+        if x is_a Identifier
+        | reg.rescope(x, lang)
+        | x
+
+  fun term(lang, g): to_sexp(parse_group(lang, g), lang)
+
+  // What each macro of a language's space produces.
+  fun infix_result(op :: String, l, r): '($op, $l, $r)'
+  // A name comes back in a wrapper. Rhombus gives what a macro returns the
+  // place of the whole form it replaced; wrapped, the name inside keeps its
+  // own place, so an error about it points at it.
+  fun name_result(id): '("#%name", $id)'
+  fun name_of(p):
+    match p
+    | '("#%name", $x)': x
+    | ~else: #false
+  fun prime_result(p):
+    def l = name_of(p)
+    unless l
+    | syntax_meta.error("a prime follows a name", p)
+    name_result(Syntax.make(Symbol.from_string(to_string(l.unwrap()) ++ "′"), l))
+  // f(a, b). Where juxtaposition is application, f (a) is one too, unless f
+  // is a constructor of the grammar, a metafunction or a judgment.
+  fun call_result(lang, f, gs :: List, heads :: List, applies):
+    def head = name_of(f)
+    def named = head && (heads.contains(head.unwrap()) || reg.is_callable(head.unwrap()))
+    cond
+    | applies && gs.length() == 1 && !named:
+        application_result(f, parse_group(lang, gs[0]))
+    | ~else:
+        def [x, ...] = for List (g in gs): item(lang, g)
+        '($f, $x, ...)'
+  // t₁ t₂ is the term (app t₁ t₂)
+  fun application_result(f, a): '("app", $f, $a)'
+  // A keyword form, λ x: T. t or if t then t else t: the keyword, then the
+  // rest of the group matched against the form's literals. Each slot runs to
+  // the first place its closing literal appears.
+  fun mixfix_result(lang, keyword, tail, items :: List):
+    def slots = fill(items, tokens(tail), #false)
+    unless slots
+    | syntax_meta.error("not written as this form is in the grammar", tail)
+    def [slot, ...] = for List (s in slots): parse_group(lang, regroup(s, tail))
+    '($keyword, $slot, ...)'
+  fun parens_result(lang, gs :: List):
+    match gs
+    | [one]: parse_group(lang, one)          // brackets for grouping
+    | ~else:
+        def [x, ...] = for List (g in gs): item(lang, g)
+        '($x, ...)'
+  fun braces_result(lang, gs :: List):
+    def [x, ...] = for List (g in gs): item(lang, g)
+    '($x, ...)'
+  // [x ↦ s] t: Redex's capture-avoiding substitution
+  // [x ↦ s] t: the metafunction the language gave that notation to, or else
+  // Redex's own capture-avoiding substitution
+  fun substitution_result(lang, x, s, t):
+    def own = reg.substitution_of(lang.unwrap())
+    if own
+    | '($own, $(parse_group(lang, x)), $(parse_group(lang, s)), $(parse_group(lang, t)))'
+    | '("#%substitute", $(parse_group(lang, t)), $(parse_group(lang, x)), $(parse_group(lang, s)))'
+
+  // --- operators -----------------------------------------------------------
+  // [operator, level, associativity], level 0 binding tightest.
+
+  //   operators:
+  //     × left
+  //     + - left
+  fun declared_operators(lines :: List):
+    for values(all = []) (l in lines, level in 0..):
+      def '$t ...' = l
+      def ts = [t, ...]
+      def assoc = ts[ts.length() - 1]
+      unless assoc is_a Identifier && [#'left, #'right, #'none].contains(assoc.unwrap())
+      | syntax_meta.error("end the line with left, right or none", l)
+      all ++ (for List (op in ts.take(ts.length() - 1)):
+                unless op is_a Operator
+                | syntax_meta.error("expected an operator", op)
+                [op, level, assoc.unwrap()])
+
+  // every operator written anywhere in a grammar line, in order
+  fun operators_in(stx):
+    match stx
+    | '$nt ::= $first ... | $more ... | ...':
+        operators_in('($first ...)') ++ (for values(all = []) (m in ['($more ...)', ...]): all ++ operators_in(m))
+    | '$nt ::= $only ...': operators_in('($only ...)')
+    | '($g, ...)': for values(all = []) (x in [g, ...]): all ++ operators_in_group(x)
+    | '{$g, ...}': for values(all = []) (x in [g, ...]): all ++ operators_in_group(x)
+    | ~else:
+        if stx is_a Operator && key(stx) != #'#{...} && key(stx) != #'#{′}
+        | [stx]
+        | []
+  fun operators_in_group(g):
+    def '$t ...' = g
+    for values(all = []) (x in [t, ...]): all ++ operators_in(x)
+
+  // --- the shapes of grammar alternatives ----------------------------------
+
+  // the alternatives of a grammar line, each as a group
+  fun alternatives(l):
+    match l
+    | '$nt ::= $first ... | $more ... | ...': ['$first ...', '$more ...', ...]
+    | '$nt ::= $only ...': ['$only ...']
+    | ~else: []
+  fun nonterminal(l):
+    match l
+    | '$(nt :: Identifier) ::= $_ ... | $_ ... | ...': [nt.unwrap()]
+    | '$(nt :: Identifier) ::= $_ ...': [nt.unwrap()]
+    | ~else: []
+
+  // [keyword, items] if the alternative is a keyword form: a name that is
+  // not a nonterminal, then more that is not a bracketed argument list.
+  // An item is a literal's text, or #false where a nonterminal stands.
+  fun keyword_form(alt, nts :: List):
+    def toks = tokens(alt)
+    fun is_nt(tok): tok[1] && tok[1] is_a Identifier && nts.contains(tok[1].unwrap())
+    cond
+    | toks.length() > 1 && toks[0][1] is_a Identifier && !is_nt(toks[0])
+        && !(toks[1][1] && is_parens(toks[1][1])):
+        def items = for List (tok in toks.drop(1)):
+          if is_nt(tok)
+          | #false
+          | tok[0]
+        for (a in items, b in items.drop(1)):
+          when !a && !b
+          | syntax_meta.error("two parts of a keyword form need a literal between them", alt)
+        [toks[0][1], items]
+    | ~else: #false
+
+  // t t: two nonterminals side by side make juxtaposition application
+  fun is_juxtaposition(alt, nts :: List):
+    def toks = tokens(alt)
+    toks.length() == 2
+      && (for all (tok in toks): tok[1] && tok[1] is_a Identifier && nts.contains(tok[1].unwrap()))
+
+  // names used as f(...) anywhere in a grammar: its constructors
+  fun heads_in(stx):
+    match stx
+    | '($g, ...)': for values(all = []) (x in [g, ...]): all ++ heads_in_group(x)
+    | '{$g, ...}': for values(all = []) (x in [g, ...]): all ++ heads_in_group(x)
+    | ~else: []
+  fun heads_in_group(g):
+    def '$t ...' = g
+    def ts = [t, ...]
+    for values(all = []) (x in ts, i in 0..):
+      def here:
+        if x is_a Identifier && i + 1 < ts.length() && is_parens(ts[i + 1])
+        | [x.unwrap()]
+        | []
+      all ++ here ++ heads_in(x)
+
+  fun mixfix_macro(space, lang, keyword, items :: List):
+    // written into the macro as code, so a slot is the expression #false
+    def [item, ...] = for List (i in items):
+      if i
+      | i
+      | '#false'
+    '«$(space).macro '$keyword $('$')tail $('...')':
+        mixfix_result('$lang', '$keyword', '$('$')tail $('...')', [$item, ...])»'
+
+  // The macro for one infix operator in a language's space. Rhombus wants
+  // precedence said pairwise: stronger than every looser level, the same as
+  // the earlier operators on its own level.
+  fun operator_macro(space, entry, entries :: List):
+    def [op, level, assoc] = entry
+    def name = source(op)
+    def [looser, ...] = for List (e in entries):
+      keep_when e[1] > level
+      e[0]
+    def earlier = for List (e in entries):
+      break_when key(e[0]) == key(op)
+      e
+    def [same, ...] = for List (e in earlier):
+      keep_when e[1] == level
+      e[0]
+    def assoc_option:
+      match assoc
+      | #'left: '~associativity: ~left'
+      | #'right: '~associativity: ~right'
+      | #'none: '~associativity: ~none'
+    def stronger:
+      if [looser, ...].length() == 0
+      | []
+      | ['~stronger_than: $looser ...']
+    def same_as:
+      if [same, ...].length() == 0
+      | []
+      | ['~same_as: $same ...']
+    def [option, ...] = [assoc_option] ++ stronger ++ same_as
+    '«$(space).macro '$('$')l $op $('$')r':
+        $option
+        ...
+        infix_result($name, l, r)»'
+
+  // --- judgment lines ------------------------------------------------------
+  // A line is read as a flat run of tokens. Shrubbery reads `a : b` as `a`
+  // followed by a block holding `b`, so the colon is put back as a token.
+  // A token is [text, syntax]; the colon has no syntax of its own.
+  fun tokens(g):
+    match g
+    | '$a ...: $b': [[source(a), a], ..., [":", #false]] ++ tokens(b)
+    | '$a ...': [[source(a), a], ...]
+
+  // Tokens as a group again, each colon reopening its block.
+  fun regroup(toks :: List, ctx):
+    def colon = for values(found = #false) (tok in toks, i in 0..):
+      skip_when found
+      if tok[1]
+      | found
+      | i
+    when toks.length() == 0 || colon == 0
+    | syntax_meta.error("expected a term here", ctx)
+    cond
+    | colon:
+        def [[_, a], ...] = toks.take(colon)
+        def inner = regroup(toks.drop(colon + 1), ctx)
+        '$a ...: $inner'
+    | ~else:
+        def [[_, t], ...] = toks
+        '$t ...'
+
+  fun group_of(toks :: List, ctx, lang):
+    term(lang, regroup(toks, ctx))
+
+  fun index_of(toks :: List, text, start):
+    for values(found = #false) (tok in toks, i in 0..):
+      skip_when i < start || found
+      if tok[0] == text | i | found
+
+  // Each judgment's notation, so a line can be recognised by how it is
+  // written: [name, items, arity], an item being a literal's text or #false
+  // for a slot. They are kept in registry.rkt.
+
+  // The token runs that fill a notation's slots, or #false if the line is
+  // not written that way.
+  // `last` chooses where a slot ends when its closing literal appears more
+  // than once: at the last place that still lets the rest fit, or the first.
+  // A judgment takes the last, so that in  Γ ⊢ λ x: T. t : T → T  the colon
+  // of the judgment is the final one; a term's keyword form takes the first.
+  fun fill(items :: List, toks :: List, last):
+    match items
+    | []:
+        if toks.length() == 0
+        | []
+        | #false
+    | [item, & more]:
+        cond
+        | item:
+            if toks.length() > 0 && toks[0][0] == item
+            | fill(more, toks.drop(1), last)
+            | #false
+        | more.length() == 0:
+            if toks.length() > 0
+            | [toks]
+            | #false
+        | ~else:
+            def places = for List (tok in toks, i in 0..):
+              keep_when i >= 1 && tok[0] == more[0]
+              i
+            def ordered:
+              if last
+              | places.reverse()
+              | places
+            for values(found = #false) (at in ordered):
+              skip_when found
+              def rest = fill(more, toks.drop(at), last)
+              if rest
+              | [toks.take(at)] ++ rest
+              | found
+
+  fun by_notation(toks, ctx, current, lang):
+    // this judgment's own notation first, then the others
+    def ordered = (for List (e in reg.notation_entries()):
+                     keep_when e[0].unwrap() == current.unwrap()
+                     e) ++ reg.notation_entries()
+    for values(found = #false) (entry in ordered):
+      skip_when found
+      def slots = fill(entry[1], toks, #true)
+      if slots && slots.length() == entry[2]
+      | [Syntax.make(Symbol.from_string("call")), entry[0],
+         & (for List (slot in slots): group_of(slot, ctx, lang))]
+      | found
+
+  // A premise or conclusion.
+  fun line(l, current, lang):
+    def toks = tokens(l)
+    def n = toks.length()
+    def gives = index_of(toks, "gives", 0)
+    def member = index_of(toks, "∈", 0)
+    def not_member = index_of(toks, "∉", 0)
+    def differs = index_of(toks, "≠", 0)
+    def equals = index_of(toks, "=", 0)
+    fun split(at, sign):
+      [Syntax.make(Symbol.from_string(sign)),
+       group_of(toks.take(at), l, lang), group_of(toks.drop(at + 1), l, lang)]
+    cond
+    // Name(a, b) gives c names its judgment outright
+    | gives == 2 && toks[0][1] is_a Identifier && is_parens(toks[1][1]):
+        [Syntax.make(Symbol.from_string("⟶")),
+         group_of(toks.take(gives), l, lang), group_of(toks.drop(gives + 1), l, lang)]
+    // t₁ is a v: the term belongs to that syntactic category
+    | n >= 4 && toks[n - 3][0] == "is" && toks[n - 2][0] == "a" && toks[n - 1][1] is_a Identifier:
+        [Syntax.make(Symbol.from_string("is")), group_of(toks.take(n - 3), l, lang), toks[n - 1][1]]
+    | by_notation(toks, l, current, lang): by_notation(toks, l, current, lang)
+    | member: split(member, "∈")
+    | not_member: split(not_member, "∉")
+    | differs: split(differs, "≠")
+    // the right side's own text goes along, to show in a derivation
+    | equals: split(equals, "=") ++ [Syntax.make(to_string(source(regroup(toks.drop(equals + 1), l))))]
+    | ~else: syntax_meta.error("not a judgment defined so far, nor a condition (∈ ∉ ≠ =)", l)
+
+  fun is_bar(l): source(l)[0] == Char"─"
+
+  // Premises above the bar, one conclusion below it.
+  fun rule(label, lines :: List, current, lang):
+    def above = for List (l in lines):
+      break_when is_bar(l)
+      l
+    def below = lines.drop(above.length())
+    unless below.length() == 2
+    | syntax_meta.error("expected a ─── bar with one conclusion under it", label)
+    def [p, ...] = above
+    [label, [line(p, current, lang), ...], line(below[1], current, lang)]
+
+  fun slot_count(items :: List):
+    for values(n = 0) (i in items):
+      if i
+      | n
+      | n + 1
+
+  // notation Γ ⊢ x : T  ->  [#false, "⊢", #false, ":", #false]
+  // The slots are the tokens that are not operators, taken in order: the
+  // inputs, then the output.
+  fun notation_items(toks :: List, ctx):
+    def items = for List (tok in toks):
+      if tok[1] && !(tok[1] is_a Operator) | #false | tok[0]
+    for (a in items, b in items.drop(1)):
+      when !a && !b
+      | syntax_meta.error("two slots need an operator between them", ctx)
+    items
+
+meta:
+  // nt ::= a | b | c, or with a single alternative
+  fun production(lang, p):
+    match p
+    | '$nt ::= $first ... | $more ... | ...':
+        [nt, term(lang, '$first ...'), term(lang, '$more ...'), ...]
+    | '$nt ::= $only ...':
+        [nt, term(lang, '$only ...')]
+    | ~else: syntax_meta.error("expected  name ::= alternative | ...", p)
+
+// A language is a space for its terms, the macros that read them, and then
+// its grammar, which is read by those macros. Making a space is only allowed
+// at the top of a module, so `language` is too.
+decl.macro 'language $(name :: Identifier):
+              $line
+              ...':
+  fun operator_lines(l):
+    match l
+    | 'operators:
+         $o
+         ...': [o, ...]
+    | ~else: #false
+  def lines = [line, ...]
+  def declared = for values(all = []) (l in lines):
+    if operator_lines(l)
+    | all ++ declared_operators(operator_lines(l))
+    | all
+  def grammar = for List (l in lines):
+    skip_when operator_lines(l)
+    l
+  // What each alternative is: a keyword form, juxtaposition, or an ordinary
+  // term whose operators and constructors are noted.
+  def nts = for values(all = []) (g in grammar): all ++ nonterminal(g)
+  def alts = for values(all = []) (g in grammar): all ++ alternatives(g)
+  def forms = for values(all = []) (alt in alts):
+    def form = keyword_form(alt, nts)
+    if form && !(for any (f in all): f[0].unwrap() == form[0].unwrap())
+    | all ++ [form]
+    | all
+  def applies = for any (alt in alts): is_juxtaposition(alt, nts)
+  def plain = for List (alt in alts):
+    skip_when keyword_form(alt, nts) || is_juxtaposition(alt, nts)
+    alt
+  def [head, ...] = for values(all = []) (alt in plain): all ++ heads_in_group(alt)
+  // operators the grammar uses without declaring: each looser than all
+  // before it, associating to the right
+  def entries = for values(all = declared) (op in (for values(found = []) (alt in plain): found ++ operators_in_group(alt))):
+    if (for any (e in all): key(e[0]) == key(op))
+    | all
+    | all ++ [[op, (for values(top = -1) (e in all): math.max(top, e[1])) + 1, #'right]]
+  def space = 'term_space'
+  def [operator, ...] = for List (e in entries): operator_macro(space, e, entries)
+  def [[op_name, level, assoc], ...] = for List (e in entries): [source(e[0]), e[1], Syntax.make(e[2])]
+  def [production, ...] = grammar
+  def applies_code:
+    if applies
+    | '#true'
+    | '#false'
+  def [mixfix, ...] = for List (f in forms): mixfix_macro(space, name, f[0], f[1])
+  def [[form_keyword, [form_item, ...]], ...] = for List (f in forms):
+    [f[0], for List (i in f[1]): Syntax.make(i)]
+  def [infix_op, ...] = for List (e in entries): e[0]
+  // application: tighter than every infix operator, grouping to the left
+  def [juxtaposition, ...]:
+    def juxtapose = '#%juxtapose'.replace_scopes(name)
+    def [option, ...]:
+      if entries.length() == 0
+      | ['~associativity: ~left']
+      | ['~associativity: ~left', '~stronger_than: $infix_op ...']
+    if applies
+    | ['«$(space).macro '$('$')f $juxtapose $('$')a':
+           $option
+           ...
+           application_result(f, a)»']
+    | []
+  // Rhombus looks up a prime, and the implicit names for brackets, calls and
+  // literals, where the term is written. So their macros are bound with the
+  // scopes of the language's own name, not of this file.
+  def prime = '′'.replace_scopes(name)
+  def call = '#%call'.replace_scopes(name)
+  def parens = '#%parens'.replace_scopes(name)
+  def braces = '#%braces'.replace_scopes(name)
+  def literal = '#%literal'.replace_scopes(name)
+  def brackets = '#%brackets'.replace_scopes(name)
+  '«space.enforest term_space:
+      space_path tapl/notation/terms / $name
+      macro_definer macro
+      meta_namespace term_meta:
+        parse_syntax_class Parsed
+        identifier_parser: fun (id): name_result(id)
+    $operator
+    ...
+    term_space.macro '$('$')l $prime':
+      ~stronger_than: ~other
+      prime_result(l)
+    term_space.macro '$('$')f $call ($('$')g, $('...'))':
+      ~stronger_than: ~other
+      call_result('$name', f, [g, $('...')], [#'$head, ...], $applies_code)
+    term_space.macro '$parens ($('$')g, $('...'))':
+      parens_result('$name', [g, $('...')])
+    term_space.macro '$braces {$('$')g, $('...')}':
+      braces_result('$name', [g, $('...')])
+    term_space.macro '$literal $('$')(t :: Term)':
+      t
+    $mixfix
+    ...
+    $juxtaposition
+    ...
+    term_space.macro '$brackets [$('$')x $('...') ↦ $('$')s $('...')] $('$')t $('...')':
+      substitution_result('$name', '$('$')x $('...')', '$('$')s $('...')', '$('$')t $('...')')
+    lang_term.macro '$name: $('$')g':
+      // Read the term as if it were written beside the language, so its
+      // operators are found from any module that imports the language.
+      match reg.rescope(g, '$name')
+      | '$('$')(p :: term_meta.Parsed)': p
+    language_grammar $name (($op_name, $level, $assoc), ...) (($form_keyword, $form_item, ...), ...) $applies:
+      $production
+      ...»'
+
+// The second half of `language`, once the space exists.
+defn.macro 'language_grammar $(name :: Identifier) (($(op :: String), $level, $assoc), ...) (($keyword, $item, ...), ...) $applies:
+              $prod
+              ...':
+  reg.set_last_language(name)
+  //   binding:
+  //     λ(x, T, t) binds x in t
+  fun binding_lines(l):
+    match l
+    | 'binding:
+         $b
+         ...': [b, ...]
+    | ~else: #false
+  fun binding(b):
+    // read as tokens: the form may hold a colon, as in  λ x: T. t binds x in t
+    def toks = tokens(b)
+    def binds = index_of(toks, "binds", 0)
+    def n = toks.length()
+    unless binds && n == binds + 4 && toks[n - 2][0] == "in"
+    | syntax_meta.error("expected  form binds name in part", b)
+    [group_of(toks.take(binds), b, name), toks[n - 3][1], toks[n - 1][1]]
+  def lines = [prod, ...]
+  def bindings = for values(all = []) (l in lines):
+    if binding_lines(l)
+    | all ++ (for List (b in binding_lines(l)): binding(b))
+    | all
+  def productions = for List (l in lines):
+    skip_when binding_lines(l)
+    production(name, l)
+  defn_meta.pack_s_exp(['#{math-language}', name,
+                        [[Syntax.make(Symbol.from_string(op.unwrap())), level, assoc], ...],
+                        bindings,
+                        [[keyword, item, ...], ...],
+                        applies,
+                        & productions])
+
+defn.macro 'judgment $(name :: Identifier)($input, ...) gives $out ... in $(lang :: Identifier):
+              $item
+              ...':
+  def arity = [input, ...].length() + 1
+  reg.add_callable(name.unwrap())
+  // an optional first line: notation ...
+  def items = [item, ...]
+  def has_notation:
+    match items[0]
+    | 'notation $_ ...: $_': #true
+    | 'notation $_ ...': #true
+    | ~else: #false
+  def first:
+    if has_notation
+    | tokens(items[0])
+    | []
+  def notation:
+    if has_notation
+    | notation_items(first.drop(1), items[0])
+    | []
+  when has_notation
+  | unless slot_count(notation) == arity
+    | syntax_meta.error("the notation needs " +& arity +& " slots: the inputs, then the output", items[0])
+    reg.add_notation(name, notation, arity)
+  def rule_items:
+    if has_notation
+    | items.drop(1)
+    | items
+  def rules = for List (r in rule_items):
+    match r
+    | 'rule $(label :: String):
+         $body
+         ...': rule(label, [body, ...], name, lang)
+    | ~else: syntax_meta.error("expected  rule \"name\":  premises, a ─── bar, a conclusion", r)
+  def [i, ...] = notation
+  defn_meta.pack_s_exp(['#{math-judgment}', lang, name, [term(lang, input), ...], term(lang, '$out ...'),
+                        [Syntax.make(i), ...], & rules])
+
+meta:
+  // lhs = rhs, split at the first = sign
+  fun equation(toks :: List, ctx, lang):
+    def at = index_of(toks, "=", 0)
+    unless at
+    | syntax_meta.error("expected  name(patterns) = term", ctx)
+    [group_of(toks.take(at), ctx, lang), group_of(toks.drop(at + 1), ctx, lang)]
+
+  // A clause, with its conditions after `when`: one on the same line, or
+  // several indented under `when:`.
+  fun clause_of(c, name, lang):
+    fun ends_in_when(ts :: List): ts.length() > 0 && source(ts[ts.length() - 1]) == "when"
+    match c
+    | '$head ...:
+         $cond
+         ...':
+        if ends_in_when([head, ...])
+        | equation(tokens('$head ...').take([head, ...].length() - 1), c, lang) ++ [line(cond, name, lang), ...]
+        | flat_clause(c, name, lang)
+    | ~else: flat_clause(c, name, lang)
+  fun flat_clause(c, name, lang):
+    def toks = tokens(c)
+    def at = index_of(toks, "when", 0)
+    if at
+    | equation(toks.take(at), c, lang) ++ [line(regroup(toks.drop(at + 1), c), name, lang)]
+    | equation(toks, c, lang)
+
+// A function on terms, by clauses. Their order does not matter: if more than
+// one clause applies they have to agree, and it is an error if they do not,
+// or if none applies.
+//
+//   metafunction extend(Γ, x, T) gives Γ in Stlc:
+//     extend({(x₁, T₁), ...}, x, T) = {(x, T), (x₁, T₁), ...}
+//
+// A clause can carry conditions:   f(a) = b when a ≠ c
+//
+// Its first line can give it the substitution notation, its three arguments
+// being the name, what replaces it, and the term:
+//
+//   metafunction subst(x, t, t) gives t in Stlc:
+//     notation [x ↦ t] t
+//     [x ↦ t₁] x = t₁
+defn.macro 'metafunction $(name :: Identifier)($input, ...) gives $out ... in $(lang :: Identifier):
+              $clause
+              ...':
+  reg.add_callable(name.unwrap())
+  def lines = [clause, ...]
+  def is_substitution:
+    match lines[0]
+    | 'notation [$_ ... ↦ $_ ...] $_ ...': #true
+    | 'notation $_ ...': syntax_meta.error("the only notation a metafunction can take is  [x ↦ t] t", lines[0])
+    | ~else: #false
+  when is_substitution
+  | unless [input, ...].length() == 3
+    | syntax_meta.error("[x ↦ s] t needs three arguments: the name, its replacement, the term", lines[0])
+    reg.set_substitution(lang.unwrap(), name)
+  def clause_lines:
+    if is_substitution
+    | lines.drop(1)
+    | lines
+  def clauses = for List (c in clause_lines): clause_of(c, name, lang)
+  defn_meta.pack_s_exp(['#{math-metafunction}', lang, name, Syntax.make(is_substitution),
+                        [term(lang, input), ...], term(lang, '$out ...'), & clauses])
+
+// tm(L: term), or tm(term) for the language defined last
+expr.macro
+| 'tm($(lang :: Identifier): $g)':
+    expr_meta.pack_s_exp(['#{math-term}', term(lang, g)])
+| 'tm($g)':
+    def lang = reg.last_language()
+    unless lang
+    | syntax_meta.error("no language is defined yet; write tm(Language: term)", g)
+    expr_meta.pack_s_exp(['#{math-term}', term(lang, g)])
