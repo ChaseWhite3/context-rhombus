@@ -26,6 +26,8 @@ import:
       #{redex-rule-matcher}
       #{redex-register-judgment}
       #{redex-register-clauses}
+      #{redex-register-grammar}
+      #{redex-register-rules}
       #{redex-unique-result}
       #{redex-uses}
       #{side:∈}
@@ -81,6 +83,7 @@ export:
   generate_term
   print_surface
   print_term
+  rocq
 
 meta:
   // Names that Redex leaves unbound and recognizes as literals. Giving
@@ -1280,7 +1283,13 @@ defn.macro 'language $(name :: Identifier):
     | '~binding_forms:
          $bf
          ...':
-        bindings := ['~#{binding-forms}', & List.append(conv_elems(bf, #false), ...)]
+        // `λ x. t ~refers_to x` on a line of its own: the annotation belongs
+        // inside the form, after the part it is about
+        fun form_of(elems :~ List) :: List:
+          match elems
+          | [form :: List, extra, & more]: [form ++ [extra, & more]]
+          | ~else: elems
+        bindings := ['~#{binding-forms}', & List.append(form_of(conv_elems(bf, #false)), ...)]
     | '$(_ :: Keyword): $_; ...': #void
     | '~strict': #void
     | '$(nt :: Identifier) ...:
@@ -1320,11 +1329,16 @@ defn.macro 'language $(name :: Identifier):
   let surface:
     expr_meta.pack_s_exp(['#{redex-surface-language}', name, (if parent | [parent] | []),
                           own_ops, & rows])
+  // for the export to Rocq
+  let grammar:
+    expr_meta.pack_s_exp(['#{redex-register-grammar}', name, (if parent | [parent] | []),
+                          (if bindings == [] | [] | bindings.drop(1)), & prods])
   // In the annotation space, `name.nt` is "a term that matches `nt`"
   '«
      $definition
      $info
      def surface_info = $surface
+     def grammar_info = $grammar
      annot.macro '$name . $('$')(nt :: Identifier)':
        language_annot('$name', nt)
    »'
@@ -1431,6 +1445,10 @@ defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
     let modes = (for List (_ in 0 .. arity): 'I') ++ ['O']
     let args = (for List (k in 1 ..= arity): Syntax.make_id("any_arg" +& k))
     let any_result = Syntax.make_id("any_result")
+    // for the export to Rocq
+    let exported:
+      expr_meta.pack_s_exp(['#{redex-register-rules}', lang, clauses, name, modes,
+                            (if contract == [] | '#false' | contract.drop(2)), & rules])
     '«
        $(defn_meta.pack_s_exp(['#{define-judgment-form}', lang, '~mode', [clauses, & modes], & rules]))
        $(defn_meta.pack_s_exp(['#{define-metafunction}', lang, & contract,
@@ -1441,6 +1459,7 @@ defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
                                   ['#{judgment-holds}', [clauses, & args, any_result],
                                    any_result]]]]]))
        def clause_surface = $(expr_meta.pack_s_exp(['#{redex-register-clauses}', clauses, lang, name]))
+       def clause_rules = $exported
        def uses_recorded = $(record_uses())
      »'
   | '«
@@ -1503,6 +1522,10 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
   let matchers:
     for values(ms :~ List = []) (parts in all_parts):
       ms ++ rule_matcher(lang, parts, modes)
+  // for the export to Rocq
+  let exported:
+    expr_meta.pack_s_exp(['#{redex-register-rules}', lang, name, 'judgment', group_terms(mode!!),
+                          contract, & rules])
   // The Redex judgment form is bound in the judgment space. In the
   // expression space, the same name answers queries: `name(term, ...)`,
   // `name.solve(...)`, `name.derive(...)`, `name.explain(...)`, `name.trace(...)`,
@@ -1511,6 +1534,7 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
   '«
      $(defn_meta.pack_s_exp(['#{define-judgment-form}', lang, & opts, & rules]))
      def uses_recorded = $(record_uses())
+     def exported_rules = $exported
      def rule_matchers :: List:
        PairList.to_list($(expr_meta.pack_s_exp(['#{redex-register-judgment}', name, lang, contract,
                                                 notation, & matchers])))
@@ -1530,6 +1554,23 @@ expr.macro
 | 'term($(g :: Group))':
     use_language(#false)
     '$(expr_meta.pack_s_exp(['#{redex-term}', conv_one(g, #true)]))'
+
+// rocq(Lang): the language, and the judgments and unordered metafunctions
+// defined on it so far, as Rocq inductive definitions. A string.
+// rocq(Lang, path): the same, written to a file.
+expr.macro
+| 'rocq($(lang :: Identifier))':
+    use_language(#false)
+    '(to_string(rdx.#{rocq-export}($(expr_meta.pack_s_exp(['#{redex-language-value}', lang])))))'
+| 'rocq($(lang :: Identifier), $(path :: Group))':
+    use_language(#false)
+    '(rocq_write(to_string(rdx.#{rocq-export}($(expr_meta.pack_s_exp(['#{redex-language-value}', lang])))),
+                 $path))'
+
+fun rocq_write(text :: String, path :: PathString):
+  let out = Port.Output.open_file(path, ~exists: #'truncate)
+  out.write_string(text)
+  out.close()
 
 // redex_match(Lang, pattern, expr): does the value of `expr` match?
 expr.macro 'redex_match($(lang :: Identifier), $(pat :: Group), $(e :: Group))':

@@ -1,0 +1,134 @@
+#lang rhombus
+// The export to Rocq: what each kind of definition becomes.
+import:
+  "../redex.rhm" open
+
+language Arith:
+  ~strict
+  t: true
+     false
+     zero
+     succ t
+     if t then t else t
+  v: true
+     false
+     nv
+  nv: zero
+      succ nv
+  T: Bool
+     Nat
+
+judgment steps(Arith):
+  ~mode: I O
+  ~contract: t t
+  rule "E-IfTrue":
+    ────────────────────────────────
+    steps(if true then t₂ else t₃, t₂)
+  rule "E-Succ":
+    steps(t₁, t₁′)
+    ────────────────────────────────
+    steps(succ t₁, succ t₁′)
+  rule "E-Twice":
+    steps(succ nv₁, nv₁)
+
+// A second language, with lists, pairs, variables and a metafunction.
+language Env:
+  ~strict
+  x: variable_not_otherwise_mentioned
+  T: Bool
+     T → T
+  Γ: [x: T, ...]
+  xs: [x, ...]
+  ~operators:
+    ~right: →
+
+metafunction dom(Env):
+  ~contract: Γ -> xs
+  dom([x: T, ...]) = [x, ...]
+
+judgment lookup(Env):
+  ~mode: I I O
+  ~contract: Γ x T
+  rule "here":
+    (x: T) ∈ Γ
+    ─────────────────
+    lookup(Γ, x, T)
+
+judgment fresh(Env):
+  ~mode: I I
+  ~contract: Γ x
+  rule "fresh":
+    x ∉ dom(Γ)
+    ─────────────────
+    fresh(Γ, x)
+  rule "odd":
+    ~when: #true
+    ─────────────────
+    fresh(Γ, x)
+
+// A third, with a binder.
+language Lam:
+  ~strict
+  t: x
+     t t
+     λ x. t
+  x: variable_not_otherwise_mentioned
+  ~binding_forms:
+    λ x. t ~refers_to x
+
+judgment closed(Lam):
+  ~mode: I
+  ~contract: t
+  rule "never":
+    closed(t)
+    ─────────────────
+    closed(t t)
+
+module test:
+  def arith = rocq(Arith)
+  fun has(text :: String, part :: String): text.contains(part)
+  // alternatives are constructors
+  check has(arith, "Inductive Arith_t : Type :=\n  | t_true : Arith_t") ~is #true
+  check has(arith, "  | t_if : Arith_t -> Arith_t -> Arith_t -> Arith_t") ~is #true
+  // v and nv are within t: predicates on it, defined together
+  check has(arith, "Inductive is_v : Arith_t -> Prop :=") ~is #true
+  check has(arith, "with is_nv : Arith_t -> Prop :=") ~is #true
+  check has(arith, "  | v_nv : forall (nv_1 : Arith_t),\n      is_nv nv_1 ->\n      is_v nv_1") ~is #true
+  check has(arith, "Inductive Arith_v") ~is #false
+  // a rule is a constructor, its premises hypotheses
+  check has(arith, "Inductive steps : Arith_t -> Arith_t -> Prop :=") ~is #true
+  check has(arith, "  | E_Succ : forall (t_1 t_1' : Arith_t),\n      steps t_1 t_1' ->\n      steps (t_succ t_1) (t_succ t_1')") ~is #true
+  // a variable named for v or nv is a t with a condition
+  check has(arith, "forall (nv_1 : Arith_t),\n      is_nv nv_1 ->\n      steps (t_succ nv_1) nv_1") ~is #true
+
+  def env = rocq(Env)
+  check has(env, "Definition Env_x : Type := string.") ~is #true
+  check has(env, "  | T_arrow : Env_T -> Env_T -> Env_T") ~is #true
+  check has(env, "Definition Env_Γ : Type := list (Env_x * Env_T).") ~is #true
+  // a metafunction is a relation between arguments and value
+  check has(env, "Inductive dom_rel : Env_Γ -> Env_xs -> Prop :=") ~is #true
+  check has(env, "dom_rel xTs (map fst xTs)") ~is #true
+  // side premises
+  check has(env, "      In (x, T) Γ ->\n      lookup Γ x T") ~is #true
+  // a call in a rule is a variable for its value and a premise
+  check has(env, "      dom_rel Γ r1 ->\n      ~ In x r1 ->\n      fresh Γ x") ~is #true
+  // what cannot be exported is left out, and says so
+  check has(env, "(* rule \"odd\" is not exported:") ~is #true
+  check has(env, "(* 1 part of the model is not exported") ~is #true
+
+  // A binding form: exchanging names, the names of a term, and equality up
+  // to bound names, which under a binder exchanges each bound name for one
+  // name in neither term
+  def lam = rocq(Lam)
+  check has(lam, "(* Binding: λ x . t. *)") ~is #true
+  check has(lam, "Definition Lam_x_swap (a b c : Lam_x) : Lam_x :=\n  if String.eqb c a then b else if String.eqb c b then a else c.") ~is #true
+  check has(lam, "  | t_lam p1 p2 => t_lam (Lam_x_swap a b p1) (Lam_t_swap a b p2)") ~is #true
+  check has(lam, "  | t_lam p1 p2 => [p1] ++ Lam_t_names p2") ~is #true
+  check has(lam, "  | aeq_t_lam : forall (z : Lam_x) (p1 q1 : Lam_x) (p2 q2 : Lam_t),\n      ~ In z (Lam_t_names (t_lam p1 p2)) ->\n      ~ In z (Lam_t_names (t_lam q1 q2)) ->\n      Lam_t_aeq (Lam_t_swap p1 z p2) (Lam_t_swap q1 z q2) ->\n      Lam_t_aeq (t_lam p1 p2) (t_lam q1 q2)") ~is #true
+  // and a judgment on such terms holds up to bound names
+  check has(lam, "  | closed_alpha : forall (a1 a1' : Lam_t),\n      Lam_t_aeq a1 a1' ->\n      closed a1' ->\n      closed a1") ~is #true
+  // a language without binding forms gets none of this
+  check has(arith, "_alpha") || has(arith, "_swap") ~is #false
+  // the binding form itself, written on one line without a colon, binds
+  check alpha_equivalent(Lam, term(Lam, λ a. a), term(Lam, λ b. b)) ~is #true
+  check alpha_equivalent(Lam, term(Lam, λ a. c), term(Lam, λ b. b)) ~is #false

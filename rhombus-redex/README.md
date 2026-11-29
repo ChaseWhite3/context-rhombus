@@ -391,6 +391,108 @@ S-expression, and so does everything in a language written in
 S-expression style. An extended language uses its own productions and its
 parent's.
 
+## Exporting to Rocq
+
+`rocq(Lang)` gives the language, and every judgment and unordered
+metafunction defined on it so far, as Rocq inductive definitions. It is a
+string; `rocq(Lang, "Arith.v")` writes it to a file.
+
+```
+import:
+  "rhombus-redex/redex.rhm" open
+  "TAPL/3-Untyped-Arithmetic/arith.rhm" open
+rocq(Arith, "Arith.v")
+```
+
+```coq
+Inductive Arith_t : Type :=
+  | t_true : Arith_t
+  | t_if : Arith_t -> Arith_t -> Arith_t -> Arith_t
+  ...
+Inductive is_v : Arith_t -> Prop := ...
+with is_nv : Arith_t -> Prop :=
+  | nv_zero : is_nv t_zero
+  | nv_succ : forall (nv_1 : Arith_t), is_nv nv_1 -> is_nv (t_succ nv_1).
+
+Inductive evaluates : Arith_t -> Arith_t -> Prop :=
+  | E_If : forall (t_1 t_2 t_3 t_1' : Arith_t),
+      evaluates t_1 t_1' ->
+      evaluates (t_if t_1 t_2 t_3) (t_if t_1' t_2 t_3)
+  | E_PredSucc : forall (nv_1 : Arith_t),
+      is_nv nv_1 ->
+      evaluates (t_pred (t_succ nv_1)) nv_1
+  ...
+```
+
+What each thing becomes:
+
+| In the model | In Rocq |
+|---|---|
+| a nonterminal with alternatives | an `Inductive` type, `Lang_nt`, with a constructor for each alternative |
+| a nonterminal that is one list or tuple, `Γ: [x: T, ...]` | a `Definition`: `list (Lang_x * Lang_T)` |
+| a nonterminal that is a variable | `string` |
+| a nonterminal all of whose terms are terms of another, as `v` is within `t` | a predicate on the other type, `is_v : Lang_t -> Prop`; a variable `v₁` in a rule is a `Lang_t` with the premise `is_v v_1` |
+| a judgment | an `Inductive` relation with a constructor for each rule, named for the rule |
+| a metafunction of a `~strict` language | an `Inductive` relation `f_rel` between its arguments and its value, a constructor for each clause |
+| a metafunction call inside a rule | a new variable for its value and a premise `f_rel args value` |
+| `x ∈ Y`, `x ∉ Y`, `a ≠ b` | `In x Y`, `~ In x Y`, `a <> b` |
+| `[x, ..., y, ...]`, `[x: T, ...]` beside `[x, ...]` | `xs ++ ys`, `xTs` beside `map fst xTs` |
+
+A judgment or metafunction needs a `~contract` to be exported: that is
+where the types of its positions come from. Anything the export does not
+understand is left out with a comment in its place saying why, and a count
+at the end of the file: a rule with a `~when` Rhombus condition, a
+metafunction of a language that is not `~strict` (its clauses are tried in
+order, which a relation does not say), an ellipsis over more than a
+variable or a pair of variables.
+
+**Binding.** Names are strings and a term is the term as written; nothing
+is renamed. What Redex does by renaming a bound name apart whenever it opens
+a binder is said in Rocq as a relation instead. For a type with a binding
+form, `λ x: T. t ~refers_to x`, the export defines
+
+| | |
+|---|---|
+| `Lang_t_swap a b t` | `t` with the names `a` and `b` exchanged everywhere |
+| `Lang_t_names t` | every name in `t`, bound or free |
+| `Lang_t_aeq t u` | `t` and `u` differ only in their bound names |
+
+Two abstractions are related by `aeq` when their bodies are, once each
+bound name has been exchanged for one name `z` that occurs in neither term:
+
+```coq
+  | aeq_t_lam : forall (z : Stlc_x) (p1 q1 : Stlc_x) (p2 : Stlc_T) (p3 q3 : Stlc_t),
+      ~ In z (Stlc_t_names (t_lam p1 p2 p3)) ->
+      ~ In z (Stlc_t_names (t_lam q1 p2 q3)) ->
+      Stlc_t_aeq (Stlc_t_swap p1 z p3) (Stlc_t_swap q1 z q3) ->
+      Stlc_t_aeq (t_lam p1 p2 p3) (t_lam q1 p2 q3)
+```
+
+Every judgment and metafunction with a position of that type then has one
+more rule, `name_alpha`: it holds of a term when it holds of a term that
+differs only in bound names.
+
+```coq
+  | types_alpha : forall (a1 : Stlc_Γ) (a2 a2' : Stlc_t) (a3 : Stlc_T),
+      Stlc_t_aeq a2 a2' -> types a1 a2' a3 -> types a1 a2 a3
+```
+
+The rule matters. T-Abs asks that the bound name not be in the context,
+which in Redex never fails because the name has been renamed apart.
+Without `types_alpha`, `λx:Bool. λx:Bool. x` has a type in the Redex model
+and none in Rocq; with it, the inner `x` can be read as a `y`.
+
+This covers one binding form per type, where a variable binds in parts of
+the same type. A binding form outside that is left out with a comment.
+
+**Modes** are not carried over. A judgment's inputs and outputs are all
+just positions of a relation. That a metafunction has one value for its
+arguments is a theorem to prove about `f_rel`, not something the definition
+says.
+
+[tests/rocq.rhm](tests/rocq.rhm) has an example of each row.
+[private/rocq.rkt](private/rocq.rkt) is the translation.
+
 ## Forms
 
 ```
@@ -467,6 +569,7 @@ Expressions and functions:
 | `test_step(rel, from, to, ...)` | `test-->` |
 | `test_reduces(rel, from, to)` | `test-->>` |
 | `test_equal(expr, expr)`, `test_judgment((j term ...))`, `test_results()` | Redex's test forms |
+| `rocq(Lang)`, `rocq(Lang, path)` | the language and its judgments as Rocq definitions; see "Exporting to Rocq" |
 
 ## How it works
 

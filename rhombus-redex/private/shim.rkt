@@ -12,7 +12,8 @@
          racket/port
          rhombus/parse
          (for-syntax racket/base)
-         "surface.rkt")
+         "surface.rkt"
+         "rocq.rkt")
 
 (provide (except-out (all-from-out redex/reduction-semantics) term)
          (rename-out [term redex-term])
@@ -29,6 +30,11 @@
          matcher-applies?
          redex-register-judgment
          redex-register-clauses
+         redex-register-grammar
+         redex-register-rules
+         exported-grammar
+         exported-rules
+         rocq-export
          registered-matchers
          side:∈ side:∉ side:≠ side:=
          redex-alpha-equivalent?
@@ -220,6 +226,18 @@
   (syntax-rules ()
     [(_ lang pat prop) (redex-check lang pat prop #:print? #f)]
     [(_ lang pat prop n) (redex-check lang pat prop #:attempts n #:print? #f)]))
+
+;; What the export to Rocq reads: a language's productions and a judgment's
+;; rules, as they were handed to Redex. See "rocq.rkt".
+(define-syntax redex-register-grammar
+  (syntax-rules ()
+    [(_ lang () binds prod ...)
+     (register-grammar! lang (quote lang) #f (quote (prod ...)) (quote binds))]
+    [(_ lang (parent) binds prod ...)
+     (register-grammar! lang (quote lang) parent (quote (prod ...)) (quote binds))]))
+
+(define-syntax-rule (redex-register-rules lang name kind modes contract rule ...)
+  (register-rules! lang (quote name) (quote kind) (quote modes) (quote contract) (quote (rule ...))))
 
 ;; A language's name is not an expression in Rhombus; this makes it one.
 (define-syntax-rule (redex-language-value lang) lang)
