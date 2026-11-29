@@ -422,6 +422,169 @@ closures and residuals, each keeping the reasons its parts gave. The
 model, a worked example, the laws proved in Rocq, and a report of what is
 established are in [../Algebraic-Metatheory](../Algebraic-Metatheory).
 
+## Backward constraints and weakest preconditions
+
+`Relation.wlp(Q)` computes a coreflexive on the relation's source:
+
+```
+R.wlp(Q).holds(x, x)   // every y in R.solve(x) satisfies Q.holds(y, y)
+R.wlp(Q).derive(x, x)  // UniversalImage: all outcomes and their evidence
+R.wlp(Q).explain(x, x)
+```
+
+`Q` must be a **coreflexive on R.target**, normally constructed with
+`Relation.coreflexive(domain, description, predicate)`. Domain compatibility
+is checked; for arbitrary user-built relations, coreflexivity is a caller
+contract, not something decidable over an unlisted domain. `wlp` never
+samples a domain. It needs an exhaustive `solve(x)` (an image callback, or a
+listed target domain). A missing enumeration raises `Unknown`; a returned
+empty image means there are no terminating outcomes, so the liberal
+condition holds vacuously. Image callbacks, as elsewhere in this module,
+must list **all** outcomes, not a bounded approximation. A finite listed
+source is unnecessary: deterministic assignments can return singleton
+images over all integers.
+
+With left-to-right composition `R;S = R.compose(S)`, the laws are:
+
+```
+wlp(R,Q)(x) = forall y. R(x,y) implies Q(y)
+wlp(R,Q) = Delta meet ((R;Q) left-residual R)
+         = Relation.identity(R.source).meet(R.compose(Q).implied_by(R))
+wlp(A;B,Q) = wlp(A,wlp(B,Q))
+wlp(A join B,Q) = wlp(A,Q) meet wlp(B,Q)
+wlp(R,Q meet P) = wlp(R,Q) meet wlp(R,P)
+Q <= P implies wlp(R,Q) <= wlp(R,P)
+wlp(R,Delta) = Delta
+```
+
+These are extensional laws. Evidence trees need not be equal across an
+algebraic rewrite. `UniversalImage.cases` stores `[outcome, transition
+reasons, postcondition reasons]`, retaining **every** reason on both sides.
+Judgment views retain their `Derived.derivation` values, including rule
+names, premises and bindings; original judgment `by`, `derive`, and
+`explain` behavior is unchanged. `DependentRelation.wlp(posts)` performs the
+same construction at each context and checks index compatibility. It makes
+no additional claim that substitution, weakening or other context maps
+preserve these predicates.
+
+For operational composition, import `predicates.rhm`:
+
+```
+def add = Operation.primitive(Add3, ~termination: must_finish_add)
+def twice = Operation.primitive(Double, ~termination: must_finish_double)
+def program = Operation.sequence(add, twice)
+def obligation = program.obligation(Q, ~requirements: ["REQ-20"])
+obligation.kind()             // #'symbolic: construction performs no search
+obligation.expand()           // child obligations, with the same requirement IDs
+obligation.status(7)          // #'holds, #'fails, or #'unknown
+obligation.derive(7)          // Propagated evidence wrapping original reasons
+obligation.explain(7)
+program.wp(Q)                // total correctness, subject to termination semantics
+```
+
+`Operation.sequence(A,B)` propagates backwards through B then A.
+`Operation.choice(A,B)` requires **both** branches; this is universal/demonic
+choice, not existence of a successful branch. Nest either constructor to
+build larger plans. `.expand()` returns two obligations for sequence (A
+gets B's transformed postcondition) or one per choice branch. It leaves
+primitive and graph plans opaque. Operation names identify the verbs;
+requirement IDs are metadata preserved by the obligation and its expansion,
+and appear in successful `Propagated` evidence. They do not affect truth.
+Failed or unknown queries do not manufacture a successful derivation.
+
+A primitive relation describes terminating pairs only. `wp(Q)` without
+`~termination` returns a predicate whose diagonal queries are `Unknown`.
+The optional coreflexive `~termination` is an explicit semantic assertion
+that **every execution from that state terminates successfully**, excluding
+blocking and divergence; it is not an existential domain-of-relation test.
+Under that contract, `wp(Q) = must_finish meet wlp(R,Q)`. The caller must
+justify this assertion from their operational semantics; passing identity
+claims total successful termination everywhere. The library does not prove
+or validate that assertion from the pair relation.
+
+`OperationalGraph(name, domain, nodes, edges, finals)` provides another
+explicit operational semantics. An edge is `[from_node, Relation, to_node]`,
+where its relation enumerates all **immediate atomic** transitions. Relations
+of terminating big-step pairs can hide divergence and are unsuitable as
+atomic graph edges. Nodes are compared by ordinary equality, states by
+`domain.same`. Each enabled edge and each of its outcomes is a possible
+execution; disabled edges contribute none. Final nodes are successful
+completion, and may not have outgoing edges.
+
+```
+def graph = OperationalGraph("episode", state_domain, [0, 1, 2],
+                             [[0, Trigger, 1], [1, Resolve, 2]], [2])
+def op = graph.operation(0, ~limit: 64)
+op.obligation(Q, ~requirements: ["ALARM-1"], ~mode: #'wp)
+```
+
+Graph evaluation explores all operational branches. A final configuration
+checks Q; a nonfinal configuration with no successors is deadlock. A
+repeated `(node,state)` on a path witnesses a repeatable infinite execution
+(no fairness assumption). Liberal checking closes that cycle coinductively
+while still checking all other reachable branches. Total checking rejects
+it. Graph `wp` therefore checks successful termination as well as Q without
+requiring a separate caller-supplied termination predicate.
+
+| Situation | Liberal condition | Total condition |
+| --- | --- | --- |
+| Exhaustively explored successful runs | Every final state satisfies Q | Same, and every run successfully finishes |
+| Deadlock, no successful run | Vacuously holds | Fails |
+| Repeatable cycle, other finals satisfy Q | Holds | Fails |
+| Final state violates Q | Fails | Fails |
+| Missing enumeration or exploration cutoff | Unknown | Unknown |
+| Symbolic obligation, not queried | Unevaluated plan | Unevaluated plan |
+
+The graph limit bounds path depth, not elapsed time or number of branches.
+An unbounded changing-state execution can remain `Unknown` rather than be
+recognized as divergence. `Unknown` propagates conservatively: an unresolved
+branch can prevent reporting a known failure on another branch. An image
+callback or underlying judgment search must itself finish; this API adds
+no timeout to arbitrary callbacks or recursive Redex judgments. Exhaustive
+finite exploration is a computation over the declared semantics, not a
+symbolic arithmetic proof or a theorem prover.
+
+`tests/predicates.rhm` demonstrates Add3 followed by Double: the postcondition
+`x >= 20` pulls back to `2*(x+3) >= 20`, hence `x >= 7` over integers. Queries
+use the actual unlisted integer domain; tests check the threshold and a
+range of inputs, and exhaust all relations and predicates on a two-element
+carrier for residuation, composition, demonic choice, meet and monotonicity.
+
+The alarm example uses states `[phase, notification_count]`:
+
+| Verb | Count effect | Backwards condition for a completed episode with count >= 1 |
+| --- | --- | --- |
+| Resolve | Preserve | Acknowledged with count >= 1 |
+| Acknowledge | Preserve | Active with count >= 1 |
+| Notify | Increment | Active with count >= 0 |
+| Trigger | Reset to 0 | Idle, independent of the previous episode's count |
+
+These backwards conditions describe enabled runs; relational `wlp` also
+includes disabled states vacuously. The graph distinguishes those states as
+blocking for `wp`. Omitting Notify produces count 0 after Trigger even if
+the previous episode had 99 notifications. A choice between the full path
+and the path omitting Notify fails: the omitted branch is a counterexample.
+Tests also cover an optional infinite loop alongside a good terminating
+pair, pure looping, blocking, completed states and exploration cutoffs.
+
+**Closer boundary:** a formal caller supplies a state `Domain`, coreflexive
+postcondition `Relation`, requirement ID list, and either an `Operation`
+plan or an `OperationalGraph` plus entry node. The returned `Obligation` is
+the integration interface; its `post`, `operation`, `mode`, and
+`requirement_ids` remain inspectable. `.expand()` exposes verb-level
+obligations, and `.predicate()` exposes the existing relation API. Context
+specific callers may first select `DependentRelation.at(context)` or use
+pointwise `.wlp`. Supply source derivations as `Evidence` in the
+postcondition or edge relations to keep them in successful results.
+Requirement elaboration, CCG wiring, natural-language parsing, expression
+simplification and external solver integration remain separate.
+
+Run regressions with:
+
+```bash
+raco test tests/basic.rhm tests/surface.rhm tests/book.rhm tests/relations.rhm tests/predicates.rhm tests/rocq.rhm
+```
+
 ## Exporting to Rocq
 
 `rocq(Lang)` gives the language, and every judgment and unordered

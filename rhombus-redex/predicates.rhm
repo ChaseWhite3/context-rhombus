@@ -1,0 +1,147 @@
+#lang rhombus
+// Formal predicate transformers; no requirement text elaboration here.
+import:
+  "relations.rhm" open
+export:
+  Operation
+  Obligation
+  OperationalGraph
+  Propagated
+  ExecutionCase
+
+class Propagated(requirement_ids :: List, verb :: String, mode :: Symbol, reasons :: List):
+  extends Evidence
+  override method lines():
+    [to_string(mode) ++ " through " ++ verb ++ " requirements " +& requirement_ids,
+     & (for values(ls :~ List = []) (e :: Evidence in reasons): ls ++ e.lines())]
+
+class ExecutionCase(label :: String, reasons :: List):
+  extends Evidence
+  override method lines():
+    [label, & (for values(ls :~ List = []) (e :: Evidence in reasons): ls ++ e.lines())]
+
+// A symbolic plan whose evaluation is separate from its construction.
+// Primitive termination is a caller-supplied MUST-terminate-successfully
+// predicate, never inferred from the existence of a terminating pair.
+class Operation(name :: String, source :: Domain, target :: Domain, liberal, total, form :: Symbol, children :: List):
+  method wlp(post :: Relation) :: Relation: liberal(post)
+  method wp(post :: Relation) :: Relation: total(post)
+  method obligation(post :: Relation, ~requirements: ids :: List = [], ~mode: mode :: Symbol = #'wlp):
+    Obligation(ids, this, post, mode)
+
+fun Operation.primitive(relation :: Relation, ~termination: termination = #false) :: Operation:
+  when termination
+  | unless (termination :~ Relation).is_homogeneous() && relation.source.fits((termination :~ Relation).source)
+    | error(~who: #'primitive, "termination predicate domain differs")
+  Operation(relation.name, relation.source, relation.target,
+            fun (q :: Relation): relation.wlp(q),
+            fun (q :: Relation):
+              if termination
+              | (termination :~ Relation).meet(relation.wlp(q))
+              | Relation("wp(" ++ relation.name ++ ")", relation.source, relation.source,
+                         fun (x, y):
+                           if relation.source.same(x, y)
+                           | throw Unknown("wp needs explicit must-termination semantics for " ++ relation.name)
+                           | [],
+                         #false, #false),
+            #'primitive, [])
+
+fun Operation.sequence(first :: Operation, second :: Operation) :: Operation:
+  unless first.target.fits(second.source)
+  | error(~who: #'sequence, "operation domains do not compose")
+  Operation(first.name ++ ";" ++ second.name, first.source, second.target,
+            fun (q): first.wlp(second.wlp(q)),
+            fun (q): first.wp(second.wp(q)), #'sequence, [first, second])
+
+fun Operation.choice(left :: Operation, right :: Operation) :: Operation:
+  unless left.source.fits(right.source) && left.target.fits(right.target)
+  | error(~who: #'choice, "choice domains differ")
+  Operation(left.name ++ " [] " ++ right.name, left.source, left.target,
+            fun (q): left.wlp(q).meet(right.wlp(q)),
+            fun (q): left.wp(q).meet(right.wp(q)), #'choice, [left, right])
+
+class Obligation(requirement_ids :: List, operation :: Operation, post :: Relation, mode :: Symbol):
+  constructor (ids :: List, op :: Operation, post :: Relation, mode :: Symbol):
+    unless mode == #'wlp || mode == #'wp
+    | error(~who: #'Obligation, "mode must be wlp or wp")
+    super(ids, op, post, mode)
+  method kind() :: Symbol: #'symbolic
+  method predicate() :: Relation:
+    let raw = if mode == #'wlp | operation.wlp(post) | operation.wp(post)
+    Relation(raw.name, raw.source, raw.target,
+             fun (x, y):
+               let rs = raw.derive(x, y)
+               if rs == [] | [] | [Propagated(requirement_ids, operation.name, mode, rs)],
+             raw.image, raw.preimage)
+  // Expand one structural layer without querying any states. The second
+  // sequence obligation supplies the first one's formal postcondition.
+  method expand() :: List:
+    cond
+    | operation.form == #'sequence:
+        let a :: Operation = operation.children[0]
+        let b :: Operation = operation.children[1]
+        let before_b = if mode == #'wlp | b.wlp(post) | b.wp(post)
+        [Obligation(requirement_ids, a, before_b, mode),
+         Obligation(requirement_ids, b, post, mode)]
+    | operation.form == #'choice:
+        for List (op :: Operation in operation.children): Obligation(requirement_ids, op, post, mode)
+    | ~else: []
+  method derive(x) :: List: predicate().derive(x, x)
+  method status(x) :: Symbol: predicate().status(x, x)
+  method explain(x): predicate().explain(x, x)
+
+// Edges are [source node, Relation, target node]. Only primitive atomic
+// edges are required: each edge's Relation must list ALL immediate outcomes.
+// This graph has explicit successful final nodes. No outgoing edge means
+// blocking unless the node was declared final. Repeated configurations
+// witness possible infinite execution. Resource exhaustion remains Unknown.
+fun contains(xs :: List, x) :: Boolean:
+  for any (y in xs): x == y
+
+class OperationalGraph(name :: String, domain :: Domain, nodes :: List, edges :: List, finals :: List):
+  constructor (name :: String, domain :: Domain, nodes :: List, edges :: List, finals :: List):
+    unless (for all (n in finals): contains(nodes, n))
+    | error(~who: #'OperationalGraph, "final node not in nodes")
+    unless (for all (e :: List in edges):
+              contains(nodes, e[0]) && contains(nodes, e[2])
+                && !contains(finals, e[0])
+                && (e[1] :~ Relation).source.fits(domain)
+                && (e[1] :~ Relation).target.fits(domain))
+    | error(~who: #'OperationalGraph, "invalid graph edge or outgoing final edge")
+    super(name, domain, nodes, edges, finals)
+  method operation(entry, ~limit: limit :: Int = 64) :: Operation:
+    unless contains(nodes, entry) && limit >= 0
+    | error(~who: #'operation, "invalid entry or limit")
+    fun transform(post :: Relation, total :: Boolean) :: Relation:
+      unless post.is_homogeneous() && post.source.fits(domain)
+      | error(~who: #'graph, "postcondition domain differs")
+      fun walk(node, state, seen :: List, fuel :: Int) :: List:
+        cond
+        | contains(finals, node): post.derive(state, state)
+        | (for any (p :: List in seen): p[0] == node && domain.same(p[1], state)):
+            if total | [] | [ExecutionCase("cycle at " +& node +& " / " +& state +& ": liberal vacuity", [])]
+        | fuel == 0: throw Unknown("graph exploration limit in " ++ name)
+        | ~else:
+            let next_seen = seen.add([node, state])
+            let outcomes:
+              for values(all :~ List = []) (edge :: List in edges):
+                if edge[0] != node
+                | all
+                | block:
+                    let r :: Relation = edge[1]
+                    all ++ (for List (y in r.solve(state)): [edge[2], y, r.derive(state, y), r.name])
+            if outcomes == []
+            | (if total | [] | [ExecutionCase("deadlock at " +& node +& " / " +& state +& ": liberal vacuity", [])])
+            | block:
+                let cases:
+                  for List (o :: List in outcomes):
+                    let rest = walk(o[0], o[1], next_seen, fuel - 1)
+                    if rest == [] | [] | [ExecutionCase(o[3], (o[2] :~ List) ++ rest)]
+                if (for all (c :: List in cases): c != [])
+                | [ExecutionCase("all operational branches", for List (c :: List in cases): c[0])]
+                | []
+      Relation((if total | "wp" | "wlp") ++ "(" ++ name ++ ")", domain, domain,
+               fun (x, y): if domain.same(x, y) | walk(entry, x, [], limit) | [],
+               #false, #false)
+    Operation(name, domain, domain,
+              fun (q): transform(q, #false), fun (q): transform(q, #true), #'graph, [])

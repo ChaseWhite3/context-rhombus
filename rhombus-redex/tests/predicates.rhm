@@ -1,0 +1,172 @@
+#lang rhombus
+import:
+  "../redex.rhm" open
+  "../relations.rhm" open
+  "../predicates.rhm" open
+
+// A total assignment has an exhaustive singleton image on an unlisted domain.
+def integers = Domain("integers")
+fun assignment(name, update) :: Relation:
+  Relation(name, integers, integers,
+           fun (x, y): if y == update(x) | [Listed(x, y)] | [],
+           fun (x): [update(x)], #false)
+def add3 = assignment("Add3", fun (x): x + 3)
+def double = assignment("Double", fun (x): x * 2)
+def ge20 = Relation.coreflexive(integers, "x >= 20", fun (x): x >= 20)
+def terminates = Relation.identity(integers)
+def program = Operation.sequence(Operation.primitive(add3, ~termination: terminates),
+                                 Operation.primitive(double, ~termination: terminates))
+
+// Adapter uses actual judgment derivations, including rule and premise trees.
+language Counter:
+  n: natural
+judgment plus3(Counter):
+  ~mode: I O
+  ~contract: n n
+  rule "Add3":
+    ~where n_1: $(term(n) + 3)
+    ─────────────────
+    plus3(n, n_1)
+def judged = Relation.from_judgment(plus3.handle)
+def judged_post = Relation.coreflexive(judged.target, "at least 10", fun (x): x >= 10)
+
+// A state is [episode phase, notifications]. Trigger resets the new episode;
+// Notify increments; Acknowledge and Resolve preserve the count.
+def alarm = Domain("alarm")
+fun verb(name, from, to, count) :: Relation:
+  Relation(name, alarm, alarm,
+           fun (x :: List, y):
+             if x[0] == from && y == [to, count(x[1])]
+             | [Listed(x, y)] | [],
+           fun (x :: List): if x[0] == from | [[to, count(x[1])]] | [], #false)
+def trigger = verb("Trigger", #'idle, #'active, fun (n): 0)
+def notify = verb("Notify", #'active, #'active, fun (n): n + 1)
+def ack = verb("Acknowledge", #'active, #'acknowledged, fun (n): n)
+def resolve = verb("Resolve", #'acknowledged, #'completed, fun (n): n)
+def completed = Relation.coreflexive(alarm, "completed episode count >= 1", fun (x :: List): x[0] == #'completed && x[1] >= 1)
+def full = trigger.compose(notify).compose(ack).compose(resolve)
+def omitted = trigger.compose(ack).compose(resolve)
+def graph = OperationalGraph("alarm", alarm, [0, 1, 2, 3, 4],
+                             [[0, trigger, 1], [1, notify, 2], [2, ack, 3], [3, resolve, 4]], [4])
+def without_notify = OperationalGraph("missing Notify", alarm, [0, 1, 2, 3],
+                                      [[0, trigger, 1], [1, ack, 2], [2, resolve, 3]], [3])
+
+module test:
+  def obligation = program.obligation(ge20, ~requirements: ["REQ-20"])
+  check obligation.expand().length() ~is 2
+  check (obligation.expand()[0] :~ Obligation).requirement_ids ~is ["REQ-20"]
+  check (obligation.expand()[0] :~ Obligation).status(7) ~is #'holds
+  check (obligation.expand()[1] :~ Obligation).status(10) ~is #'holds
+  check plus3.by(7, 10) ~is ["Add3"]
+  check program.wlp(ge20).solve(7) ~is [7]
+  check program.wlp(ge20).solve(6) ~is []
+  check obligation.predicate().solve(7) ~is [7]
+  check obligation.kind() ~is #'symbolic
+  check obligation.status(7) ~is #'holds
+  check obligation.status(6) ~is #'fails
+  for (x in -20 .. 30):
+    check program.wlp(ge20).holds(x, x) ~is (x >= 7)
+    check program.wp(ge20).holds(x, x) ~is (x >= 7)
+    check add3.compose(double).wlp(ge20).holds(x, x) ~is add3.wlp(double.wlp(ge20)).holds(x, x)
+  check obligation.derive(7)[0] ~is_a Propagated
+  check (obligation.derive(7)[0] :~ Propagated).requirement_ids ~is ["REQ-20"]
+  check (obligation.derive(7)[0] :~ Propagated).reasons.length() ~is 1
+  check program.wlp(ge20).holds(7, 8) ~is #false
+  check program.obligation(ge20, ~mode: #'invalid) ~throws "mode"
+  check judged.wlp(judged_post).holds(7, 7) ~is #true
+  def evidence :: UniversalImage = judged.wlp(judged_post).derive(7, 7)[0]
+  check ((evidence.cases[0] :~ List)[1] :~ List)[0] ~is_a Derived
+  check ((((evidence.cases[0] :~ List)[1] :~ List)[0] :~ Derived).derivation.rule) ~is "Add3"
+
+  // Exhaust all relations and predicates on a two-element carrier.
+  def d = Domain("two", [0, 1])
+  def rs:
+    for List (mask in 0 .. 16):
+      Relation.from_pairs("r", d, d,
+                          for List (p in [[0, 0], [0, 1], [1, 0], [1, 1]], bit in [1, 2, 4, 8]):
+                            keep_when (mask div bit) mod 2 == 1
+                            p)
+  def qs = [Relation.coreflexive(d, "false", fun (x): #false),
+            Relation.coreflexive(d, "zero", fun (x): x == 0),
+            Relation.coreflexive(d, "one", fun (x): x == 1), Relation.identity(d)]
+  for (r :: Relation in rs):
+    for (q :: Relation in qs):
+      check r.wlp(q).equals(Relation.identity(d).meet(r.compose(q).implied_by(r))) ~is #true
+      for (s :: Relation in rs):
+        check r.compose(s).wlp(q).equals(r.wlp(s.wlp(q))) ~is #true
+        check r.join(s).wlp(q).equals(r.wlp(q).meet(s.wlp(q))) ~is #true
+      for (q2 :: Relation in qs):
+        check r.wlp(q.meet(q2)).equals(r.wlp(q).meet(r.wlp(q2))) ~is #true
+        check (!q.leq(q2) || r.wlp(q).leq(r.wlp(q2))) ~is #true
+  def family = DependentRelation.constant(Domain("context", [0]), rs[7])
+  def posts = DependentRelation.constant(family.index, qs[1])
+  check family.wlp(posts).at(0).equals(rs[7].wlp(qs[1])) ~is #true
+
+  // Empty image: vacuity, never inferred termination.
+  def blocked = Relation.from_pairs("blocked", integers, integers, [])
+  check blocked.wlp(ge20).holds(0, 0) ~is #true
+  check (blocked.wlp(ge20).derive(0, 0)[0] :~ UniversalImage).cases ~is []
+  check Operation.primitive(blocked).wp(ge20).status(0, 0) ~is #'unknown
+  def opaque = Relation("opaque", integers, integers, fun (x, y): [], #false, #false)
+  check opaque.wlp(ge20).status(0, 0) ~is #'unknown
+  check opaque.wlp(ge20).holds(0, 0) ~throws "unknown"
+  check add3.wlp(Relation.identity(d)) ~throws "postcondition"
+  def bad = assignment("BadBranch", fun (x): 0)
+  def choice = Operation.choice(Operation.primitive(add3), Operation.primitive(bad))
+  check add3.wlp(ge20).holds(17, 17) ~is #true
+  check choice.wlp(ge20).holds(17, 17) ~is #false
+
+  check trigger.solve([#'idle, 99]) ~is [[#'active, 0]]
+  check notify.solve([#'active, 3]) ~is [[#'active, 4]]
+  check ack.solve([#'active, 4]) ~is [[#'acknowledged, 4]]
+  check resolve.solve([#'acknowledged, 4]) ~is [[#'completed, 4]]
+  check resolve.wlp(completed).holds([#'acknowledged, 0], [#'acknowledged, 0]) ~is #false
+  check ack.wlp(resolve.wlp(completed)).holds([#'active, 1], [#'active, 1]) ~is #true
+  check notify.wlp(ack.wlp(resolve.wlp(completed))).holds([#'active, 0], [#'active, 0]) ~is #true
+  check full.wlp(completed).holds([#'idle, 99], [#'idle, 99]) ~is #true
+  check omitted.wlp(completed).holds([#'idle, 99], [#'idle, 99]) ~is #false
+  check full.join(omitted).wlp(completed).holds([#'idle, 99], [#'idle, 99]) ~is #false
+  check graph.operation(0).obligation(completed, ~requirements: ["ALARM-1"], ~mode: #'wp).status([#'idle, 99]) ~is #'holds
+  check without_notify.operation(0).obligation(completed).status([#'idle, 99]) ~is #'fails
+  // Disabled Trigger is a blocking run: liberal true, total false.
+  check graph.operation(0).obligation(completed).status([#'active, 0]) ~is #'holds
+  check graph.operation(0).obligation(completed, ~mode: #'wp).status([#'active, 0]) ~is #'fails
+  def loop = OperationalGraph("loop or finish", integers, [0, 1],
+                              [[0, Relation.identity(integers), 0], [0, double, 1]], [1])
+  check loop.operation(0).obligation(ge20).status(10) ~is #'holds
+  check loop.operation(0).obligation(ge20, ~mode: #'wp).status(10) ~is #'fails
+  check loop.operation(0).obligation(ge20).status(9) ~is #'fails
+  def infinite = OperationalGraph("unbounded", integers, [0], [[0, add3, 0]], [])
+  check infinite.operation(0, ~limit: 4).obligation(ge20).status(0) ~is #'unknown
+  check graph.operation(0, ~limit: 1).obligation(completed).status([#'idle, 0]) ~is #'unknown
+  check OperationalGraph("bad", integers, [0], [[0, add3, 0]], [0]) ~throws "invalid graph"
+
+  // The same terminating pair can coexist with an infinite execution.
+  // Existence of that pair therefore cannot justify wp.
+  def terminating_pairs = Relation.from_pairs("terminating pairs", integers, integers, [[10, 20]])
+  check terminating_pairs.wlp(ge20).holds(10, 10) ~is #true
+  check Operation.primitive(terminating_pairs).wp(ge20).status(10, 10) ~is #'unknown
+  def pure_loop = OperationalGraph("only loops", integers, [0], [[0, Relation.identity(integers), 0]], [])
+  def never = Relation.coreflexive(integers, "false", fun (x): #false)
+  check pure_loop.operation(0).obligation(never).status(0) ~is #'holds
+  check pure_loop.operation(0).obligation(never, ~mode: #'wp).status(0) ~is #'fails
+  check graph.operation(4).obligation(completed).status([#'completed, 0]) ~is #'fails
+  check graph.operation(4).obligation(completed, ~mode: #'wp).status([#'completed, 1]) ~is #'holds
+  check blocked.wlp(ge20).explain(0, 0) ~prints "wlp blocked: exhaustive (0 outcomes)\n"
+  // Multiple transition and postcondition derivations are all retained.
+  def doubled = add3.join(add3)
+  def reasons :: UniversalImage = doubled.wlp(ge20.join(ge20)).derive(17, 17)[0]
+  check ((reasons.cases[0] :~ List)[1] :~ List).length() ~is 2
+  check ((reasons.cases[0] :~ List)[2] :~ List).length() ~is 2
+
+  // Heterogeneous relations use the source identity in the residual law.
+  def target = Domain("letters", [#'a, #'b])
+  def hetero = Relation.from_pairs("heterogeneous", d, target, [[0, #'a], [0, #'b], [1, #'b]])
+  def only_b = Relation.coreflexive(target, "b", fun (x): x == #'b)
+  check hetero.wlp(only_b).pairs() ~is [[1, 1]]
+  check hetero.wlp(only_b).equals(Relation.identity(d).meet(hetero.compose(only_b).implied_by(hetero))) ~is #true
+  check family.wlp(DependentRelation.constant(Domain("other context"), qs[1])) ~throws "indexed"
+  check Operation.primitive(add3, ~termination: Relation.identity(d)) ~throws "termination"
+  check Operation.sequence(Operation.primitive(add3), Operation.primitive(hetero)) ~throws "compose"
+  check Operation.choice(Operation.primitive(add3), Operation.primitive(hetero)) ~throws "differ"
+  check graph.operation(9) ~throws "entry"

@@ -54,6 +54,7 @@ export:
   Backwards
   Path
   ForEvery
+  UniversalImage
   Relation
   DependentRelation
   ContextMap
@@ -169,6 +170,17 @@ class ForEvery(cases :: List):
     ["in each of " +& cases.length() +& " cases:",
      & (for values(ls :~ List = []) (c :: List in cases):
           ls ++ indent(["for " +& written(c[0]) +& ":", & indent((c[1] :~ Evidence).lines())]))]
+
+// Each case stores the destination, every transition reason, and every
+// postcondition reason. An empty list of cases explicitly records vacuity.
+class UniversalImage(operation :: String, cases :: List):
+  extends Evidence
+  override method lines():
+    ["wlp " ++ operation ++ ": exhaustive (" +& cases.length() +& " outcomes)",
+     & (for values(ls :~ List = []) (c :: List in cases):
+          ls ++ ["  outcome " +& written(c[0])]
+            ++ (for values(rs :~ List = []) (e :: Evidence in (c[1] :~ List) ++ (c[2] :~ List)):
+                  rs ++ indent(e.lines())))]
 
 // ---------------------------------------------------------------------------
 // A relation, as a view
@@ -379,6 +391,25 @@ class Relation(name :: String, source :: Domain, target :: Domain,
                for List (p :: List in found): (p[0] :~ List)[(p[0] :~ List).length() - 1],
              #false)
 
+  // Universal inverse image of a coreflexive Q on the target.
+  // Use solve, not a guessed finite sample. Keep ALL reasons on each side.
+  method wlp(post :: Relation) :: Relation:
+    unless post.is_homogeneous() && target.fits(post.source)
+    | error(~who: #'wlp, "postcondition must be a coreflexive on " ++ target.name)
+    Relation("wlp(" ++ name ++ "," ++ post.name ++ ")", source, source,
+             fun (x, z):
+               if !source.same(x, z)
+               | []
+               | block:
+                   let cases:
+                     for List (y in solve(x)):
+                       [y, derive(x, y), post.derive(y, y)]
+                   if (for all (c :: List in cases): c[2] != [])
+                   | [UniversalImage(name, cases)]
+                   | [],
+             fun (x): if this.wlp(post).holds(x, x) | [x] | [],
+             #false)
+
   // R → S, the right residual: the greatest X with R;X ≤ S.
   // y (R → S) z when every x with x R y has x S z.
   method implies(other :: Relation) :: Relation:
@@ -517,6 +548,8 @@ class DependentRelation(name :: String, index :: Domain, view):
     with(other, "(" ++ name ++ ";" ++ other.name ++ ")", fun (r :: Relation, s :: Relation): r.compose(s))
   method implies(other :: DependentRelation) :: DependentRelation:
     with(other, "(" ++ name ++ " → " ++ other.name ++ ")", fun (r :: Relation, s :: Relation): r.implies(s))
+  method wlp(post :: DependentRelation) :: DependentRelation:
+    with(post, "wlp(" ++ name ++ "," ++ post.name ++ ")", fun (r :: Relation, q :: Relation): r.wlp(q))
   method converse() :: DependentRelation:
     pointwise(name ++ "°", fun (r :: Relation): r.converse())
   method opt() :: DependentRelation:
