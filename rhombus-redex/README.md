@@ -831,6 +831,35 @@ beside other parts, or where a rule says more of a part of the term than a
 relation that itself holds up to bound names, or more than one thing of
 each element of a list: those need an argument of their own.
 
+**Exchanging names.** Nothing in a rule can tell one name from another,
+so a judgment that holds still holds with two names exchanged throughout.
+For a language with one kind of name the export states and proves this
+for each judgment, metafunction and predicate, as `rel_swap`:
+
+```coq
+Lemma subst_rel_swap : forall swA swB i1 i2 i3 i4,
+  subst_rel i1 i2 i3 i4 ->
+  subst_rel (Stlc_x_swap swA swB i1) (Stlc_t_swap swA swB i2)
+            (Stlc_t_swap swA swB i3) (Stlc_t_swap swA swB i4).
+Lemma types_swap : forall swA swB i1 i2 i3,
+  types i1 i2 i3 ->
+  types (map (fun e => (Stlc_x_swap swA swB (fst e), snd e)) i1)
+        (Stlc_t_swap swA swB i2) i3.
+```
+
+Each position is exchanged as its type says: a name, a term, a list or a
+tuple of those (a context is a list of pairs), and a type with no names in
+it is left as it is. A relation with no names in any position has no such
+lemma, having nothing to say. This is the fact a proof needs to move what
+a rule says about its own bound name to a fresh one, after the inversion
+lemma for a form that binds.
+
+The proof applies each rule to its own variables exchanged, so it is
+written only where every premise is of a shape it knows how to carry
+across: another relation that has the lemma, such a relation said of each
+element of a list, a membership, or that two names differ. Otherwise the
+file says in a comment which premise stood in the way.
+
 **Modes** are not carried over. A judgment's inputs and outputs are all
 just positions of a relation. That a metafunction has one value for its
 arguments is a theorem to prove about `f_rel`, not something the definition

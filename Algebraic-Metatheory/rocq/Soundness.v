@@ -741,51 +741,8 @@ Proof.
     rewrite (Stlc_t_aeq_fv _ _ A2 y), (Stlc_t_aeq_fv _ _ A3 y), (Stlc_t_aeq_fv _ _ A4 y). tauto.
 Qed.
 
-(* substitution commutes with an exchange of names *)
-Lemma subst_swap x v b r : subst_rel x v b r ->
-  forall a c, subst_rel (sx a c x) (sw a c v) (sw a c b) (sw a c r).
-Proof.
-  intro H.
-  induction H as [x t_1 | x t_1 x_1 N | x t_1 | x t_1 | x t_1 | x t_1 t_2 r1 H IH
-                 | x t_1 t_2 t_3 t_4 r1 r2 r3 H1 IH1 H2 IH2 H3 IH3
-                 | x t_1 t_2 t_3 r1 r2 H1 IH1 H2 IH2 | x t_1 x_1 T t_2 r1 r2 H IH F N1 N2
-                 | x t_1 t_2 l r1 H IH | x t_1 t_2 U r1 H IH | lts x t_1 HF IHF
-                 | a1 a2 a2' a3 a3' a4 a4' A2 A3 A4 H IH]
-    using subst_rel_ind'; intros a c; simpl.
-  - apply subst_1.
-  - apply subst_2. intro E. apply Stlc_x_swap_inj in E. contradiction.
-  - apply subst_3.
-  - apply subst_4.
-  - apply subst_5.
-  - apply subst_6. auto.
-  - apply subst_7; auto.
-  - apply subst_8; auto.
-  - destruct (fv_total (sw a c t_1)) as [r2' [F' _]].
-    apply subst_9 with (r2 := r2'); auto.
-    + intro E. apply Stlc_x_swap_inj in E. contradiction.
-    + intro Hin. apply (fv_rel_fvs _ _ F') in Hin.
-      apply (proj1 (Stlc_t_fv_swap a c t_1 (sx a c x_1))) in Hin.
-      rewrite Stlc_x_swap_invol in Hin.
-      apply N2. apply (fv_rel_fvs _ _ F). exact Hin.
-  - apply subst_10. auto.
-  - apply subst_11. auto.
-  - (* a record: field by field *)
-    set (lts2 := map (fun e => (fst (fst e), sw a c (snd (fst e)), sw a c (snd e))) lts).
-    assert (E1 : map (fun e => (fst e, sw a c (snd e))) (map (fun e => (fst (fst e), snd (fst e))) lts)
-                 = map (fun e => (fst (fst e), snd (fst e))) lts2)
-      by (unfold lts2; rewrite !map_map; reflexivity).
-    assert (E2 : map (fun e => (fst e, sw a c (snd e))) (map (fun e => (fst (fst e), snd e)) lts)
-                 = map (fun e => (fst (fst e), snd e)) lts2)
-      by (unfold lts2; rewrite !map_map; reflexivity).
-    rewrite E1, E2. apply subst_12.
-    apply Forall_forall. intros e2 He2. unfold lts2 in He2.
-    apply in_map_iff in He2. destruct He2 as [e [Ee He]]. subst e2. simpl.
-    rewrite Forall_forall in IHF. apply (IHF e He).
-  - eapply subst_rel_alpha; [ apply Stlc_t_aeq_swap; eassumption
-                            | apply Stlc_t_aeq_swap; eassumption
-                            | apply Stlc_t_aeq_swap; eassumption
-                            | apply IH ].
-Qed.
+(* That substitution commutes with an exchange of names is the export's
+   `subst_rel_swap`. *)
 
 (* What a substitution says about a term of a given form. As with typing,
    a derivation can end in the rule for bound names, so each goes through
@@ -870,11 +827,11 @@ Proof.
       assert (Av' : aeq v (sw q' z2 v'))
         by (etransitivity; [ exact Av | ]; symmetry; apply Stlc_t_aeq_swap_notfree;
             [ intro Hq; apply N2; apply (fv_rel_fvs _ _ F); exact Hq | apart ]);
-      pose proof (subst_swap _ _ _ _ S q' z2) as S1;
+      pose proof (subst_rel_swap q' z2 _ _ _ _ S) as S1;
       rewrite (Stlc_x_swap_fresh q' z2 x) in S1 by apart;
       assert (S2 : subst_rel x v (sw q z2 b) (sw q' z2 r1))
         by (eapply subst_rel_alpha; [ exact Av' | exact A' | reflexivity | exact S1 ]);
-      pose proof (subst_swap _ _ _ _ S2 z2 zn) as S3;
+      pose proof (subst_rel_swap z2 zn _ _ _ _ S2) as S3;
       rewrite (Stlc_x_swap_fresh z2 zn x) in S3 by apart;
       rewrite (Stlc_t_swap_fresh z2 zn v) in S3 by apart;
       rewrite (Stlc_t_swap_cancel z2 zn q b) in S3 by apart;

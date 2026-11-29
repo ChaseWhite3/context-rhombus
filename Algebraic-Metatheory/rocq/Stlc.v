@@ -48,6 +48,18 @@ Qed.
    other, with what was related put in its place. Whatever held of the
    other's elements gives, across that, what is wanted of the third's. This is how a
    fact about a record equal up to bound names is carried back. *)
+Lemma redex_map_flat_map : forall {A B C : Type} (f : B -> C) (g : A -> list B) (l : list A),
+  map f (flat_map g l) = flat_map (fun x => map f (g x)) l.
+Proof. intros. induction l; simpl; [ reflexivity | rewrite map_app; congruence ]. Qed.
+Lemma redex_flat_map_map : forall {A B C : Type} (f : A -> B) (g : B -> list C) (l : list A),
+  flat_map g (map f l) = flat_map (fun x => g (f x)) l.
+Proof. intros. induction l; simpl; congruence. Qed.
+(* maps over maps, joined lists and flattened lists, pushed inward *)
+Ltac redex_maps :=
+  simpl in *;
+  repeat first [ rewrite map_map in * | rewrite map_app in *
+               | rewrite redex_map_flat_map in * | rewrite redex_flat_map_map in * ];
+  simpl in *.
 Lemma redex_rebuild : forall {G K : Type} (g' : list G) (l : list K)
     (F : G -> K) (upd : K -> G -> G) (Q : K -> K -> Prop) (P P' : G -> Prop),
   (forall k e, Q k (F e) -> F (upd k e) = k) ->
@@ -116,6 +128,11 @@ Lemma Stlc_x_swap_inj : forall a b c d, Stlc_x_swap a b c = Stlc_x_swap a b d ->
 Proof. intros a b c d H. rewrite <- (Stlc_x_swap_invol a b c), H. apply Stlc_x_swap_invol. Qed.
 Lemma Stlc_x_swap_flip : forall a b c d, Stlc_x_swap a b c = d <-> c = Stlc_x_swap a b d.
 Proof. intros; split; intro; subst; rewrite Stlc_x_swap_invol; reflexivity. Qed.
+Lemma Stlc_x_swap_in_swap : forall a b x l, In (Stlc_x_swap a b x) (map (Stlc_x_swap a b) l) -> In x l.
+Proof.
+  intros a b x l H. apply in_map_iff in H. destruct H as [y [E Hy]].
+  apply Stlc_x_swap_inj in E. subst. assumption.
+Qed.
 (* exchanging two names sends a name to one of the two, or leaves it *)
 Lemma Stlc_x_swap_cases : forall a b c,
   Stlc_x_swap a b c = b /\ c = a \/ Stlc_x_swap a b c = a /\ c = b \/ Stlc_x_swap a b c = c /\ c <> a /\ c <> b.
@@ -657,15 +674,81 @@ with is_nv : Stlc_t -> Prop :=
       is_nv (t_succ nv_1)
 .
 
+#[local] Hint Constructors is_v is_nv : redex_swap.
+Lemma is_v_swap_all : forall swA swB u,
+  (is_v u -> is_v (Stlc_t_swap swA swB u)) /\ (is_nv u -> is_nv (Stlc_t_swap swA swB u)).
+Proof.
+  intros swA swB u. induction u using Stlc_t_ind'; repeat split; intro Hp;
+    repeat match goal with
+           | Hq : is_v ?t |- _ => tryif is_var t then fail else (inversion Hq; subst; clear Hq)
+           | Hq : is_nv ?t |- _ => tryif is_var t then fail else (inversion Hq; subst; clear Hq)
+           end;
+    repeat match goal with D : _ /\ _ |- _ => destruct D end; simpl;
+    solve [ eauto 7 with redex_swap
+          | econstructor; rewrite ?Forall_map; rewrite Forall_forall in *; intros e He;
+            repeat match goal with Hq : forall x, In x _ -> _ |- _ => specialize (Hq e He) end;
+            simpl in *; repeat match goal with D : _ /\ _ |- _ => destruct D end;
+            eauto 7 with redex_swap ].
+Qed.
+Lemma is_v_swap : forall swA swB u, is_v u -> is_v (Stlc_t_swap swA swB u).
+Proof. intros swA swB u. apply is_v_swap_all. Qed.
+Lemma is_nv_swap : forall swA swB u, is_nv u -> is_nv (Stlc_t_swap swA swB u).
+Proof. intros swA swB u. apply is_v_swap_all. Qed.
+
 Inductive extend_rel : Stlc_Γ -> Stlc_x -> Stlc_T -> Stlc_Γ -> Prop :=
   | extend_1 : forall (x_1T_1s : list (Stlc_x * Stlc_T)) (x : Stlc_x) (T : Stlc_T),
       extend_rel x_1T_1s x T ((x, T) :: x_1T_1s)
 .
 
+Lemma extend_rel_swap : forall swA swB i1 i2 i3 i4,
+  extend_rel i1 i2 i3 i4 ->
+  extend_rel (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) i1) (Stlc_x_swap swA swB i2) i3 (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) i4).
+Proof.
+  intros swA swB i1 i2 i3 i4 Hrel0. induction Hrel0.
+  - repeat match goal with
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (extend_1 (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) x_1T_1s) (Stlc_x_swap swA swB x) T) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (is_v_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+Qed.
+
 Inductive dom_rel : Stlc_Γ -> Stlc_xs -> Prop :=
   | dom_1 : forall (xTs : list (Stlc_x * Stlc_T)),
       dom_rel xTs (map fst xTs)
 .
+
+Lemma dom_rel_swap : forall swA swB i1 i2,
+  dom_rel i1 i2 ->
+  dom_rel (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) i1) (map (Stlc_x_swap swA swB) i2).
+Proof.
+  intros swA swB i1 i2 Hrel0. induction Hrel0.
+  - repeat match goal with
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (dom_1 (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) xTs)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (is_v_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+Qed.
 
 Inductive without_rel : Stlc_xs -> Stlc_x -> Stlc_xs -> Prop :=
   | without_1 : forall (x : Stlc_x),
@@ -678,6 +761,64 @@ Inductive without_rel : Stlc_xs -> Stlc_x -> Stlc_xs -> Prop :=
       without_rel x_1s x x_3s ->
       without_rel (x_2 :: x_1s) x (x_2 :: x_3s)
 .
+
+Lemma without_rel_swap : forall swA swB i1 i2 i3,
+  without_rel i1 i2 i3 ->
+  without_rel (map (Stlc_x_swap swA swB) i1) (Stlc_x_swap swA swB i2) (map (Stlc_x_swap swA swB) i3).
+Proof.
+  intros swA swB i1 i2 i3 Hrel0. induction Hrel0.
+  - repeat match goal with
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (without_1 (Stlc_x_swap swA swB x)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (without_2 (map (Stlc_x_swap swA swB) x_1s) (Stlc_x_swap swA swB x) (map (Stlc_x_swap swA swB) any_value)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (without_3 (map (Stlc_x_swap swA swB) x_1s) (map (Stlc_x_swap swA swB) x_3s) (Stlc_x_swap swA swB x_2) (Stlc_x_swap swA swB x)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+Qed.
 
 Inductive fv_rel : Stlc_t -> Stlc_xs -> Prop :=
   | fv_1 : forall (x : Stlc_x),
@@ -1073,6 +1214,212 @@ Proof.
             end
         end
       ].
+Qed.
+
+Lemma fv_rel_swap : forall swA swB i1 i2,
+  fv_rel i1 i2 ->
+  fv_rel (Stlc_t_swap swA swB i1) (map (Stlc_x_swap swA swB) i2).
+Proof.
+  intros swA swB i1 i2 Hrel0. induction Hrel0 using fv_rel_ind'.
+  - repeat match goal with
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (fv_1 (Stlc_x_swap swA swB x)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (fv_2) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (fv_3) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (fv_4) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (fv_5 (Stlc_t_swap swA swB t) (map (Stlc_x_swap swA swB) any_value)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (fv_6 (map (Stlc_x_swap swA swB) x_1s) (map (Stlc_x_swap swA swB) x_2s) (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_2)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (fv_7 (map (Stlc_x_swap swA swB) x_1s) (map (Stlc_x_swap swA swB) x_2s) (map (Stlc_x_swap swA swB) x_3s) (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_2) (Stlc_t_swap swA swB t_3)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (fv_8 (Stlc_x_swap swA swB x) T (Stlc_t_swap swA swB t_1) (map (Stlc_x_swap swA swB) any_value) (map (Stlc_x_swap swA swB) r1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (fv_9 (Stlc_t_swap swA swB t) l (map (Stlc_x_swap swA swB) any_value)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (fv_10 (Stlc_t_swap swA swB t) T (map (Stlc_x_swap swA swB) any_value)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (fv_11 (map (fun e => ((fst (fst e)), (Stlc_t_swap swA swB (snd (fst e))), (map (Stlc_x_swap swA swB) (snd e)))) ltxs)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - eapply fv_rel_alpha; [ first [ apply Stlc_t_aeq_swap ]; eassumption .. | eassumption ].
 Qed.
 
 Inductive subst_rel : Stlc_x -> Stlc_t -> Stlc_t -> Stlc_t -> Prop :=
@@ -1500,6 +1847,242 @@ Proof.
       ].
 Qed.
 
+Lemma subst_rel_swap : forall swA swB i1 i2 i3 i4,
+  subst_rel i1 i2 i3 i4 ->
+  subst_rel (Stlc_x_swap swA swB i1) (Stlc_t_swap swA swB i2) (Stlc_t_swap swA swB i3) (Stlc_t_swap swA swB i4).
+Proof.
+  intros swA swB i1 i2 i3 i4 Hrel0. induction Hrel0 using subst_rel_ind'.
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_1 (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_2 (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1) (Stlc_x_swap swA swB x_1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_3 (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_4 (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_5 (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_6 (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_2) (Stlc_t_swap swA swB r1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_7 (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_2) (Stlc_t_swap swA swB t_3) (Stlc_t_swap swA swB t_4) (Stlc_t_swap swA swB r1) (Stlc_t_swap swA swB r2) (Stlc_t_swap swA swB r3)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_8 (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_2) (Stlc_t_swap swA swB t_3) (Stlc_t_swap swA swB r1) (Stlc_t_swap swA swB r2)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_9 (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1) (Stlc_x_swap swA swB x_1) T (Stlc_t_swap swA swB t_2) (Stlc_t_swap swA swB r1) (map (Stlc_x_swap swA swB) r2)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_10 (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_2) l (Stlc_t_swap swA swB r1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_11 (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_2) T (Stlc_t_swap swA swB r1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (subst_12 (map (fun e => ((fst (fst e)), (Stlc_t_swap swA swB (snd (fst e))), (Stlc_t_swap swA swB (snd e)))) lts) (Stlc_x_swap swA swB x) (Stlc_t_swap swA swB t_1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - eapply subst_rel_alpha; [ first [ apply Stlc_t_aeq_swap ]; eassumption .. | eassumption ].
+Qed.
+
 Inductive lookup : Stlc_T -> Stlc_l -> Stlc_T -> Prop :=
   | L_Here : forall (l_1T_1s : list (Stlc_l * Stlc_T)) (l : Stlc_l) (T : Stlc_T),
       lookup (T_Fields ((l, T) :: l_1T_1s)) l T
@@ -1751,6 +2334,314 @@ Proof.
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
       first [ fail ] ].
+Qed.
+
+Lemma evaluates_swap : forall swA swB i1 i2,
+  evaluates i1 i2 ->
+  evaluates (Stlc_t_swap swA swB i1) (Stlc_t_swap swA swB i2).
+Proof.
+  intros swA swB i1 i2 Hrel0. induction Hrel0.
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_App1 (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_2) (Stlc_t_swap swA swB t_1')) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_App2 (Stlc_t_swap swA swB v_1) (Stlc_t_swap swA swB t_2) (Stlc_t_swap swA swB t_2')) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_AppAbs (Stlc_x_swap swA swB x) T (Stlc_t_swap swA swB t_12) (Stlc_t_swap swA swB v_2) (Stlc_t_swap swA swB r1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_Succ (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_1')) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_IfTrue (Stlc_t_swap swA swB t_2) (Stlc_t_swap swA swB t_3)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_IfFalse (Stlc_t_swap swA swB t_2) (Stlc_t_swap swA swB t_3)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_If (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_2) (Stlc_t_swap swA swB t_3) (Stlc_t_swap swA swB t_1')) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_ProjRcd (map (fun e => ((fst e), (Stlc_t_swap swA swB (snd e)))) l_2v_2s) (map (fun e => ((fst e), (Stlc_t_swap swA swB (snd e)))) l_1v_1s) l (Stlc_t_swap swA swB v)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_Proj (Stlc_t_swap swA swB t_1) l (Stlc_t_swap swA swB t_1')) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_Rcd (map (fun e => ((fst e), (Stlc_t_swap swA swB (snd e)))) l_1v_1s) (map (fun e => ((fst e), (Stlc_t_swap swA swB (snd e)))) l_2t_2s) l (Stlc_t_swap swA swB t) (Stlc_t_swap swA swB t_')) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_Up (Stlc_t_swap swA swB t) T (Stlc_t_swap swA swB t_')) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_UpBool (Stlc_t_swap swA swB v)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_UpNat (Stlc_t_swap swA swB v)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_AppUp (Stlc_t_swap swA swB v_1) T_1 T_2 (Stlc_t_swap swA swB v_2)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (E_ProjUp l_1T_1s (Stlc_t_swap swA swB v) l T) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - eapply evaluates_alpha; [ first [ apply Stlc_t_aeq_swap ]; eassumption .. | eassumption ].
 Qed.
 
 Inductive types : Stlc_Γ -> Stlc_t -> Stlc_T -> Prop :=
@@ -2183,5 +3074,244 @@ Proof.
             end
         end
       ].
+Qed.
+
+Lemma types_swap : forall swA swB i1 i2 i3,
+  types i1 i2 i3 ->
+  types (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) i1) (Stlc_t_swap swA swB i2) i3.
+Proof.
+  intros swA swB i1 i2 i3 Hrel0. induction Hrel0 using types_ind'.
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : evaluates _ _ |- _ => apply (evaluates_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (T_Var (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) Γ) (Stlc_x_swap swA swB x) T) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (evaluates_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : evaluates _ _ |- _ => apply (evaluates_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (T_Abs (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) Γ) (Stlc_x_swap swA swB x) T_1 (Stlc_t_swap swA swB t_2) T_2 (map (Stlc_x_swap swA swB) r1) (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) r2)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (evaluates_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : evaluates _ _ |- _ => apply (evaluates_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (T_App (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) Γ) (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_2) T_12 T_11 T_2) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (evaluates_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : evaluates _ _ |- _ => apply (evaluates_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (T_True (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) Γ)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (evaluates_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : evaluates _ _ |- _ => apply (evaluates_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (T_False (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) Γ)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (evaluates_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : evaluates _ _ |- _ => apply (evaluates_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (T_Zero (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) Γ)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (evaluates_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : evaluates _ _ |- _ => apply (evaluates_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (T_Succ (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) Γ) (Stlc_t_swap swA swB t_1)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (evaluates_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : evaluates _ _ |- _ => apply (evaluates_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (T_If (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) Γ) (Stlc_t_swap swA swB t_1) (Stlc_t_swap swA swB t_2) (Stlc_t_swap swA swB t_3) T) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (evaluates_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : evaluates _ _ |- _ => apply (evaluates_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (T_Rcd (map (fun e => ((fst (fst e)), (Stlc_t_swap swA swB (snd (fst e))), (snd e))) ltTs) (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) Γ)) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (evaluates_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : evaluates _ _ |- _ => apply (evaluates_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (T_Proj (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) Γ) (Stlc_t_swap swA swB t) l T T_1) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (evaluates_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - repeat match goal with
+           | Hx : subst_rel _ _ _ _ |- _ => apply (subst_rel_swap swA swB) in Hx; revert Hx
+           | Hx : fv_rel _ _ |- _ => apply (fv_rel_swap swA swB) in Hx; revert Hx
+           | Hx : without_rel _ _ _ |- _ => apply (without_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_v _ |- _ => apply (is_v_swap swA swB) in Hx; revert Hx
+           | Hx : dom_rel _ _ |- _ => apply (dom_rel_swap swA swB) in Hx; revert Hx
+           | Hx : is_nv _ |- _ => apply (is_nv_swap swA swB) in Hx; revert Hx
+           | Hx : evaluates _ _ |- _ => apply (evaluates_swap swA swB) in Hx; revert Hx
+           | Hx : extend_rel _ _ _ _ |- _ => apply (extend_rel_swap swA swB) in Hx; revert Hx
+           end; intros;
+    pose proof (T_Up (map (fun e => ((Stlc_x_swap swA swB (fst e)), (snd e))) Γ) (Stlc_t_swap swA swB t) T T_1) as K0; redex_maps;
+    apply K0; clear K0;
+    first [ eassumption
+          | rewrite ?Forall_map;
+            match goal with
+            | HF : Forall _ ?g |- Forall _ ?g =>
+                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ exact He | apply (subst_rel_swap swA swB) in He; exact He | apply (fv_rel_swap swA swB) in He; exact He | apply (without_rel_swap swA swB) in He; exact He | apply (is_v_swap swA swB) in He; exact He | apply (dom_rel_swap swA swB) in He; exact He | apply (is_nv_swap swA swB) in He; exact He | apply (evaluates_swap swA swB) in He; exact He | apply (extend_rel_swap swA swB) in He; exact He ] ]
+            end
+          | intro Kx; apply Stlc_x_swap_inj in Kx; contradiction
+          | intro Kx; apply Stlc_x_swap_in_swap in Kx; contradiction
+          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ].
+  - eapply types_alpha; [ first [ apply Stlc_t_aeq_swap ]; eassumption .. | eassumption ].
 Qed.
 

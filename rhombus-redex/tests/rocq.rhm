@@ -318,6 +318,10 @@ module test:
   check has(lam, "Lemma wf_inv_t_lam : forall p1 p2,\n  wf (t_lam p1 p2) ->\n  (exists (x : Lam_x) (t : Lam_t), Lam_t_aeq (t_lam p1 p2) (t_lam x t) /\\ wf t).") ~is #true
   // and where no rule is about the form, there is no such derivation
   check has(lam, "Lemma closed_inv_t_lam : forall p1 p2,\n  closed (t_lam p1 p2) ->\n  False.") ~is #true
+  // A judgment survives an exchange of two names: each position exchanged
+  // as its type says
+  check has(lam, "Lemma wf_swap : forall swA swB i1,\n  wf i1 ->\n  wf (Lam_t_swap swA swB i1).") ~is #true
+  check has(lam, "Lemma closed_swap : forall swA swB i1,") ~is #true
   // a language without binding forms gets none of this
   check has(arith, "_alpha") || has(arith, "_swap") ~is #false
   // the binding form itself, written on one line without a colon, binds

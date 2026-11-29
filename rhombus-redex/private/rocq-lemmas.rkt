@@ -85,6 +85,11 @@ Lemma «SX»_inj : forall a b c d, «SX» a b c = «SX» a b d -> c = d.
 Proof. intros a b c d H. rewrite <- («SX»_invol a b c), H. apply «SX»_invol. Qed.
 Lemma «SX»_flip : forall a b c d, «SX» a b c = d <-> c = «SX» a b d.
 Proof. intros; split; intro; subst; rewrite «SX»_invol; reflexivity. Qed.
+Lemma «SX»_in_swap : forall a b x l, In («SX» a b x) (map («SX» a b) l) -> In x l.
+Proof.
+  intros a b x l H. apply in_map_iff in H. destruct H as [y [E Hy]].
+  apply «SX»_inj in E. subst. assumption.
+Qed.
 (* exchanging two names sends a name to one of the two, or leaves it *)
 Lemma «SX»_cases : forall a b c,
   «SX» a b c = b /\ c = a \/ «SX» a b c = a /\ c = b \/ «SX» a b c = c /\ c <> a /\ c <> b.
@@ -117,6 +122,18 @@ Qed.
    other, with what was related put in its place. Whatever held of the
    other's elements gives, across that, what is wanted of the third's. This is how a
    fact about a record equal up to bound names is carried back. *)
+Lemma redex_map_flat_map : forall {A B C : Type} (f : B -> C) (g : A -> list B) (l : list A),
+  map f (flat_map g l) = flat_map (fun x => map f (g x)) l.
+Proof. intros. induction l; simpl; [ reflexivity | rewrite map_app; congruence ]. Qed.
+Lemma redex_flat_map_map : forall {A B C : Type} (f : A -> B) (g : B -> list C) (l : list A),
+  flat_map g (map f l) = flat_map (fun x => g (f x)) l.
+Proof. intros. induction l; simpl; congruence. Qed.
+(* maps over maps, joined lists and flattened lists, pushed inward *)
+Ltac redex_maps :=
+  simpl in *;
+  repeat first [ rewrite map_map in * | rewrite map_app in *
+               | rewrite redex_map_flat_map in * | rewrite redex_flat_map_map in * ];
+  simpl in *.
 Lemma redex_rebuild : forall {G K : Type} (g' : list G) (l : list K)
     (F : G -> K) (upd : K -> G -> G) (Q : K -> K -> Prop) (P P' : G -> Prop),
   (forall k e, Q k (F e) -> F (upd k e) = k) ->

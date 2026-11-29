@@ -190,7 +190,12 @@
 
   ;; ---- names ----
   (define used (make-hash))
-  (define (fresh-name base)
+  ;; words Rocq keeps for itself: a rule called "let" is `let_`
+  (define reserved
+    '("let" "in" "if" "then" "else" "fun" "forall" "exists" "match" "with" "end" "fix" "cofix"
+      "as" "at" "return" "for" "where" "Type" "Prop" "Set" "SProp" "using" "IF"))
+  (define (fresh-name base0)
+    (define base (if (member base0 reserved) (string-append base0 "_") base0))
     (let loop ([name base] [k 2])
       (cond [(hash-ref used name #f) (loop (format "~a_~a" base k) (add1 k))]
             [else (hash-set! used name #t) name])))
@@ -1485,7 +1490,8 @@
                (format "eapply ~a; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => repeat match goal with HO : Forall _ l |- _ => assert_fails (constr_eq HO HF); clear HO end; induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]" h))
              "\n        | "))
       (emit "Qed.")
-      (emit "")))
+      (emit "")
+      name))
 
   (define (attempt label c thunk)
     (with-handlers ([unsupported?
@@ -1494,6 +1500,111 @@
                        (cons 'skip (format "~a is not exported: ~a" label (unsupported-why e))))])
       (cons c (thunk))))
 
+
+  ;; ---- a relation survives an exchange of names ----
+  ;;
+  ;; `rel_swap`: if rel holds of some terms, it holds of them with two names
+  ;; exchanged throughout. Each position is exchanged as its type says: a
+  ;; name, a term, or a list or tuple of those; a type with no names in it
+  ;; is left alone. The proof goes rule by rule, applying the rule to its
+  ;; own variables exchanged. It is written for a language with one kind of
+  ;; name, and for rules whose premises are of the shapes handled below.
+  (define the-kind (and (= (length kinds-of-name) 1) (hash-ref atoms (car kinds-of-name) #f)
+                        (car kinds-of-name)))
+  (define swappable (make-hash)) ; relation or predicate -> number of positions
+  ;; a function applied: `(f x y) z` is written `(f x y z)`
+  (define (applied f x)
+    (if (and (string-prefix? f "(") (not (string-prefix? f "(fun ")))
+        (format "(~a ~a)" (substring f 1 (sub1 (string-length f))) x)
+        (format "(~a ~a)" f x)))
+  (define (tuple-part e i n)
+    (cond [(= n 1) e]
+          [(= i (sub1 n)) (format "(snd ~a)" e)]
+          [else (tuple-part (format "(fst ~a)" e) i (sub1 n))]))
+  ;; the function that exchanges swA and swB in a value of a type, or #f
+  ;; where there is nothing to exchange
+  (define (swap-fn t)
+    (define (of-parts args)
+      (define fs (map swap-fn args))
+      (cond [(null? args) #f]
+            [(null? (cdr args)) (car fs)]
+            [(ormap values fs)
+             (format "(fun e => (~a))"
+                     (string-join
+                      (for/list ([f (in-list fs)] [i (in-naturals)])
+                        (define c (tuple-part "e" i (length fs)))
+                        (if f (applied f c) c))
+                      ", "))]
+            [else #f]))
+    (match t
+      [`(nt ,n)
+       (define m (main-of n))
+       (cond [(eq? m the-kind) (format "(~a swA swB)" (first (hash-ref atoms the-kind)))]
+             [(eq? (kind m) 'alias) (swap-fn `(shape ,(car (prods-of m))))]
+             [(eq? (kind m) 'inductive)
+              (cond [(and (hash-ref defined m #f) (holds-kind? m the-kind))
+                     (format "(~a swA swB)" (swap-of m the-kind))]
+                    [(mentions-type? `(nt ,m) the-kind)
+                     (give-up "exchanging names in ~a is not defined" m)]
+                    [else #f])]
+             [else #f])]
+      [`(list ,e) (let ([f (swap-fn e)]) (and f (format "(map ~a)" f)))]
+      [`(shape ,s) (of-parts (shape-args s))]
+      [`(tuple ,@args) (of-parts args)]
+      [_ #f]))
+  ;; a type as the export wrote it, read back
+  (define (parse-type str)
+    (define (closing str i)
+      (let loop ([j (add1 i)] [depth 1])
+        (cond [(= j (string-length str)) #f]
+              [(char=? (string-ref str j) #\() (loop (add1 j) (add1 depth))]
+              [(char=? (string-ref str j) #\)) (if (= depth 1) j (loop (add1 j) (sub1 depth)))]
+              [else (loop (add1 j) depth)])))
+    (define (unparen str)
+      (if (and (> (string-length str) 1) (char=? (string-ref str 0) #\()
+               (eqv? (closing str 0) (sub1 (string-length str))))
+          (unparen (substring str 1 (sub1 (string-length str))))
+          str))
+    (define (split str)
+      (let loop ([i 0] [depth 0] [start 0] [acc '()])
+        (cond
+          [(= i (string-length str)) (reverse (cons (substring str start) acc))]
+          [(char=? (string-ref str i) #\() (loop (add1 i) (add1 depth) start acc)]
+          [(char=? (string-ref str i) #\)) (loop (add1 i) (sub1 depth) start acc)]
+          [(and (zero? depth) (<= (+ i 3) (string-length str))
+                (string=? (substring str i (+ i 3)) " * "))
+           (loop (+ i 3) depth (+ i 3) (cons (substring str start i) acc))]
+          [else (loop (add1 i) depth start acc)])))
+    (let ([str (unparen (string-trim str))])
+      (define parts (split str))
+      (cond
+        [(pair? (cdr parts)) `(tuple ,@(map parse-type parts))]
+        [(string-prefix? str "list ") `(list ,(parse-type (substring str 5)))]
+        [(for/first ([n (in-list nts)]
+                     #:unless (hash-ref refines n #f)
+                     #:when (equal? (hash-ref type-names n #f) str))
+           n)
+         => (lambda (n) `(nt ,n))]
+        [else `(atom ,str)])))
+  (define (swap-of-string str) (swap-fn (parse-type str)))
+  (define (underscores k) (string-join (for/list ([_ (in-range k)]) "_") " "))
+  ;; exchanges the names in every hypothesis that is a relation known to
+  ;; survive it
+  (define (swap-forward)
+    (if (zero? (hash-count swappable))
+        "idtac"
+        (format "repeat match goal with\n           ~a\n           end; intros"
+                (string-join
+                 (for/list ([(r k) (in-hash swappable)])
+                   (format "| Hx : ~a ~a |- _ => apply (~a_swap swA swB) in Hx; revert Hx" r (underscores k) r))
+                 "\n           "))))
+  (define (swap-element)
+    (string-join
+     (cons "exact He"
+           (for/list ([(r k) (in-hash swappable)])
+             (format "apply (~a_swap swA swB) in He; exact He" r)))
+     " | "))
+
   ;; the predicates for nonterminals within another
   ;; Those within the same nonterminal can mention each other, so they are
   ;; one mutual definition.
@@ -1501,6 +1612,7 @@
   ;; can mention one on types (`v ↑ W`).
   (for ([m (in-list (apply append groups))])
     (define within (filter (lambda (n) (eq? (hash-ref refines n #f) m)) nts))
+    (define preds-whole? #t)
     (for ([n (in-list within)] [k (in-naturals)])
       (define pred (hash-ref pred-names n))
       (define rules
@@ -1523,7 +1635,42 @@
                                        (format "~a ~a" pred (tr pattern `(nt ,m)))))))))
       (emit-rules pred (format "~a -> Prop" (type-name m)) rules
                   #:keyword (if (zero? k) "Inductive" "with")
-                  #:end? (= k (sub1 (length within))))))
+                  #:end? (= k (sub1 (length within))))
+      (when (ormap (lambda (r) (eq? (car r) 'skip)) rules) (set! preds-whole? #f)))
+    ;; a predicate survives an exchange of names: by induction on the term,
+    ;; for the predicates of one type together
+    (define S (and the-kind (pair? within) preds-whole?
+                   (with-handlers ([unsupported? (lambda (e) #f)]) (swap-fn `(nt ,m)))))
+    (when S
+      (define preds (for/list ([n (in-list within)]) (hash-ref pred-names n)))
+      (define T (type-name m))
+      (define all (fresh-name (format "~a_swap_all" (car preds))))
+      (define t-ind
+        (and (regexp-match? (regexp (string-append "Lemma " (regexp-quote T) "_ind' "))
+                            (get-output-string out))
+             (format " using ~a_ind'" T)))
+      (emit "#[local] Hint Constructors ~a : redex_swap." (string-join preds " "))
+      (emit "Lemma ~a : forall swA swB u," all)
+      (emit "  ~a."
+            (string-join (for/list ([q (in-list preds)]) (format "(~a u -> ~a ~a)" q q (applied S "u"))) " /\\ "))
+      (emit "Proof.")
+      (emit "  intros swA swB u. induction u~a; repeat split; intro Hp;" (or t-ind ""))
+      (emit "    repeat match goal with")
+      (for ([q (in-list preds)])
+        (emit "           | Hq : ~a ?t |- _ => tryif is_var t then fail else (inversion Hq; subst; clear Hq)" q))
+      (emit "           end;")
+      (emit "    repeat match goal with D : _ /\\ _ |- _ => destruct D end; simpl;")
+      (emit "    solve [ eauto 7 with redex_swap")
+      (emit "          | econstructor; rewrite ?Forall_map; rewrite Forall_forall in *; intros e He;")
+      (emit "            repeat match goal with Hq : forall x, In x _ -> _ |- _ => specialize (Hq e He) end;")
+      (emit "            simpl in *; repeat match goal with D : _ /\\ _ |- _ => destruct D end;")
+      (emit "            eauto 7 with redex_swap ].")
+      (emit "Qed.")
+      (for ([q (in-list preds)])
+        (emit "Lemma ~a_swap : forall swA swB u, ~a u -> ~a ~a." q q q (applied S "u"))
+        (emit "Proof. intros swA swB u. apply ~a. Qed." all)
+        (hash-set! swappable q 1))
+      (emit "")))
 
   ;; ---- what a derivation says about a term of a given form ----
   ;;
@@ -2065,6 +2212,106 @@
           (emit "Qed.")
           (emit "")))))
 
+
+  (define (emit-swap rel types lines rule-parts ind alpha)
+    (define (fail why) (emit "(* ~a_swap is not stated: ~a. *)" rel why) (emit ""))
+    (let/ec return
+      (unless the-kind (return (void)))
+      (unless (for/and ([r (in-list lines)]) (not (eq? (car r) 'skip)))
+        (return (fail "a rule is not exported")))
+      (with-handlers ([unsupported? (lambda (e) (fail (unsupported-why e)))])
+        (define sx (first (hash-ref atoms the-kind)))
+        (define sx-fn (format "(~a swA swB)" sx))
+        (define fns (map (lambda (t) (swap-of-string (type->string t))) types))
+        (define n (length types))
+        (define scripts
+          (for/list ([r (in-list lines)])
+            (match-define (list vars hyps args) (hash-ref rule-parts (car r)))
+            (define fn-of (make-hash))
+            (for ([v (in-list vars)])
+              (when (member (car v) '("swA" "swB" "Hrel0" "K0" "Hx" "He" "Kx" "e"))
+                (give-up "a rule has a variable named ~a" (car v)))
+              (hash-set! fn-of (car v) (swap-of-string (cdr v))))
+            (define (inert? str)
+              (not (for/or ([tok (in-list (identifier-tokens str))]) (hash-ref fn-of tok #f))))
+            (define (variable? str) (and (assoc str vars) #t))
+            (define (relation? str)
+              (define head (car (application-parts str)))
+              (or (equal? head rel) (and (hash-ref swappable head #f) #t)))
+            (for ([str (in-list (append hyps args))])
+              (when (or (string-contains? str "concat") (string-contains? str "\""))
+                (give-up "the rule ~a flattens a list of lists or names a literal" (car r))))
+            (for ([h (in-list hyps)])
+              (define (bad) (give-up "the rule ~a has the premise ~a" (car r) h))
+              (cond
+                [(inert? h) (void)]
+                [(string-prefix? h "Forall (fun e => ")
+                 (define body (substring h (string-length "Forall (fun e => ")))
+                 (unless (and (not (string-contains? body "Forall")) (relation? body)) (bad))]
+                [(let ([ps (application-parts (if (string-prefix? h "~ ") (substring h 2) h))])
+                   (and (= (length ps) 3) (equal? (car ps) "In") (variable? (second ps))
+                        (not (hash-ref fn-of (second ps)))
+                        (regexp-match #rx"^\\(map fst ([^ ()]+)\\)$" (third ps))))
+                 ;; a part of each element that has no names in it: as it was
+                 => (lambda (m)
+                      (define g (assoc (second m) vars))
+                      (define t (and g (parse-type (cdr g))))
+                      (unless (match t
+                                [`(list (tuple ,parts ... ,_)) (not (ormap swap-fn parts))]
+                                [_ #f])
+                        (bad)))]
+                [(string-prefix? h "~ In ")
+                 (define ps (application-parts (substring h 2)))
+                 (unless (and (= (length ps) 3) (variable? (second ps)) (variable? (third ps))
+                              (equal? (hash-ref fn-of (second ps)) sx-fn)
+                              (equal? (hash-ref fn-of (third ps)) (format "(map ~a)" sx-fn)))
+                   (bad))]
+                [(string-prefix? h "In ")
+                 (define ps (application-parts h))
+                 (unless (and (= (length ps) 3) (variable? (third ps))) (bad))]
+                [(regexp-match #rx"^([^ ]+) <> ([^ ]+)$" h)
+                 => (lambda (m)
+                      (unless (and (variable? (second m)) (variable? (third m))
+                                   (equal? (hash-ref fn-of (second m)) sx-fn)
+                                   (equal? (hash-ref fn-of (third m)) sx-fn))
+                        (bad)))]
+                [(relation? h) (void)]
+                [else (bad)]))
+            (list (car r)
+                  (for/list ([v (in-list vars)])
+                    (define f (hash-ref fn-of (car v)))
+                    (if f (applied f (car v)) (car v))))))
+        (define is (for/list ([i (in-range 1 (add1 n))]) (format "i~a" i)))
+        (unless (ormap values fns) (return (void)))
+        (emit "Lemma ~a_swap : forall swA swB ~a," rel (string-join is " "))
+        (emit "  ~a ~a ->" rel (string-join is " "))
+        (emit "  ~a ~a." rel
+              (string-join (for/list ([i (in-list is)] [f (in-list fns)]) (if f (applied f i) i)) " "))
+        (emit "Proof.")
+        (emit "  intros swA swB ~a Hrel0. induction Hrel0~a." (string-join is " ")
+              (if ind (format " using ~a" ind) ""))
+        (for ([s (in-list scripts)])
+          (emit "  - ~a;" (swap-forward))
+          (emit "    pose proof (~a) as K0; redex_maps;"
+                (string-join (cons (car s) (cadr s)) " "))
+          (emit "    apply K0; clear K0;")
+          (emit "    first [ eassumption")
+          (emit "          | rewrite ?Forall_map;")
+          (emit "            match goal with")
+          (emit "            | HF : Forall _ ?g |- Forall _ ?g =>")
+          (emit "                solve [ eapply Forall_impl; [ | exact HF ]; intros e He; first [ ~a ] ]"
+                (swap-element))
+          (emit "            end")
+          (emit "          | intro Kx; apply ~a_inj in Kx; contradiction" sx)
+          (emit "          | intro Kx; apply ~a_in_swap in Kx; contradiction" sx)
+          (emit "          | match goal with Hx : In ?e ?l |- In _ (map ?F ?l) => exact (in_map F l e Hx) end ]."))
+        (when alpha
+          (emit "  - eapply ~a; [ first [ ~a ]; eassumption .. | eassumption ]." alpha
+                (string-join (for/list ([(m q) (in-hash aeq-names)]) (format "apply ~a_swap" q)) " | ")))
+        (emit "Qed.")
+        (emit "")
+        (hash-set! swappable rel n))))
+
   ;; judgments and metafunctions, in the order they were defined
   (for ([s (in-list sets)])
     (match-define (list name kind _ contract rules) s)
@@ -2133,10 +2380,12 @@
                     (string-join (cons rel as) " "))))]
            [else '()]))
        (emit-rules rel type (append lines alpha))
-       (emit-induction rel type (length types) (append lines alpha))
+       (define ind (emit-induction rel type (length types) (append lines alpha)))
        (unless (null? alpha)
          (hash-set! alpha-rules rel (car (car alpha)))
-         (emit-inversions rel types lines rule-parts))]))
+         (emit-inversions rel types lines rule-parts))
+       (emit-swap rel types lines rule-parts (and (string? ind) ind)
+                  (and (pair? alpha) (car (car alpha))))]))
   (when (> skipped 0)
     (emit "(* ~a part~a of the model ~a not exported; see the comments above. *)"
           skipped (if (= skipped 1) "" "s") (if (= skipped 1) "is" "are")))

@@ -102,10 +102,11 @@ of names, and each piece is a lemma in the file:
   `subst_rel_inv_t_lam`) gives the rule's own abstraction, equal to the
   one asked about up to bound names; `inv_lam` and `sinv_lam` get from
   there to this one's body, by the exchange of names that typing and
-  substitution each survive (`typing_swap`, `subst_swap`), with no
+  substitution each survive (`typing_swap`, `subst_rel_swap`), with no
   induction of their own.
 - **Substitution is total** (`subst_total`), which progress needs to take
-  the β step, and **commutes with an exchange of names** (`subst_swap`).
+  the β step, and **commutes with an exchange of names** (`subst_rel_swap`, which the
+  export now proves, with the same for every other relation of the model).
 - **Uniqueness of types needs a condition** that the statement first
   written here did not have. A context is a list, and a list can give one
   name two types; then that name has both. `unique_types` is for contexts
