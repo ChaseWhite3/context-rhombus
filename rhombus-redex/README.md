@@ -499,6 +499,16 @@ which in Redex never fails because the name has been renamed apart.
 Without `types_alpha`, `λx:Bool. λx:Bool. x` has a type in the Redex model
 and none in Rocq; with it, the inner `x` can be read as a `y`.
 
+Names can be of more than one kind. In System F a term binds term
+variables with `λ` and type variables with `Λ`, and a type binds type
+variables with `∀`. Then a type that holds names of two kinds has an
+exchange and a list of names for each (`F_t_swap_x`, `F_t_swap_X`), each
+binder takes its fresh name from its own kind, and a term of one type held
+inside another, as a `λ`'s annotation is, is compared by its own type's
+`aeq` and not by `=`. The lemmas are stated for each kind, with two more
+for each pair of kinds: exchanging names of one kind commutes with
+exchanging names of another (`_past_`), and leaves its names alone.
+
 With the definitions come lemmas, each with its proof, so the file still
 compiles on its own:
 
@@ -529,8 +539,8 @@ proofs. What is left out, with a comment saying so:
 
 - a list inside a form that itself binds, such as a `case` with a
   variable in each branch, or a list of lists;
-- a type whose binding forms bind names of two kinds, as System F's terms
-  bind both term and type variables;
+- a name bound inside a term of another type, where that type holds names
+  of the kind bound;
 - a `~refers_to` that names more than one binder.
 
 **Modes** are not carried over. A judgment's inputs and outputs are all

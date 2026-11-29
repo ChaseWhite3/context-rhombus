@@ -9,9 +9,18 @@
 ;; "rocq.rkt" in place of «BINDDEF», that applies whichever binder's rule
 ;; fits the goal, and hypotheses are found by their shape.
 ;;
-;; `lemmas-names` is about names alone and is stated once for each kind of
-;; name; `lemmas-terms` once for each type with binding forms.
-(provide lemmas-fresh-string lemmas-fresh-nat lemmas-names lemmas-terms lemmas-lists)
+;; The pieces, in the order "rocq.rkt" puts them together:
+;;   lemmas-lists         about lists alone, once in a file
+;;   lemmas-fresh-*, lemmas-names   about names of one kind, once for each
+;;   lemmas-tactics       for a type, once
+;;   lemmas-swap          for a type and each kind of name it holds
+;;   lemmas-cross         for a type and each two kinds of name it holds
+;;   lemmas-aeq-swap      for a type with binding and each kind of name
+;;   lemmas-aeq-rename    ... and each kind of name it binds
+;;   lemmas-aeq-refl-sym, lemmas-aeq-trans   for a type with binding
+;; Proved lemmas go into the hint database `redex`, which is how a proof
+;; about one type uses the lemmas of the types it holds.
+(provide lemmas-fresh-string lemmas-fresh-nat lemmas-names lemmas-lists lemmas-tactics lemmas-swap lemmas-cross lemmas-aeq-swap lemmas-aeq-refl-sym lemmas-aeq-rename lemmas-aeq-trans)
 
 (define lemmas-fresh-string #<<EOT
 Fixpoint «PAD» (n : nat) : string :=
@@ -63,11 +72,32 @@ Lemma «SX»_fresh : forall a b c, c <> a -> c <> b -> «SX» a b c = c.
 Proof. intros. «CASES». Qed.
 Lemma «SX»_left : forall a b, «SX» a b a = b.
 Proof. intros. «CASES». Qed.
+#[export] Hint Resolve «SX»_invol «SX»_comm «SX»_swap : redex.
 
 EOT
   )
 
-(define lemmas-terms #<<EOT
+(define lemmas-lists #<<EOT
+Create HintDb redex.
+Lemma redex_map_fresh : forall {A B : Type} (f : A -> A) (g : A -> list B) (a b : B) (l : list A),
+  Forall (fun e => ~ In a (g e) -> ~ In b (g e) -> f e = e) l ->
+  ~ In a (flat_map g l) -> ~ In b (flat_map g l) -> map f l = l.
+Proof.
+  intros A B f g a b l H. induction H; simpl; intros Ha Hb; [ reflexivity | ].
+  rewrite in_app_iff in Ha, Hb. f_equal; intuition.
+Qed.
+
+Lemma redex_Forall2_trans : forall {A : Type} (R : A -> A -> Prop) (l m : list A),
+  Forall2 (fun t u => forall v, R u v -> R t v) l m ->
+  forall n, Forall2 R m n -> Forall2 R l n.
+Proof.
+  intros A R l m H. induction H; intros n H2; inversion H2; subst; constructor; eauto.
+Qed.
+
+EOT
+  )
+
+(define lemmas-tactics #<<EOT
 (* For a constructor that holds a list: the fact about the list from the
    fact about each of its elements. An element is a term, or a tuple with
    terms among its parts. *)
@@ -84,9 +114,29 @@ Ltac «T»_list_eq :=
                      | |- _ :: _ = _ :: _ => f_equal
                      | |- (_, _) = (_, _) => f_equal
                      end;
-              solve [ congruence | auto using «SX»_invol, «SX»_comm, «SX»_swap ] ]
+              solve [ congruence | auto with redex ] ]
   end.
-Ltac «T»_list_fresh a b :=
+Ltac «T»_lists :=
+  match goal with
+  | IH : Forall _ ?l |- Forall2 _ ?l ?l =>
+      induction IH; constructor; solve [ auto with redex | simpl in *; intuition (auto with redex; congruence) ]
+  | IH : Forall2 _ ?l ?m, H2 : Forall2 ?R ?m ?n |- Forall2 ?R ?l ?n =>
+      apply (redex_Forall2_trans R l m); [ | exact H2 ];
+      first [ exact IH
+            | eapply Forall2_impl; [ | exact IH ];
+              simpl; intros; solve [ intuition (eauto with redex; congruence) ] ]
+  (* the hypothesis about the two lists themselves is set aside first, so
+     that the induction is on the fact about their elements alone *)
+  | IH : Forall2 _ ?l ?m, H : Forall2 _ ?l ?m |- Forall2 _ _ _ =>
+      clear H; induction IH; simpl; constructor;
+      solve [ auto with redex | simpl in *; intuition (auto with redex; congruence) ]
+  end.
+
+EOT
+  )
+
+(define lemmas-swap #<<EOT
+Ltac «SW»_list_fresh a b :=
   match goal with
   | IH : Forall _ ?l, Ha : context [flat_map ?g ?l] |- map ?f ?l = ?l =>
       apply (redex_map_fresh f g a b);
@@ -107,41 +157,34 @@ Ltac «T»_list_fresh a b :=
       | intuition congruence
       | intuition congruence ]
   end.
-Ltac «T»_lists :=
-  match goal with
-  | IH : Forall _ ?l |- Forall2 _ ?l ?l =>
-      induction IH; constructor; solve [ auto | simpl in *; intuition (auto; congruence) ]
-  | IH : Forall2 _ ?l ?m, H2 : Forall2 ?R ?m ?n |- Forall2 ?R ?l ?n =>
-      apply (redex_Forall2_trans R l m); [ | exact H2 ];
-      first [ exact IH
-            | eapply Forall2_impl; [ | exact IH ];
-              simpl; intros; solve [ intuition (eauto; congruence) ] ]
-  (* the hypothesis about the two lists themselves is set aside first, so
-     that the induction is on the fact about their elements alone *)
-  | IH : Forall2 _ ?l ?m, H : Forall2 _ ?l ?m |- Forall2 _ _ _ =>
-      clear H; induction IH; simpl; constructor;
-      solve [ auto | simpl in *; intuition (auto; congruence) ]
-  end.
-
 Lemma «SW»_invol : forall a b u, «SW» a b («SW» a b u) = u.
-Proof. intros a b u. induction u«TIND»; simpl; f_equal; first [ «T»_list_eq | auto using «SX»_invol ]. Qed.
+Proof. intros a b u. induction u«TIND»; simpl; f_equal; first [ «T»_list_eq | auto with redex ]. Qed.
+#[export] Hint Resolve «SW»_invol : redex.
 Lemma «SW»_comm : forall a b u, «SW» a b u = «SW» b a u.
-Proof. intros a b u. induction u«TIND»; simpl; f_equal; first [ «T»_list_eq | auto using «SX»_comm ]. Qed.
+Proof. intros a b u. induction u«TIND»; simpl; f_equal; first [ «T»_list_eq | auto with redex ]. Qed.
+#[export] Hint Resolve «SW»_comm : redex.
 Lemma «SW»_swap : forall a b c d u,
   «SW» a b («SW» c d u) = «SW» («SX» a b c) («SX» a b d) («SW» a b u).
-Proof. intros a b c d u. induction u«TIND»; simpl; f_equal; first [ «T»_list_eq | auto using «SX»_swap ]. Qed.
+Proof. intros a b c d u. induction u«TIND»; simpl; f_equal; first [ «T»_list_eq | auto with redex ]. Qed.
+#[export] Hint Resolve «SW»_swap : redex.
 Lemma «SW»_fresh : forall a b u,
   ~ In a («NM» u) -> ~ In b («NM» u) -> «SW» a b u = u.
 Proof.
   intros a b u. induction u«TIND»; simpl; intros Ha Hb; rewrite ?in_app_iff in Ha, Hb; simpl in Ha, Hb;
-    f_equal; first [ «T»_list_fresh a b | apply «SX»_fresh | auto ]; intuition congruence.
+    f_equal; first [ «SW»_list_fresh a b | apply «SX»_fresh«SUBFRESH» | auto ]; intuition congruence.
 Qed.
 Lemma «NM»_swap : forall a b u,
   «NM» («SW» a b u) = map («SX» a b) («NM» u).
 Proof.
   intros a b u. induction u«TIND»; simpl; rewrite ?map_app; simpl;
-    first [ congruence | repeat f_equal; first [ «T»_list_eq | congruence | auto ] ].
+    first [ congruence
+          | repeat match goal with
+                   | |- _ ++ _ = _ ++ _ => f_equal
+                   | |- _ :: _ = _ :: _ => f_equal
+                   end;
+            first [ «T»_list_eq | congruence | auto with redex ] ].
 Qed.
+#[export] Hint Resolve «NM»_swap : redex.
 Lemma «NM»_swap_in : forall a b z u,
   In («SX» a b z) («NM» («SW» a b u)) -> In z («NM» u).
 Proof.
@@ -158,84 +201,124 @@ Proof.
   rewrite «SW»_swap, («SX»_fresh z z' x), «SX»_left, («SW»_fresh z z' u); auto.
 Qed.
 
-«BINDDEF»
-Lemma «AEQ»_swap : forall a b t u,
+EOT
+  )
+
+(define lemmas-cross #<<EOT
+Lemma «SWA»_past_«B» : forall a b c d u,
+  «SWA» a b («SWB» c d u) = «SWB» c d («SWA» a b u).
+Proof. intros a b c d u. induction u«TIND»; simpl; f_equal; first [ «T»_list_eq | auto with redex ]. Qed.
+«HINT»
+Lemma «NMA»_past_«B» : forall c d u, «NMA» («SWB» c d u) = «NMA» u.
+Proof.
+  intros c d u. induction u«TIND»; simpl;
+    first [ congruence
+          | repeat match goal with
+                   | |- _ ++ _ = _ ++ _ => f_equal
+                   | |- _ :: _ = _ :: _ => f_equal
+                   end;
+            first [ «T»_list_eq | congruence | auto with redex ] ].
+Qed.
+#[export] Hint Resolve «NMA»_past_«B» : redex.
+
+EOT
+  )
+
+(define lemmas-aeq-swap #<<EOT
+Lemma «AEQ»_swap«SFX» : forall a b t u,
   «AEQ» t u -> «AEQ» («SW» a b t) («SW» a b u).
 Proof.
-  intros a b t u H. induction H«AIND»; simpl; try (constructor; first [ «T»_lists | auto ]; fail).
+  intros a b t u H. induction H«AIND»; simpl; try (constructor; first [ «T»_lists | auto with redex ]; fail).
   all: match goal with
-       | Hz : ~ In ?z («NM» _) |- _ =>
-           «BIND» («SX» a b z);
+       | Hz : ~ In ?z _ |- _ =>
+           («BIND» («SX» a b z) + «BIND» z);
            first [ match goal with
                    | Hf : ~ In z («NM» ?t) |- _ =>
                        intro Hin; apply Hf; apply («NM»_swap_in a b z t); exact Hin
-                   end
-                 | rewrite <- !«SW»_swap; assumption
-                 | assumption ]
+                   end«PASTALTS»
+                 | «UNSWAP»; assumption
+                 | assumption
+                 | solve [ auto with redex ] ]
        end.
 Qed.
+#[export] Hint Resolve «AEQ»_swap«SFX» : redex.
+EOT
+  )
+
+(define lemmas-aeq-refl-sym #<<EOT
 Lemma «AEQ»_refl : forall t, «AEQ» t t.
 Proof.
-  intros t. induction t«TIND»; try (constructor; first [ «T»_lists | auto ]; fail).
+  intros t. induction t«TIND»; try (constructor; first [ «T»_lists | auto with redex ]; fail).
   all: match goal with
        | |- «AEQ» ?t ?t =>
-           let zz := fresh "zz" in
-           let Hzz := fresh "Hzz" in
-           destruct («FRESH» («NM» t)) as [zz Hzz]; «BIND» zz; auto using «AEQ»_swap
+           first [ «FRESHBIND» ]
        end.
 Qed.
+#[export] Hint Resolve «AEQ»_refl : redex.
 Lemma «AEQ»_sym : forall t u, «AEQ» t u -> «AEQ» u t.
 Proof.
-  intros t u H. induction H«AIND»; try (constructor; first [ «T»_lists | auto ]; fail).
+  intros t u H. induction H«AIND»; try (constructor; first [ «T»_lists | auto with redex ]; fail).
   all: match goal with
-       | Hz : ~ In ?z («NM» _) |- _ => «BIND» z; auto
+       | Hz : ~ In ?z _ |- _ => «BIND» z; solve [ auto with redex ]
        end.
 Qed.
-Lemma «AEQ»_rename : forall z z' x y t u,
+#[export] Hint Resolve «AEQ»_sym : redex.
+EOT
+  )
+
+(define lemmas-aeq-rename #<<EOT
+Lemma «AEQ»_rename«SFX» : forall z z' x y t u,
   x <> z -> x <> z' -> ~ In z («NM» t) -> ~ In z' («NM» t) ->
   y <> z -> y <> z' -> ~ In z («NM» u) -> ~ In z' («NM» u) ->
   «AEQ» («SW» x z t) («SW» y z u) ->
   «AEQ» («SW» x z' t) («SW» y z' u).
 Proof.
   intros z z' x y t u ? ? ? ? ? ? ? ? H.
-  apply («AEQ»_swap z z') in H.
+  apply («AEQ»_swap«SFX» z z') in H.
   rewrite !«SW»_cancel in H; auto.
 Qed.
+Ltac «AEQ»_trans_step«SFX» :=
+  match goal with
+  | Ha : ~ In ?za («NM» ?tp), Hb : ~ In ?zb («NM» ?tr) |- «AEQ» ?tp ?tr =>
+      match goal with
+      | Hq : ~ In za («NM» ?tq) |- _ =>
+          let zz := fresh "zz" in
+          let Hzz := fresh "Hzz" in
+          destruct («FRESH» («NM» tp ++ «NM» tq ++ «NM» tr ++ [za; zb])) as [zz Hzz];
+          repeat (progress (simpl in *; rewrite ?in_app_iff in * ));
+          «BIND» zz; simpl; rewrite ?in_app_iff; simpl;
+          first [ match goal with
+                  | Hpq : «AEQ» («SW» ?x ?z1 ?t) («SW» ?y ?z1 ?u),
+                    Hqr : «AEQ» («SW» ?y ?z2 ?u) («SW» ?w ?z2 ?s)
+                    |- «AEQ» («SW» ?x zz ?t) («SW» ?w zz ?s) =>
+                      let A := fresh "A" in
+                      assert (A : «AEQ» («SW» y zz u) («SW» w zz s));
+                      [ apply («AEQ»_rename«SFX» z2 zz); solve [ assumption | intuition congruence ] | ];
+                      apply («AEQ»_swap«SFX» zz z1) in A;
+                      rewrite («SW»_cancel zz z1 y u) in A by (intuition congruence);
+                      match goal with
+                      | IH : forall v, _ -> «AEQ» («SW» x z1 t) v |- _ => apply IH in A
+                      end;
+                      apply («AEQ»_swap«SFX» z1 zz) in A;
+                      rewrite («SW»_cancel z1 zz x t) in A by (intuition congruence);
+                      rewrite («SW»_comm z1 zz), «SW»_invol in A;
+                      exact A
+                  end
+                | solve [ eauto with redex ]
+                | solve [ intuition congruence ] ]
+      end
+  end.
+EOT
+  )
+
+(define lemmas-aeq-trans #<<EOT
 Lemma «AEQ»_trans : forall t u, «AEQ» t u -> forall v, «AEQ» u v -> «AEQ» t v.
 Proof.
   intros t u H. induction H«AIND»; intros v Hv; inversion Hv; subst;
-    try (constructor; first [ «T»_lists | eauto ]; fail).
-  all: match goal with
-       | Ha : ~ In ?za («NM» ?tp), Hb : ~ In ?zb («NM» ?tr) |- «AEQ» ?tp ?tr =>
-           match goal with
-           | Hq : ~ In za («NM» ?tq) |- _ =>
-               let zz := fresh "zz" in
-               let Hzz := fresh "Hzz" in
-               destruct («FRESH» («NM» tp ++ «NM» tq ++ «NM» tr ++ [za; zb])) as [zz Hzz];
-               repeat (progress (simpl in *; rewrite ?in_app_iff in * ));
-               «BIND» zz; simpl; rewrite ?in_app_iff; simpl;
-               first [ match goal with
-                       | Hpq : «AEQ» («SW» ?x ?z1 ?t) («SW» ?y ?z1 ?u),
-                         Hqr : «AEQ» («SW» ?y ?z2 ?u) («SW» ?w ?z2 ?s)
-                         |- «AEQ» («SW» ?x zz ?t) («SW» ?w zz ?s) =>
-                           let A := fresh "A" in
-                           assert (A : «AEQ» («SW» y zz u) («SW» w zz s));
-                           [ apply («AEQ»_rename z2 zz); solve [ assumption | intuition congruence ] | ];
-                           apply («AEQ»_swap zz z1) in A;
-                           rewrite («SW»_cancel zz z1 y u) in A by (intuition congruence);
-                           match goal with
-                           | IH : forall v, _ -> «AEQ» («SW» x z1 t) v |- _ => apply IH in A
-                           end;
-                           apply («AEQ»_swap z1 zz) in A;
-                           rewrite («SW»_cancel z1 zz x t) in A by (intuition congruence);
-                           rewrite («SW»_comm z1 zz), «SW»_invol in A;
-                           exact A
-                       end
-                     | solve [ eauto ]
-                     | solve [ intuition congruence ] ]
-           end
-       end.
+    try (constructor; first [ «T»_lists | eauto with redex ]; fail).
+  all: first [ «TRANSSTEPS» ].
 Qed.
+#[export] Hint Resolve «AEQ»_trans : redex.
 
 #[export] Instance «AEQ»_equivalence : Equivalence «AEQ».
 Proof.
@@ -247,23 +330,3 @@ Qed.
 EOT
   )
 
-
-;; about lists alone, stated once in a file
-(define lemmas-lists #<<EOT
-Lemma redex_map_fresh : forall {A B : Type} (f : A -> A) (g : A -> list B) (a b : B) (l : list A),
-  Forall (fun e => ~ In a (g e) -> ~ In b (g e) -> f e = e) l ->
-  ~ In a (flat_map g l) -> ~ In b (flat_map g l) -> map f l = l.
-Proof.
-  intros A B f g a b l H. induction H; simpl; intros Ha Hb; [ reflexivity | ].
-  rewrite in_app_iff in Ha, Hb. f_equal; intuition.
-Qed.
-
-Lemma redex_Forall2_trans : forall {A : Type} (R : A -> A -> Prop) (l m : list A),
-  Forall2 (fun t u => forall v, R u v -> R t v) l m ->
-  forall n, Forall2 R m n -> Forall2 R l n.
-Proof.
-  intros A R l m H. induction H; intros n H2; inversion H2; subst; constructor; eauto.
-Qed.
-
-EOT
-  )

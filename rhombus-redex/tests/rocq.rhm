@@ -197,6 +197,26 @@ judgment flat(Nest):
   rule "flat":
     flat([[t, ...], ...], [t, ..., ...])
 
+// Two kinds of bound name: term variables, and type variables that are
+// bound in types and in terms.
+language F:
+  ~strict
+  t: x
+     t t
+     λ x: T. t
+     Λ X. t
+  T: X
+     T → T
+     ∀ X. T
+  x: variable_not_otherwise_mentioned
+  X: variable_not_otherwise_mentioned
+  ~binding_forms:
+    λ x: T. t ~refers_to x
+    Λ X. t ~refers_to X
+    ∀ X. T ~refers_to X
+  ~operators:
+    ~right: →
+
 module test:
   def arith = rocq(Arith)
   fun has(text :: String, part :: String): text.contains(part)
@@ -233,7 +253,7 @@ module test:
   // to bound names, which under a binder exchanges each bound name for one
   // name in neither term
   def lam = rocq(Lam)
-  check has(lam, "(* Binding in t: λ x . t. *)") ~is #true
+  check has(lam, "(* Names in t, which binds: λ x . t. *)") ~is #true
   check has(lam, "Definition Lam_x_swap (a b c : Lam_x) : Lam_x :=\n  if String.eqb c a then b else if String.eqb c b then a else c.") ~is #true
   check has(lam, "  | t_lam p1 p2 => t_lam (Lam_x_swap a b p1) (Lam_t_swap a b p2)") ~is #true
   check has(lam, "  | t_lam p1 p2 => [p1] ++ Lam_t_names p2") ~is #true
@@ -259,7 +279,7 @@ module test:
   // several binding forms on one type: a rule each, and one tactic that
   // applies whichever fits
   def two = rocq(Two)
-  check has(two, "(* Binding in t: λ x . t; at x bind x . t. *)") ~is #true
+  check has(two, "(* Names in t, which binds: λ x . t; at x bind x . t. *)") ~is #true
   check has(two, "  | aeq_t_at : forall (z : Two_x) (p1 : Two_x) (p2 q2 : Two_x) (p3 q3 : Two_t),") ~is #true
   check has(two, "      Two_t_aeq (Two_t_swap p2 z p3) (Two_t_swap q2 z q3) ->\n      Two_t_aeq (t_at p1 p2 p3) (t_at p1 q2 q3)") ~is #true
   check has(two, "Ltac Two_t_aeq_binder zexp :=\n  first [ apply aeq_t_lam with (z := zexp)\n        | apply aeq_t_at with (z := zexp) ].") ~is #true
@@ -331,3 +351,23 @@ module test:
   check flat.by([[true], [true]], [true, true]) ~is ["flat"]
   check flat.derive([[true], [true]], [true, true])[0].stack_string() ~is "flat([[true], [true]], [true, true])  flat  t = [[true], [true]]"
   check has(nest, "      flat ts (concat ts)") ~is #true
+
+  // Two kinds of bound name. A type that holds both has an exchange and a
+  // list of names for each kind; a type held inside another is compared by
+  // its own equality up to bound names.
+  def f = rocq(F)
+  check has(f, "Fixpoint F_T_swap (a b : F_X) (u : F_T) : F_T :=") ~is #true
+  check has(f, "Fixpoint F_t_swap_x (a b : F_x) (u : F_t) : F_t :=") ~is #true
+  check has(f, "Fixpoint F_t_swap_X (a b : F_X) (u : F_t) : F_t :=") ~is #true
+  // exchanging type variables in a term reaches into its annotations
+  check has(f, "  | t_lam p1 p2 p3 => t_lam p1 (F_T_swap a b p2) (F_t_swap_X a b p3)") ~is #true
+  check has(f, "  | t_lam p1 p2 p3 => F_T_names p2 ++ F_t_names_X p3") ~is #true
+  // a binder of each kind, each with a fresh name of its own kind
+  check has(f, "  | aeq_t_lam : forall (z : F_x) (p1 q1 : F_x) (p2 q2 : F_T) (p3 q3 : F_t),") ~is #true
+  check has(f, "      F_T_aeq p2 q2 ->\n      F_t_aeq (F_t_swap_x p1 z p3) (F_t_swap_x q1 z q3) ->") ~is #true
+  check has(f, "  | aeq_t_Λ : forall (z : F_X) (p1 q1 : F_X) (p2 q2 : F_t),") ~is #true
+  // names of one kind are untouched by exchanging names of the other
+  check has(f, "Lemma F_t_names_x_past_X : forall c d u, F_t_names_x (F_t_swap_X c d u) = F_t_names_x u.") ~is #true
+  check has(f, "Lemma F_t_aeq_swap_x") && has(f, "Lemma F_t_aeq_swap_X") ~is #true
+  check has(f, "Lemma F_t_aeq_trans") && has(f, "Lemma F_T_aeq_trans") ~is #true
+  check has(f, "not exported") || has(f, "«") ~is #false
