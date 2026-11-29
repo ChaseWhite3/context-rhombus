@@ -118,6 +118,37 @@ language Rec:
   ~binding_forms:
     λ x. t ~refers_to x
 
+// Rules over lists: a premise for every field, and fields that must be
+// values.
+language Rcd:
+  ~strict
+  t: true
+     (record (l t) ...)
+     t . l
+  v: true
+     (record (l v) ...)
+  T: Bool
+     (Fields (l T) ...)
+  l: variable_not_otherwise_mentioned
+
+judgment has_type(Rcd):
+  ~mode: I O
+  ~contract: t T
+  rule "T-True":
+    has_type(true, Bool)
+  rule "T-Rcd":
+    has_type(t, T) ...
+    ─────────────────
+    has_type((record (l t) ...), (Fields (l T) ...))
+
+judgment advance(Rcd):
+  ~mode: I O
+  ~contract: t t
+  rule "E-Rcd":
+    advance(t, t′)
+    ─────────────────
+    advance((record (l₁ v₁) ... (l t) (l₂ t₂) ...), (record (l₁ v₁) ... (l t′) (l₂ t₂) ...))
+
 module test:
   def arith = rocq(Arith)
   fun has(text :: String, part :: String): text.contains(part)
@@ -213,3 +244,15 @@ module test:
   check has(rec, "  (forall (p1 : list (Rec_l * Rec_t)), Forall (fun e => P (snd e)) p1 -> P (t_record p1)) ->") ~is #true
   check has(rec, "Lemma Rec_t_aeq_trans") ~is #true
   check has(rec, "not exported") || has(rec, "«") ~is #false
+
+  // Variables that stand under the same ellipsis are one list of tuples.
+  // A premise followed by `...` holds of every element, and each use of
+  // the variables takes its parts from the element.
+  def rcd = rocq(Rcd)
+  check has_type.solve((record (a true) (b true))).length() ~is 1
+  check has(rcd, "  | T_Rcd : forall (ltTs : list (Rcd_l * Rcd_t * Rcd_T)),\n      Forall (fun e => has_type (snd (fst e)) (snd e)) ltTs ->") ~is #true
+  check has(rcd, "      has_type (t_record (map (fun e => ((fst (fst e)), (snd (fst e)))) ltTs)) (T_Fields (map (fun e => ((fst (fst e)), (snd e))) ltTs))") ~is #true
+  // a variable named for v under an ellipsis: every element is a value
+  check has(rcd, "  | E_Rcd : forall (l_1v_1s l_2t_2s : list (Rcd_l * Rcd_t)) (l : Rcd_l) (t t_' : Rcd_t),\n      Forall (fun e => is_v (snd e)) l_1v_1s ->\n      advance t t_' ->") ~is #true
+  check has(rcd, "  | v_record : forall (l_1v_2s : list (Rcd_l * Rcd_t)),\n      Forall (fun e => is_v (snd e)) l_1v_2s ->\n      is_v (t_record l_1v_2s)") ~is #true
+  check has(rcd, "not exported") ~is #false

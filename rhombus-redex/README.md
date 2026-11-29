@@ -437,14 +437,30 @@ What each thing becomes:
 | a metafunction call inside a rule | a new variable for its value and a premise `f_rel args value` |
 | `x ∈ Y`, `x ∉ Y`, `a ≠ b` | `In x Y`, `~ In x Y`, `a <> b` |
 | `[x, ..., y, ...]`, `[x: T, ...]` beside `[x, ...]` | `xs ++ ys`, `xTs` beside `map fst xTs` |
+| a premise followed by `...`, `types(Γ, t, T) ...` | `Forall (fun e => types Γ ...) ltTs`: it holds of every element |
+| a variable named for `v` under an ellipsis, `(l v) ...` | the list, with `Forall (fun e => is_v ...)`: every element is a value |
+
+Variables that stand under the same ellipsis anywhere in a rule are one
+list in Rocq, of tuples with a part for each variable. In TAPL's T-Rcd the
+labels, terms and types go together, so there is one list of triples, and
+the record and its type are each a `map` over it:
+
+```coq
+  | T_Rcd : forall (ltTs : list (Rcd_l * Rcd_t * Rcd_T)) (Γ : Rcd_Γ),
+      Forall (fun e => types Γ (snd (fst e)) (snd e)) ltTs ->
+      types Γ (t_record (map (fun e => (fst (fst e), snd (fst e))) ltTs))
+              (T_Fields (map (fun e => (fst (fst e), snd e)) ltTs))
+```
+
+To use such a rule, give it the list: `apply (T_Rcd [("a", t_true, T_Bool)])`.
 
 A judgment or metafunction needs a `~contract` to be exported: that is
 where the types of its positions come from. Anything the export does not
 understand is left out with a comment in its place saying why, and a count
 at the end of the file: a rule with a `~when` Rhombus condition, a
 metafunction of a language that is not `~strict` (its clauses are tried in
-order, which a relation does not say), an ellipsis over more than a
-variable or a pair of variables.
+order, which a relation does not say), an ellipsis under an ellipsis, or a
+metafunction call under an ellipsis.
 
 **Binding.** Names are strings and a term is the term as written; nothing
 is renamed. What Redex does by renaming a bound name apart whenever it opens

@@ -16,6 +16,9 @@
 ;;   a metafunction call inside a rule  a new variable for its value, and a
 ;;                                        premise f_rel args value
 ;;   x ∈ Y, x ∉ Y, a ≠ b                In x Y, ~ In x Y, a <> b
+;;   variables under one ellipsis       one list of tuples; each use is a
+;;                                        map over it
+;;   a premise followed by `...`        Forall over that list
 ;;
 ;; A rule that uses something outside this (a Rhombus side condition, an
 ;; ellipsis this does not understand) is left out, with a comment saying
@@ -277,8 +280,11 @@
   (define (translate-rule patterns premises goal)
     (define vars '())                 ; (name . type-string), newest first
     (define conditions '())           ; premises this translation adds, newest first
-    (define list-of (make-hasheq))    ; variable under `...` -> its list, an expression
-    (define compounds (make-hash))    ; a compound under `...` -> its list variable
+    ;; Variables under `...`. Those that stand under the same ellipsis
+    ;; anywhere in the rule are one group, and a group is one list, of
+    ;; tuples with a part for each of its variables.
+    (define member-of (make-hasheq))  ; variable -> (cons group index)
+    (define element #f)               ; the group whose element `e` is in scope
     (define counter 0)
     (define (declare! name type)
       (define str (type->string type))
@@ -286,33 +292,90 @@
       (cond [(not old) (set! vars (cons (cons name str) vars))]
             [(equal? (cdr old) str) (void)]
             [else (give-up "~a is used at two types, ~a and ~a" name (cdr old) str)]))
+    (define declare-variable! declare!)
     (define (new-var type)
       (set! counter (add1 counter))
       (define name (format "r~a" counter))
       (declare! name type)
       name)
 
-    ;; compounds under an ellipsis are found first, so that `x ...` beside
-    ;; `(x T) ...` can be read as the first parts of the same list
-    (define (scan p)
-      (when (pair? p)
-        (let loop ([p p])
-          (match p
-            [(list* (? pair? sub) (? ellipsis?) rest)
-             (unless (hash-ref compounds sub #f)
-               (unless (and (= (length sub) 2) (andmap symbol? sub) (andmap var-prefix sub)
-                            (not (hash-ref functions (car sub) #f)))
-                 (give-up "~a ... is more than a pair of variables under an ellipsis" sub))
-               (define l (string-append (apply string-append (map var-name sub)) "s"))
-               (hash-set! compounds sub l)
-               (declare! l `(list (shape ,(map (lambda (v) (var-prefix v)) sub))))
-               (for ([v (in-list sub)] [proj '("fst" "snd")])
-                 (when (hash-ref list-of v #f)
-                   (give-up "~a is under an ellipsis in two different ways" v))
-                 (hash-set! list-of v (format "(map ~a ~a)" proj l))))
-             (loop rest)]
-            [(cons x rest) (scan x) (loop rest)]
-            [_ (void)]))))
+    (struct group (members var))
+    (define (vars-in p)
+      (remove-duplicates
+       (let loop ([p p])
+         (cond [(pair? p) (append-map loop p)]
+               [(and (symbol? p) (not (ellipsis? p)) (var-prefix p)) (list p)]
+               [else '()]))))
+    (define (find-groups! everything)
+      ;; what stands under each ellipsis, and what stands outside all of them
+      (define outside '())
+      (define under '())
+      (let walk ([p everything] [inside? #f])
+        (cond
+          [(pair? p)
+           (let loop ([p p])
+             (match p
+               [(list* x (? ellipsis?) rest)
+                (when inside? (give-up "an ellipsis under an ellipsis"))
+                (set! under (cons (vars-in x) under))
+                (walk x #t)
+                (loop rest)]
+               [(cons x rest) (walk x inside?) (loop rest)]
+               [_ (void)]))]
+          [(and (symbol? p) (not (ellipsis? p)) (var-prefix p) (not inside?))
+           (set! outside (cons p outside))]
+          [else (void)]))
+      ;; a variable seen outside is one thing throughout, not a list
+      (define occurrences
+        (for/list ([vs (in-list (reverse under))])
+          (define ms (filter (lambda (v) (not (memq v outside))) vs))
+          (when (null? ms) (give-up "an ellipsis that repeats no variable of its own"))
+          ms))
+      (define merged
+        (for/fold ([groups '()]) ([ms (in-list occurrences)])
+          (define-values (touching apart)
+            (partition (lambda (g) (ormap (lambda (v) (memq v g)) ms)) groups))
+          (append apart (list (remove-duplicates (append (apply append touching) ms))))))
+      (for ([ms (in-list merged)])
+        (for ([v (in-list ms)])
+          (when (eq? (var-prefix v) 'any)
+            (give-up "~a ... has no type to go by" v)))
+        (define name (string-append (apply string-append (map var-name ms)) "s"))
+        (define g (group ms name))
+        (declare! name `(list (shape ,(map (lambda (v) (main-of (var-prefix v))) ms))))
+        (for ([v (in-list ms)] [i (in-naturals)])
+          (hash-set! member-of v (cons g i))
+          ;; each v is a value: said of the whole list
+          (when (hash-ref refines (var-prefix v) #f)
+            (define pred (hash-ref pred-names (var-prefix v)))
+            (set! conditions
+                  (cons (if (= (length ms) 1)
+                            (format "Forall ~a ~a" pred name)
+                            (format "Forall (fun e => ~a ~a) ~a" pred (part-of "e" i (length ms)) name))
+                        conditions))))))
+    ;; part i of n of an element: a tuple (a, b, c) is ((a, b), c)
+    (define (part-of e i n)
+      (cond [(= n 1) e]
+            [(= i (sub1 n)) (format "(snd ~a)" e)]
+            [else (part-of (format "(fst ~a)" e) i (sub1 n))]))
+    ;; `body`, a term about one element `e` of the group, for every element
+    (define (over g body)
+      (define n (length (group-members g)))
+      (define whole (tuple (for/list ([i (in-range n)]) (part-of "e" i n))))
+      (cond [(equal? body whole) (group-var g)]
+            [(equal? body "(fst e)") (format "(map fst ~a)" (group-var g))]
+            [(equal? body "(snd e)") (format "(map snd ~a)" (group-var g))]
+            [else (format "(map (fun e => ~a) ~a)" body (group-var g))]))
+    ;; run `thunk` with an element of the group that `x` repeats in scope
+    (define (with-element x thunk)
+      (define ms (filter (lambda (v) (hash-ref member-of v #f)) (vars-in x)))
+      (when (null? ms) (give-up "~a ... repeats no variable" x))
+      (when element (give-up "an ellipsis under an ellipsis"))
+      (define g (car (hash-ref member-of (car ms))))
+      (dynamic-wind
+       (lambda () (set! element g))
+       (lambda () (values g (thunk)))
+       (lambda () (set! element #f))))
 
     ;; a pattern as a Rocq term of the given type
     (define (tr p type)
@@ -343,11 +406,17 @@
             (unless c (give-up "~a is not a ~a" p (type-name n)))
             c]
            [t (give-up "~a where a ~a is expected" p (type->string t))])]
-        [(hash-ref list-of p #f)
-         (give-up "~a is used both under an ellipsis and on its own" p)]
         [(eq? prefix 'any) (declare! (var-name p) type) (var-name p)]
         [else
-         (define name (var-name p))
+         ;; a variable under an ellipsis is a part of the element in scope
+         (define member (hash-ref member-of p #f))
+         (when (and member (not (eq? element (car member))))
+           (give-up "~a is used both under an ellipsis and on its own" p))
+         (define name
+           (if member
+               (part-of "e" (cdr member) (length (group-members (car member))))
+               (var-name p)))
+         (define (declare! n t) (unless member (declare-variable! n t)))
          (define own `(nt ,prefix))
          (define wanted (match type [`(nt ,n) n] [_ #f]))
          (cond
@@ -355,7 +424,8 @@
            [(hash-ref refines prefix #f)
             (declare! name own)
             (define c (format "~a ~a" (hash-ref pred-names prefix) name))
-            (unless (member c conditions) (set! conditions (cons c conditions)))
+            (unless (or member (memf (lambda (x) (equal? x c)) conditions))
+              (set! conditions (cons c conditions)))
             (cond [(or (not wanted) (eq? (main-of wanted) (main-of prefix))) name]
                   [else (inject name (main-of prefix) wanted)])]
            [(or (not wanted) (eq? (main-of wanted) prefix)
@@ -373,6 +443,7 @@
     (define (tr-call p f)
       (match-define (list rel arg-types result-type) f)
       (unless arg-types (give-up "~a has no ~~contract, so the type of its value is not known" (car p)))
+      (when element (give-up "a call of ~a under an ellipsis" (car p)))
       (unless (= (length (cdr p)) (length arg-types))
         (give-up "~a is given ~a arguments" (car p) (length (cdr p))))
       (define args (map tr (cdr p) arg-types))
@@ -446,21 +517,8 @@
           [(cons (cons 'many l) rest) (format "(~a ++ ~a)" l (build rest))])))
 
     (define (tr-repeated x elem)
-      (cond
-        [(and (pair? x) (hash-ref compounds x #f))
-         => (lambda (l)
-              (unless (match (unfold elem)
-                        [`(shape ,s) (= (length (shape-args s)) 2)]
-                        [_ #f])
-                (give-up "~a ... where the elements are ~a" x (type->string elem)))
-              l)]
-        [(pair? x) (give-up "~a ... is not something this can export" x)]
-        [(hash-ref list-of x #f)]
-        [(var-prefix x)
-         (define l (string-append (var-name x) "s"))
-         (declare! l `(list ,(if (eq? (var-prefix x) 'any) elem `(nt ,(var-prefix x)))))
-         l]
-        [else (give-up "~a ... repeats something that is not a variable" x)]))
+      (define-values (g body) (with-element x (lambda () (tr x elem))))
+      (over g body))
 
     (define (infer p)
       (cond [(and (symbol? p) (var-prefix p) (not (eq? (var-prefix p) 'any))) `(nt ,(var-prefix p))]
@@ -494,9 +552,17 @@
          (give-up "a premise on ~a, which is not a judgment of this language" name)]
         [_ (give-up "the premise ~a is not something this can export" p)]))
 
-    (for-each scan patterns)
+    (find-groups! patterns)
     (define conclusion (goal tr tr-premise))
-    (define hyps (map tr-premise premises))
+    ;; a premise followed by `...` holds of every element
+    (define hyps
+      (let loop ([ps premises])
+        (match ps
+          ['() '()]
+          [(list* p (? ellipsis?) rest)
+           (define-values (g body) (with-element p (lambda () (tr-premise p))))
+           (cons (format "Forall (fun e => ~a) ~a" body (group-var g)) (loop rest))]
+          [(cons p rest) (cons (tr-premise p) (loop rest))])))
     (define binders
       (let group ([vs (reverse vars)])
         (cond [(null? vs) '()]
