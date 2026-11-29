@@ -12,6 +12,7 @@
 // this file have no counterexample among those terms.
 import:
   "../../rhombus-redex/redex.rhm" open
+  "../sets.rhm" open
 
 export:
   Arith
@@ -196,39 +197,28 @@ module test:
   // term by induction, as written above.
   // The terms: the constants, every term one level deep, succ, pred and
   // iszero of each of those, and the conditionals built below. 1848 in all.
-  def constants = [term(Arith, true), term(Arith, false), term(Arith, zero)]
+  def constants = {term(Arith, true), term(Arith, false), term(Arith, zero)}
   fun unary(parts):
-    for List:
-      each t in parts
-      each made in [term(Arith, succ $t), term(Arith, pred $t), term(Arith, iszero $t)]
-      made
+    { made
+      | t ∈ parts
+        made ∈ [term(Arith, succ $t), term(Arith, pred $t), term(Arith, iszero $t)] }
   fun conditionals(parts):
-    for List:
-      each a in parts
-      each b in parts
-      each c in parts
-      term(Arith, if $a then $b else $c)
-  def one_deep = constants ++ unary(constants) ++ conditionals(constants)
-  def shallow = constants ++ unary(constants)
-  def all = one_deep ++ unary(one_deep) ++ conditionals(shallow)
-  check all.length() ~is 1884
+    { term(Arith, if $a then $b else $c) | a b c ∈ parts }
+  def one_deep = constants ∪ unary(constants) ∪ conditionals(constants)
+  def shallow = constants ∪ unary(constants)
+  def terms = one_deep ∪ unary(one_deep) ∪ conditionals(shallow)
+  check terms.length() ~is 1848
   fun is_value(t): redex_match(Arith, v, t)
-  def mutable typed = 0
-  def mutable stepped = 0
-  for (t in all):
-    def nexts = evaluates.solve($t)
-    def found = type_of(t)
-    check nexts.length() <= 1 ~is #true                    // 3.5.4 determinacy
-    for (next in nexts):
-      check evaluates.by($t, $next).length() ~is 1         // by exactly one rule
-    check found.length() <= 1 ~is #true                    // 8.2.4 uniqueness of types
-    when found.length() == 1
-    | typed := typed + 1
-      check types.by($t, $(found[0])).length() ~is 1       // 8.2.2 inversion: one last rule
-      check is_value(t) || nexts.length() == 1 ~is #true   // 8.3.2 progress
-      for (next in nexts):
-        stepped := stepped + 1
-        check type_of(next) ~is found                      // 8.3.3 preservation
+  // the terms t steps to
+  fun steps(t) :: List: evaluates.solve($t)
+  def typed = { t | t ∈ terms, type_of(t).length() == 1 }
+
+  claim ∀ t ∈ terms: steps(t).length() <= 1                        // 3.5.4 determinacy
+  claim ∀ (t ∈ terms, next ∈ steps(t)): evaluates.by($t, $next).length() == 1   // by exactly one rule
+  claim ∀ t ∈ terms: type_of(t).length() <= 1                      // 8.2.4 uniqueness of types
+  claim ∀ t ∈ typed: types.by($t, $(type_of(t)[0])).length() == 1  // 8.2.2 inversion: one last rule
+  claim ∀ t ∈ typed: is_value(t) || steps(t).length() == 1         // 8.3.2 progress
+  claim ∀ (t ∈ typed, next ∈ steps(t)): type_of(next) == type_of(t)   // 8.3.3 preservation
   // how much of the sweep the typed theorems actually cover
-  check typed > 60 ~is #true
-  check stepped > 50 ~is #true
+  check typed.length() > 60 ~is #true
+  check { (t, next) | t ∈ typed, next ∈ steps(t) }.length() > 50 ~is #true

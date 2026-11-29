@@ -12,6 +12,7 @@
 // a proof: it says the statement has no small counterexample here.
 import:
   "../../rhombus-redex/redex.rhm" open
+  "../sets.rhm" open
 
 export:
   Stlc
@@ -287,77 +288,58 @@ module test:
   // counterexample among these terms.
   //
   // The terms: every term one level deep over x, true and false, and every
-  // abstraction and application of those. 2160 in all.
-  def leaves = [term(Stlc, x), term(Stlc, true), term(Stlc, false)]
-  def some_types = [term(Stlc, Bool), term(Stlc, Bool → Bool)]
+  // abstraction and application of those. 2145 in all.
+  def leaves = {term(Stlc, x), term(Stlc, true), term(Stlc, false)}
+  def some_types = {term(Stlc, Bool), term(Stlc, Bool → Bool)}
   fun abstractions(bodies):
-    for List:
-      each T in some_types
-      each body in bodies
-      term(Stlc, λ x: $T. $body)
+    { term(Stlc, λ x: $T. $body) | T ∈ some_types, body ∈ bodies }
   fun applications(parts):
-    for List:
-      each f in parts
-      each a in parts
-      term(Stlc, $f $a)
+    { term(Stlc, $f $a) | f a ∈ parts }
   def one_deep:
-    leaves ++ abstractions(leaves) ++ applications(leaves)
-      ++ (for List:
-            each a in leaves
-            each b in leaves
-            each c in leaves
-            term(Stlc, if $a then $b else $c))
-  def all = one_deep ++ abstractions(one_deep) ++ applications(one_deep)
-  check all.length() ~is 2160
+    leaves ∪ abstractions(leaves) ∪ applications(leaves)
+      ∪ { term(Stlc, if $a then $b else $c) | a b c ∈ leaves }
+  def terms = one_deep ∪ abstractions(one_deep) ∪ applications(one_deep)
+  check terms.length() ~is 2145
   fun is_value(t): redex_match(Stlc, v, t)
-  def mutable typed = 0
-  def mutable stepped = 0
-  for (t in all):
-    def nexts = evaluates.solve($t)
-    def found = type_of(t)
-    check nexts.length() <= 1 ~is #true                    // evaluation is deterministic
-    check found.length() <= 1 ~is #true                    // 9.3.3 uniqueness of types
-    when found.length() == 1
-    | typed := typed + 1
-      check types.by([], $t, $(found[0])).length() ~is 1   // 9.3.1 inversion: one last rule
-      check is_value(t) || nexts.length() == 1 ~is #true   // 9.3.5 progress
-      check term(Stlc, fv($t)) ~is PairList[]                        // a closed term
-      for (next in nexts):
-        stepped := stepped + 1
-        check type_of(next) ~is found                      // 9.3.9 preservation
+  // the terms t steps to
+  fun steps(t) :: List: evaluates.solve($t)
+  def typed = { t | t ∈ terms, type_of(t).length() == 1 }
+
+  claim ∀ t ∈ terms: steps(t).length() <= 1                            // evaluation is deterministic
+  claim ∀ t ∈ terms: type_of(t).length() <= 1                          // 9.3.3 uniqueness of types
+  claim ∀ t ∈ typed: types.by([], $t, $(type_of(t)[0])).length() == 1  // 9.3.1 inversion: one last rule
+  claim ∀ t ∈ typed: is_value(t) || steps(t).length() == 1             // 9.3.5 progress
+  claim ∀ t ∈ typed: term(Stlc, fv($t)) == PairList[]                  // a closed term
+  claim ∀ (t ∈ typed, next ∈ steps(t)): type_of(next) == type_of(t)    // 9.3.9 preservation
   // how much of the sweep the typed theorems cover
-  check typed > 100 ~is #true
-  check stepped > 20 ~is #true
+  check typed.length() > 100 ~is #true
+  check { (t, next) | t ∈ typed, next ∈ steps(t) }.length() > 20 ~is #true
 
   // 9.3.6 permutation and 9.3.7 weakening, on the same terms with x in the
   // context. z is not in it.
-  def mutable open_typed = 0
-  for (t in all):
-    def found = types.solve([x: Bool], $t)
-    when found.length() == 1
-    | open_typed := open_typed + 1
-      check types.solve([x: Bool, y: Bool → Bool], $t) ~is found      // weakening
-      check types.solve([y: Bool → Bool, x: Bool], $t) ~is found      // and its permutation
-      check types.solve([z: Bool, x: Bool], $t) ~is found
-  check open_typed > 100 ~is #true
+  fun with_x(t) :: List: types.solve([x: Bool], $t)
+  def open_typed = { t | t ∈ terms, with_x(t).length() == 1 }
+  claim ∀ t ∈ open_typed: types.solve([x: Bool, y: Bool → Bool], $t) == with_x(t)   // weakening
+  claim ∀ t ∈ open_typed: types.solve([y: Bool → Bool, x: Bool], $t) == with_x(t)   // and its permutation
+  claim ∀ t ∈ open_typed: types.solve([z: Bool, x: Bool], $t) == with_x(t)
+  check open_typed.length() > 100 ~is #true
 
   // Why the names of a context have to be distinct: with x twice, x has two
   // types, and uniqueness of types fails. T-Abs cannot build such a context.
   check types.solve([x: Bool, x: Bool → Bool], x).length() ~is 2
 
   // 9.3.8 substitution: if x:S ⊢ t : T and ⊢ s : S then ⊢ [x ↦ s] t : T.
-  def mutable substituted = 0
-  for:
-    each [S, replacements] in [[term(Stlc, Bool), [term(Stlc, true), term(Stlc, false)]],
-                               [term(Stlc, Bool → Bool),
-                                [term(Stlc, λ y: Bool. y), term(Stlc, λ y: Bool. true)]]]
-    each t in all
-    def found = types.solve([x: $S], $t)
-    when found.length() == 1
-    | for (s in replacements):
-        substituted := substituted + 1
-        check type_of(term(Stlc, [x ↦ $s] $t)) ~is found
-  check substituted > 200 ~is #true
+  // A type S for x, with a closed term s of that type to put for x.
+  def Bool = term(Stlc, Bool)
+  def Fun = term(Stlc, Bool → Bool)
+  def replacements:
+    {(Bool, term(Stlc, true)), (Bool, term(Stlc, false)),
+     (Fun, term(Stlc, λ y: Bool. y)), (Fun, term(Stlc, λ y: Bool. true))}
+  fun with_x_as(S, t) :: List: types.solve([x: $S], $t)
+  def substitutions:
+    { (S, s, t) | (S, s) ∈ replacements, t ∈ terms, with_x_as(S, t).length() == 1 }
+  claim ∀ (S, s, t) ∈ substitutions: type_of(term(Stlc, [x ↦ $s] $t)) == with_x_as(S, t)
+  check substitutions.length() > 200 ~is #true
 
   // The book's syntax and the terms underneath.
   check term(Stlc, f x y) ~is term(Stlc, (f x) y)       // application groups left

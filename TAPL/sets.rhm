@@ -1,0 +1,264 @@
+#lang rhombus/and_meta
+// Set notation for the lessons, so that a definition in code reads as the
+// book writes it.
+//
+//   { (s, s) | s ∈ S }                    a set, by what its members look like
+//   { (s, u) | (s, t) ∈ R, (t, u) ∈ T }   and the property that picks them
+//   ∀ R ⊆ S × S: R ⊆ F(R)                 true or false
+//   ∃ t ∈ S: (s, t) ∈ R
+//   claim ∀ R ⊆ S × S: R ⊆ F(R)           a check, reporting where it fails
+//
+// After the bar come conditions, separated by commas or one to a line.
+//
+//   x ∈ A       x ranges over A, if x is new. If an earlier condition
+//               already introduced x, this is the test that x is in A.
+//   (x, y) ∈ R  the same, for pairs: new names range, and names already
+//               introduced must agree. So (s, t) ∈ R, (t, u) ∈ T joins the
+//               two relations on t.
+//   x y ∈ A     x ∈ A and y ∈ A
+//   X ⊆ A       X ranges over the subsets of A, if X is new
+//   anything else is a property the members must have
+//
+// A name counts as new when no earlier condition of the same set or
+// quantifier introduced it; a name from outside is not seen, and is hidden.
+//
+// (x, y) is the pair of x and y, a two-element list. Sets hold any values,
+// are equal when they have the same members, and print as {x, y}.
+//
+// TYPING THE SYMBOLS in VS Code: a backslash and a short name, which turns
+// into the symbol as you type. (.vscode/settings.json switches on the Lean 4
+// extension's input mode for Rhombus files; hover over a symbol in a Lean
+// file to be told its name.)
+//
+//   \in ∈    \nin ∉   \sub ⊆   \un ∪    \cap ∩    \diff ∖   \x ×   \pow 𝒫
+//   \all ∀   \ex ∃    \=> ⇒    \ne ≠
+//   \le ≤    \or ∨    \conv °  \;; ⨾    \Or ⋁
+//   \lam λ   \to →    \|- ⊢    \G Γ     \|-> ↦    \step ⟶
+//   \_1 ₁    \_i ᵢ    \' ′     \'' ″    \^+ ⁺
+//   \--- ─   \bar a whole rule bar
+
+export:
+  rename:
+    braces as #%braces
+    parens as #%parens
+  ∈ ∉ ⊆ ∪ ∩ ∖ × ⇒
+  ∀ ∃
+  𝒫
+  claim
+  written
+
+import:
+  rhombus as r
+
+// ---------------------------------------------------------------------------
+// Operations
+
+fun as_set(a) :: Set:
+  match a
+  | s :: Set: s
+  | _: for Set (x in a): x
+
+fun member(x, a): x in a
+
+fun subset(a, b): for all (x in a): x in b
+
+fun union(a, b) :: Set: as_set(a) ++ as_set(b)
+
+fun intersection(a, b) :: Set:
+  for Set (x in a):
+    keep_when x in b
+    x
+
+fun difference(a, b) :: Set:
+  for Set (x in a):
+    skip_when x in b
+    x
+
+fun product(a, b) :: Set:
+  for Set:
+    each x in a
+    each y in b
+    [x, y]
+
+// the set of all subsets
+fun 𝒫(a) :: Set:
+  for values(subsets :: Set = Set{Set{}}) (x in a):
+    subsets ++ (for Set (s in subsets): s ++ Set{x})
+
+operator_order.def implication:
+  ~weaker_than: ~other
+  ~associativity: ~right
+
+operator x ∈ a:
+  ~order: order_comparison
+  member(x, a)
+operator x ∉ a:
+  ~order: order_comparison
+  !member(x, a)
+operator a ⊆ b:
+  ~order: order_comparison
+  subset(a, b)
+operator a ∪ b:
+  ~order: addition
+  union(a, b)
+operator a ∖ b:
+  ~order: addition
+  difference(a, b)
+operator a ∩ b:
+  ~order: multiplication
+  intersection(a, b)
+operator a × b:
+  ~order: multiplication
+  product(a, b)
+
+// P ⇒ Q does not look at Q when P is false
+expr.macro '$p ⇒ $q':
+  ~order: implication
+  '(if $p | $q | #true)'
+
+// ---------------------------------------------------------------------------
+// Conditions: what follows the bar in a set, or the quantifier's symbol
+
+meta:
+  fun name(id): Syntax.unwrap(id)
+
+  fun is_op(t, s):
+    match t
+    | '$(o :: Operator)': to_string(Syntax.unwrap_op(o)) == s
+    | _: #false
+
+  // the names of a left-hand side, or #false if it is not one:
+  // x, or x y z, or (x, y)
+  fun names(lhs :: List):
+    match lhs
+    | ['($(x :: Identifier), $(y :: Identifier), ...)']: [#'tuple, [x, y, ...]]
+    | [(x :: Identifier), ...]: lhs.length() > 0 && [#'each, lhs]
+    | _: #false
+
+  fun split_at_op(terms :: List, s):
+    for values(found = #false) (t in terms, i in 0..):
+      break_when found
+      is_op(t, s) && [terms.take(i), terms.drop(i + 1)]
+
+  // Returns the clauses of a `for`, and the names the conditions introduce.
+  fun conditions(quals :: List, bound :: Set) :: values(List, List):
+    for values(clauses :: List = [], vars :: List = []) (q in quals):
+      def now = bound ++ (for Set (v in vars): name(v))
+      def '$t ...' = q
+      def by_in = split_at_op([t, ...], "∈")
+      def by_sub = split_at_op([t, ...], "⊆")
+      def in_names = by_in && names(by_in[0])
+      def values(more :: List, new :: List):
+        match [in_names, by_sub]
+        | [[#'each, [x, ...]], _] when !(for all (x in [x, ...]): name(x) in now):
+            def [rhs, ...] = by_in[1]
+            for values(cs :: List = [], vs :: List = []) (x in [x, ...]):
+              if name(x) in now || name(x) in (for Set (v in vs): name(v))
+              | values(cs.add('keep_when $x ∈ ($rhs ...)'), vs)
+              | values(cs.add('each $x in ($rhs ...)'), vs.add(x))
+        | [[#'tuple, [x, ...]], _] when !(for all (x in [x, ...]): name(x) in now):
+            def [rhs, ...] = by_in[1]
+            // a name already introduced gets a stand-in, tested for equality
+            def values(pats :: List, tests :: List, vs :: List):
+              for values(pats :: List = [], tests :: List = [], vs :: List = []) (x in [x, ...]):
+                if name(x) in now || name(x) in (for Set (v in vs): name(v))
+                | def tmp = Syntax.make_temp_id(x)
+                  values(pats.add(tmp), tests.add('keep_when $tmp == $x'), vs)
+                | values(pats.add(x), tests, vs.add(x))
+            def [p, ...] = pats
+            values(['each [$p, ...] in ($rhs ...)'] ++ tests, vs)
+        | [_, [[x :: Identifier], [rhs, ...]]] when !(name(x) in now):
+            values(['each $x in 𝒫($rhs ...)'], [x])
+        | _:
+            values(['keep_when $q'], [])
+      values(clauses ++ more, vars ++ new)
+
+  // ($q, ...) alone, or one condition written bare
+  fun qualifiers(terms :: List) :: List:
+    match terms
+    | ['($q, ...)'] when (for any (q in [q, ...]):
+                            def '$t ...' = q
+                            split_at_op([t, ...], "∈") || split_at_op([t, ...], "⊆")):
+        [q, ...]
+    | [t, ...]: ['$t ...']
+
+// ---------------------------------------------------------------------------
+// { head | conditions }, and (x, y)
+
+meta:
+  // head and conditions of `head | q; ...`, or #false
+  fun builder(g0):
+    match g0
+    | '$head ... | $q; ...': [[head, ...], [q, ...]]
+    | _: #false
+
+// Without a bar it is a set by listing its members, as Rhombus has it.
+expr.macro 'braces $(b :: Term)':
+  match b
+  | '{$g0, $q, ...}' when builder(g0):
+      def [[head, ...], [q0, ...]] = builder(g0)
+      def values([clause, ...], _) = conditions([q0, ..., q, ...], Set{})
+      '(for Set:
+          $clause
+          ...
+          $head ...)'
+  | _: 'r.#%braces $b'
+
+expr.macro 'parens $(p :: Term)':
+  match p
+  | '($x, $y, $z, ...)': '[$x, $y, $z, ...]'
+  | _: 'r.#%parens $p'
+
+// ---------------------------------------------------------------------------
+// Quantifiers
+
+expr.macro '∀ $t ...: $(body :: Group)':
+  def values([clause, ...], _) = conditions(qualifiers([t, ...]), Set{})
+  '(for all:
+      $clause
+      ...
+      $body)'
+
+expr.macro '∃ $t ...: $(body :: Group)':
+  def values([clause, ...], _) = conditions(qualifiers([t, ...]), Set{})
+  '(for any:
+      $clause
+      ...
+      $body)'
+
+// claim ∀ x ∈ A: P   checks P at each x, and says at which x it fails
+meta:
+  fun claim_parts(stx, clauses :: List, vars :: List, bound :: Set):
+    match stx
+    | '∀ $t ...: $(body :: Group)':
+        def values(cs, vs) = conditions(qualifiers([t, ...]), bound)
+        claim_parts(body, clauses ++ cs, vars ++ vs,
+                    bound ++ (for Set (v in vs): name(v)))
+    | _: [clauses, vars, stx]
+
+// a value as the book would write it: {(a, b), (b, c)}
+fun written(v) :: String:
+  match v
+  | s :: Set: "{" ++ String.join((for List (x in s): written(x)).sort(), ", ") ++ "}"
+  | [x, ...]: "(" ++ String.join([written(x), ...], ", ") ++ ")"
+  | _: to_string(v)
+
+fun verdict(found):
+  match found
+  | #false: "holds"
+  | [[n, v], ...]:
+      "fails at " ++ String.join([n +& " = " ++ written(v), ...], ", ")
+
+// One check for the whole claim, placed at the claim, with the first place
+// it fails.
+expr.macro 'claim $t ...':
+  def [[clause, ...], [v, ...], body] = claim_parts('$t ...', [], [], Set{})
+  def chk = 'check'.relocate_span([t, ...])
+  def test:
+    '$chk verdict(for any:
+                    $clause
+                    ...
+                    !($body) && [[#' $v, $v], ...]) ~is "holds"'
+  '(block:
+      $test
+      #void)'

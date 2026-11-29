@@ -4,17 +4,16 @@
 // of each proof that is the same for every closure.
 import:
   "../../rhombus-redex/redex.rhm" open
+  "../sets.rhm" open
 
 export:
   Rel
-  elements
+  S
   relations
   identity
   as_term
   as_relation
-  leq
-  converse
-  compose
+  ≤ ∨ ° ⨾
   check_closure_operator
 
 language Rel:
@@ -56,68 +55,54 @@ language Rel:
 
 // ---------------------------------------------------------------------------
 // The algebra, on a three-element set, to check the judgments against. A
-// relation is a set of pairs.
+// relation is a set of pairs. The notation is from ../sets.rhm.
 
-def elements = [#'a, #'b, #'c]
+def S = {#'a, #'b, #'c}
 
-def all_pairs:
-  for List:
-    each x in elements
-    each y in elements
-    [x, y]
-
-fun subsets(xs :: List):
-  match xs
-  | []: [[]]
-  | [x, & rest]:
-      def r = subsets(rest)
-      r ++ (for List (sub in r): [x] ++ sub)
-
-// every relation on the three elements: 512 of them
-def relations :: List = for List (pairs in subsets(all_pairs)): Set(& pairs)
+// every relation on S: 512 of them
+def relations = { R | R ⊆ S × S }
 
 // 1, the identity relation
-def identity = Set(& (for List (s in elements): [s, s]))
+def identity = { (s, s) | s ∈ S }
 
-// a set of pairs as a Redex term, and the pairs a judgment gave as a set
-fun as_term(r :: Set):
-  for PairList (p in r): PairList[p[0], p[1]]
-fun as_relation(results :: List) :: Set:
-  for Set (p in results): PairList.to_list(p)
-
-// R ≤ T
-fun leq(r :: Set, t :: Set): for all (p in r): p in t
+// R ≤ T and R ∨ T, the order and the join, are inclusion and union
+operator R ≤ T:
+  ~order: order_comparison
+  R ⊆ T
+operator R ∨ T:
+  ~order: addition
+  R ∪ T
 
 // R°, the converse
-fun converse(r :: Set) :: Set:
-  for Set (p in r): [p[1], p[0]]
+operator R °:
+  ~stronger_than: ~other
+  { (t, s) | (s, t) ∈ R }
 
-// R;T, the composite: s to u when s is R-related to some t that is T-related to u
-fun compose(r :: Set, t :: Set) :: Set:
-  for Set:
-    each p in r
-    each q in t
-    keep_when p[1] == q[0]
-    [p[0], q[1]]
+// R;T, the composite, written R ⨾ T here: s to u when s is R-related to
+// some t that is T-related to u
+operator R ⨾ T:
+  ~order: multiplication
+  { (s, u) | (s, t) ∈ R, (t, u) ∈ T }
 
-// C1, C2, C3 and what follows from them, for F on every relation.
+// a set of pairs as a Redex term, and the pairs a judgment gave as a set
+fun as_term(R :: Set):
+  for PairList ([s, t] in R): PairList[s, t]
+fun as_relation(results :: List) :: Set:
+  { PairList.to_list(p) | p ∈ results }
+
+// C1, C2, C3 and what follows from them, for a closure on every relation.
 // Returns how many relations have the property.
-fun check_closure_operator(F, has_property) :: Int:
-  def closures = for List (r in relations): F(r)
-  def with_property = for List (t in relations):
-    keep_when has_property(t)
-    t
-  for (r in relations, fr in closures):
-    check has_property(fr) ~is #true                 // C1
-    check leq(r, fr) ~is #true                       // C2
-    check F(fr) ~is fr                               // idempotent
-    check (fr == r) ~is has_property(r)              // fixed points
-    // the adjunction, whose right-to-left half is C3
-    for (t in with_property):
-      check leq(fr, t) ~is leq(r, t)
-  // monotone, over every pair with R ≤ T
-  for (r in relations, fr in closures):
-    for (t in relations, ft in closures):
-      when leq(r, t)
-      | check leq(fr, ft) ~is #true
+fun check_closure_operator(closure, has_property) :: Int:
+  // the closure of each relation, worked out once
+  def closures = for Map (R in relations): values(R, closure(R))
+  fun F(R): closures[R]
+  def with_property = { T | T ∈ relations, has_property(T) }
+  claim ∀ R ∈ relations: has_property(F(R))                     // C1
+  claim ∀ R ∈ relations: R ≤ F(R)                               // C2
+  claim ∀ (R ∈ relations, T ∈ with_property): R ≤ T ⇒ F(R) ≤ T  // C3
+  // and what follows
+  claim ∀ (R ∈ relations, T ∈ with_property): (F(R) ≤ T) == (R ≤ T)   // the adjunction
+  claim ∀ R T ∈ relations: R ≤ T ⇒ F(R) ≤ F(T)                  // monotone
+  claim ∀ R ∈ relations: F(F(R)) == F(R)                        // idempotent
+  claim ∀ R ∈ relations: (F(R) == R) == has_property(R)         // fixed points
   with_property.length()

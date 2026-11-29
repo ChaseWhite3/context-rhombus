@@ -16,6 +16,7 @@
 //   raco test 3-transitive-closure.rhm   the checks
 import:
   "../../rhombus-redex/redex.rhm" open
+  "../sets.rhm" open
   "relations.rhm" open
 
 judgment grows(Rel):
@@ -33,15 +34,15 @@ judgment grows(Rel):
 
 // R₀, R₁, ... up to the first stage that adds nothing. On a finite set there
 // is one, and every later stage equals it, so it is the union of them all.
-fun stages(r :: Set) :: List:
-  def next = as_relation(grows.solve($(as_term(r))))
-  if next == r
-  | [r]
-  | List.cons(r, stages(next))
+fun stages(R :: Set) :: List:
+  def next = as_relation(grows.solve($(as_term(R))))
+  if next == R
+  | [R]
+  | List.cons(R, stages(next))
 
 // R⁺
-fun plus(r :: Set) :: Set:
-  def all = stages(r)
+fun plus(R :: Set) :: Set:
+  def all = stages(R)
   all[all.length() - 1]
 
 // ---------------------------------------------------------------------------
@@ -114,8 +115,8 @@ fun plus(r :: Set) :: Set:
 // point is in Rᵢ₊₁ by both rules, which `grows.by` reports.
 
 module main:
-  def r = Set([#'a, #'b], [#'b, #'c], [#'c, #'a])
-  fun show(t :: Set): surface_string(Rel, as_term(t))
+  def r = {(#'a, #'b), (#'b, #'c), (#'c, #'a)}
+  fun show(T :: Set): surface_string(Rel, as_term(T))
   println("the stages for R = {(a,b),(b,c),(c,a)}:")
   for (stage in stages(r), i in 0 ..):
     println("  R" +& i +& " = " ++ show(stage))
@@ -126,9 +127,9 @@ module test:
   check grows([(a, b), (b, c)], (a, b)) ~is #true
   check grows([(a, b), (b, c)], (a, c)) ~is #true
   check grows([(a, b), (b, c)], (c, a)) ~is #false
-  check plus(Set([#'a, #'b], [#'b, #'c])) ~is Set([#'a, #'b], [#'b, #'c], [#'a, #'c])
+  check plus({(#'a, #'b), (#'b, #'c)}) ~is {(#'a, #'b), (#'b, #'c), (#'a, #'c)}
   // a cycle closes up to everything
-  check plus(Set([#'a, #'b], [#'b, #'c], [#'c, #'a])).length() ~is 9
+  check plus({(#'a, #'b), (#'b, #'c), (#'c, #'a)}) ~is S × S
 
   // J1, J2 and J3 are the rules
   check grows.rules ~is ["old", "compose"]
@@ -141,32 +142,22 @@ module test:
   check grows.derive([(a, b), (b, c)], (a, c))[0].stack_string().split("\n").drop(1) ~is ["  [a, b] ∈ [(a, b), (b, c)]", "  [b, c] ∈ [(a, b), (b, c)]"]
 
   // CHECKS OF THE ALGEBRA, on every relation on {a, b, c}. None is a proof.
-  fun is_transitive(t): leq(compose(t, t), t)
-  def transitive = for List (t in relations):
-    keep_when is_transitive(t)
-    t
-  // the relation holding every pair
-  def everything = for Set:
-    each x in elements
-    each y in elements
-    [x, y]
-  for (r in relations):
-    def all = stages(r)
-    // one stage is Rᵢ ∨ Rᵢ;Rᵢ, and the stages grow
-    for (stage in all, later in all.drop(1)):
-      check later ~is stage ++ compose(stage, stage)
-      check leq(stage, later) ~is #true
-    // on three elements two stages are enough
-    check all.length() <= 3 ~is #true
-    // Definition 2.2.5 read literally: R⁺ is what every transitive relation
-    // containing R has in common
-    def common = for values(common = everything) (t in transitive):
-      if leq(r, t)
-      | for Set (p in common):
-          keep_when p in t
-          p
-      | common
-    check plus(r) ~is common
+  fun is_transitive(T): T ⨾ T ≤ T
+  def transitive = { T | T ∈ relations, is_transitive(T) }
+  // each stage of R with the one after it
+  fun steps(R) :: Set:
+    def all = stages(R)
+    { (all[i], all[i + 1]) | i ∈ 0 .. all.length() - 1 }
+  // one stage is Rᵢ ∨ Rᵢ;Rᵢ, and the stages grow
+  claim ∀ (R ∈ relations, (stage, next) ∈ steps(R)): next == stage ∨ stage ⨾ stage
+  claim ∀ (R ∈ relations, (stage, next) ∈ steps(R)): stage ≤ next
+  // on three elements two stages are enough
+  claim ∀ R ∈ relations: stages(R).length() <= 3
+  // Definition 2.2.5 read literally: R⁺ is what every transitive relation
+  // containing R has in common
+  fun common(R) :: Set:
+    { p | p ∈ S × S, ∀ T ∈ transitive: R ≤ T ⇒ p ∈ T }
+  claim ∀ R ∈ relations: plus(R) == common(R)
   // C1, C2, C3, and the adjunction, monotonicity, idempotence and fixed
   // points that follow. 171 of the 512 relations are transitive.
   check check_closure_operator(plus, is_transitive) ~is 171

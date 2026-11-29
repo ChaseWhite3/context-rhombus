@@ -14,12 +14,8 @@
 //   raco test 1-reflexive-closure.rhm   the checks
 import:
   "../../rhombus-redex/redex.rhm" open
-
-language Rel:
-  ~strict
-  s: variable_not_otherwise_mentioned
-  S: [s, ...]
-  R: [(s, s), ...]
+  "../sets.rhm" open
+  "relations.rhm" open
 
 judgment closure(Rel):
   ~mode: I I O
@@ -117,6 +113,10 @@ judgment closure(Rel):
 // (2-symmetric-closure.rhm), and the transitive closure is the join of a
 // sequence built with composition (3-transitive-closure.rhm).
 
+// R′ by the judgment, on the three-element set of relations.rhm
+fun F(R :: Set) :: Set:
+  as_relation(closure.solve([a, b, c], $(as_term(R))))
+
 module main:
   println("R′ for S = {a,b,c}, R = {(a,b),(b,c)}:")
   def pairs = for List (p in closure.solve([a, b, c], [(a, b), (b, c)])):
@@ -144,61 +144,21 @@ module test:
   // a derivation shows its side premise, with the terms it held of
   check closure.derive([a, b], [(a, b)], (a, b))[0].stack_string() ~is "closure([a, b], [(a, b)], [a, b])  in R  R = [(a, b)], S = [a, b], s_1 = a, s_2 = b\n  [a, b] ∈ [(a, b)]"
 
-  // Against the definition, for every relation on {a, b, c}.
-  def elements = [#'a, #'b, #'c]
-  def all_pairs = for List:
-    each x in elements
-    each y in elements
-    [x, y]
-  fun subsets(xs :: List):
-    match xs
-    | []: [[]]
-    | [x, & rest]:
-        def r = subsets(rest)
-        r ++ (for List (sub in r): [x] ++ sub)
-  // a Rhombus list of pairs as a Redex term
-  fun relation(pairs :: List):
-    for PairList (p in pairs): PairList[p[0], p[1]]
-  def relations = subsets(all_pairs)
+  // Against the definition, for every relation on S = {a, b, c}.
   check relations.length() ~is 512
-  for (pairs in relations):
-    def expected = Set(& pairs, & (for List (s in elements): [s, s]))
-    def found = for Set (p in closure.solve([a, b, c], $(relation(pairs)))):
-      PairList.to_list(p)
-    check found ~is expected
+  claim ∀ R ∈ relations: F(R) == R ∪ { (s, s) | s ∈ S }
 
-  // CHECKS OF THE ALGEBRA, on every relation on {a, b, c}. None is a proof:
-  // the proofs above hold for any S. Here a relation is a set of pairs,
-  // ≤ is inclusion, and F is the judgment.
-  def [every, ...] = for List (pairs in relations): Set(& pairs)
-  fun F(r :: Set) :: Set:
-    for Set (p in closure.solve([a, b, c], $(relation(for List (x in r): x)))):
-      PairList.to_list(p)
-  fun leq(r :: Set, t :: Set): for all (p in r): p in t
-  def identity = Set(& (for List (s in elements): [s, s]))
-  def [closed, ...] = [F(every), ...]
-  def reflexive = for List (t in [every, ...]):
-    keep_when leq(identity, t)
-    t
-  check reflexive.length() ~is 64
-
-  for (r in [every, ...], fr in [closed, ...]):
-    check fr ~is r ++ identity                 // F(R) = R ∨ 1
-    check leq(identity, fr) ~is #true          // reflexive
-    check leq(r, fr) ~is #true                 // extensive
-    check F(fr) ~is fr                         // idempotent
-    check (fr == r) ~is leq(identity, r)       // fixed points: the reflexive relations
-    // the adjunction, which has Least as its right-to-left half
-    for (t in reflexive):
-      check leq(fr, t) ~is leq(r, t)
-  // monotone: over the 19683 pairs with R ≤ T
-  def mutable below = 0
-  for (r in [every, ...], fr in [closed, ...]):
-    for (t in [every, ...], ft in [closed, ...]):
-      when leq(r, t)
-      | below := below + 1
-        check leq(fr, ft) ~is #true
-  check below ~is 19683
+  // CHECKS OF THE ALGEBRA, on every relation on S. None is a proof: the
+  // proofs above hold for any S. Here a relation is a set of pairs, ≤ is
+  // inclusion, ∨ is union, and F is the judgment.
+  fun is_reflexive(T): identity ≤ T
+  claim ∀ R ∈ relations: F(R) == R ∨ identity
+  // Reflexive, Extensive and Least, and the adjunction, monotonicity,
+  // idempotence and fixed points that follow. 64 of the 512 relations are
+  // reflexive.
+  check check_closure_operator(F, is_reflexive) ~is 64
+  // monotonicity had this many pairs to cover
+  check { (R, T) | R T ∈ relations, R ≤ T }.length() ~is 19683
 
   // J1, J2 and J3 are the rules: every derivation ends in one of the two,
   // and a pair in both R and 1 has both.
