@@ -1,0 +1,343 @@
+#lang rhombus
+// The typing judgment as a family of relations indexed by its context,
+//
+//   φ(Γ) = { (t, T) | Γ ⊢ t : T }
+//
+// and what can be done with it: asked, combined, restricted, carried along
+// a change of context, and compared. See README.md for the model and
+// REPORT.md for what is established.
+//
+//   racket example.rhm      the walk through
+//   raco test example.rhm   the checks
+import:
+  "../rhombus-redex/redex.rhm" open
+  "../rhombus-redex/relations.rhm" open
+  "stlc.rhm" open
+
+export:
+  phi
+  reduces
+  rename_in
+  renaming_of
+  weakening_by
+  retyping_of
+  substitution_of
+  names_of
+
+// ---------------------------------------------------------------------------
+// The two relations of the model
+
+// φ: one relation from terms to types for each context
+def phi = DependentRelation.from_judgment(types.handle, ~index: 0, ~source: 1, ~target: 2)
+
+// ⟶: one relation from terms to terms. Homogeneous, so it has closures.
+def reduces = Relation.from_judgment(evaluates.handle)
+
+def g1 = term(Stlc, [x: Nat])
+def g2 = term(Stlc, [x: Nat, y: Bool])
+
+// ---------------------------------------------------------------------------
+// Changes of context. Five different things, each with its own condition.
+
+// the names a context gives types to
+fun names_of(g) :: List:
+  PairList.to_list(term(Stlc, dom($g)))
+
+// Replaces the free name `from` by the name `to` in a term, without
+// capture: a bound `to` in the way is renamed apart first. (Substitution
+// of a variable for a variable; the binding declaration does the renaming.)
+fun rename_in(t, from, to):
+  term(Stlc, subst($from, $to, $t))
+
+// 1. Renaming. f : i → j on names, with a context's bindings carried along:
+//    x:T becomes f(x):T. Valid where f keeps the context's names apart; two
+//    assumptions must not land on one name.
+fun renaming_of(f :: Renaming) :: ContextMap:
+  ContextMap("renaming", #'renaming,
+             fun (g):
+               for PairList (b in PairList.to_list(g)):
+                 PairList[f.of(b[0]), b[1]],
+             fun (t): f.on_term(rename_in, t),
+             fun (T): T,
+             fun (g): f.is_injective_on(names_of(g)))
+
+// 2. Weakening. The context gains an assumption and terms stay as they
+//    are. Valid where the name is new to the context.
+fun weakening_by(x, T) :: ContextMap:
+  ContextMap("weakening", #'weakening,
+             fun (g): term(Stlc, extend($g, $x, $T)),
+             fun (t): t,
+             fun (T): T,
+             fun (g): !(x in names_of(g)))
+
+// 3. Retyping. An assumption's type is changed. Always possible; it is
+//    here to show that not every change of context is respected.
+fun retyping_of(x, T) :: ContextMap:
+  ContextMap("retyping", #'retyping,
+             fun (g):
+               for PairList (b in PairList.to_list(g)):
+                 if b[0] == x | PairList[x, T] | b,
+             fun (t): t,
+             fun (T): T,
+             fun (g): x in names_of(g))
+
+// 4. Substitution. An assumption x:S is discharged by a term s. Valid
+//    where the context has x and s has x's type in what is left. The
+//    change of index goes the other way from weakening.
+fun substitution_of(x, s) :: ContextMap:
+  fun without(g) :: PairList:
+    for PairList (b in PairList.to_list(g)):
+      skip_when b[0] == x
+      b
+  ContextMap("substitution", #'substitution,
+             without,
+             fun (t): term(Stlc, subst($x, $s, $t)),
+             fun (T): T,
+             fun (g):
+               (x in names_of(g))
+                 && phi.at(without(g)).solve(s) == phi.at(g).solve(x))
+
+// 5. Equality up to bound names is none of these: it changes no context,
+//    and a relation over terms respects it by being over terms at all.
+//    `Domain.same` for terms is that equality.
+
+// ---------------------------------------------------------------------------
+// A family indexed by sets of names, after Gavazzo's Example 3
+//
+// There the index is a finite set of variables i, the terms at i are those
+// whose free variables are in i, and a change of index is a function on
+// names f : i → j. Evaluation at i is evaluation between such terms.
+// Typing contexts are a different index: they carry types, and a change
+// of context has to carry the types along.
+
+fun closed_in(i :: List, t) :: Boolean:
+  for all (x in PairList.to_list(term(Stlc, fv($t)))): x in i
+
+def psi:
+  DependentRelation("⟶", Domain("sets of names"),
+                    fun (i):
+                      reduces.restrict("free names in i", fun (t): closed_in(i, t))
+                        .corestrict("free names in i", fun (t): closed_in(i, t)))
+
+fun on_names(f :: Renaming) :: ContextMap:
+  ContextMap("renaming", #'renaming,
+             fun (i): f.on_names(i),
+             fun (t): f.on_term(rename_in, t),
+             fun (t): f.on_term(rename_in, t),
+             fun (i): #true)
+
+// ---------------------------------------------------------------------------
+
+fun show(t) :: String: surface_string(Stlc, t)
+
+module main:
+  def x = term(Stlc, x)
+  def y = term(Stlc, y)
+  def t = term(Stlc, if y then succ x else zero)
+  println("Γ₁ = " ++ show(g1) ++ "    Γ₂ = " ++ show(g2))
+  println("")
+  println("φ(Γ₁) and φ(Γ₂) are different relations:")
+  println("  " ++ show(t) ++ " has, in φ(Γ₁), the types " +& phi.at(g1).solve(t).map(show))
+  println("  " ++ show(t) ++ " has, in φ(Γ₂), the types " +& phi.at(g2).solve(t).map(show))
+  println("")
+  println("why (" ++ show(t) ++ ", Nat) is in φ(Γ₂):")
+  phi.at(g2).explain(t, term(Stlc, Nat))
+  println("")
+  println("renaming x to z, in the context and the term together:")
+  def f = renaming_of(Renaming({ #'x: #'z }))
+  println("  context " ++ show(f.on_index(g2)) ++ ", term " ++ show(f.on_source(t)))
+  println("  still of type " +& phi.at(f.on_index(g2)).solve(f.on_source(t)).map(show))
+  println("")
+  println("without capture: y to x under a binder of x")
+  println("  " ++ show(term(Stlc, λ x: Nat. y)) ++ "  becomes  "
+            ++ show(rename_in(term(Stlc, λ x: Nat. y), #'y, x)))
+  println("")
+  println("φ(Γ₂) on values only, by a coreflexive:")
+  def on_values = phi.at(g2).restrict("is a value", fun (t): redex_match(Stlc, v, t))
+  println("  succ zero: " +& on_values.solve(term(Stlc, succ zero)).map(show)
+            ++ "   succ x: " +& on_values.solve(term(Stlc, succ x)).map(show))
+  println("")
+  println("typing after a step, ⟶;φ(Γ₂): the type a term will have")
+  def after = reduces.compose(phi.at(g2))
+  def redex = term(Stlc, (λ z: Nat. succ z) zero)
+  println("  " ++ show(redex) ++ " ↦ " +& after.solve(redex).map(show))
+  after.explain(redex, term(Stlc, Nat))
+
+module test:
+  def x = term(Stlc, x)
+  def y = term(Stlc, y)
+  def Nat = term(Stlc, Nat)
+  def Bool = term(Stlc, Bool)
+  def t = term(Stlc, if y then succ x else zero)
+
+  // φ(Γ₁) and φ(Γ₂) are distinct relational views
+  check phi.at(g1).name ~is "types([x: Nat])"
+  check phi.at(g2).name ~is "types([x: Nat, y: Bool])"
+  // whether a pair belongs
+  check phi.at(g2).holds(t, Nat) ~is #true
+  check phi.at(g1).holds(t, Nat) ~is #false
+  check phi.at(g2).holds(t, Bool) ~is #false
+  // the types of a term
+  check phi.at(g2).solve(t) ~is [Nat]
+  check phi.at(g1).solve(t) ~is []
+  check phi.at(g1).solve(term(Stlc, λ z: Nat. x)) ~is [term(Stlc, Nat → Nat)]
+  // the evidence: a derivation, with its rules and what its variables stood for
+  def [why :: Derived] = phi.at(g2).derive(t, Nat)
+  check why.derivation.rule ~is "T-If"
+  check why.derivation.premises.map(fun (d :: Derivation): d.rule) ~is ["T-Var", "T-Succ", "T-Zero"]
+  check why.judgment ~is "types"
+  // typing relates terms to types: not composable with itself, no closure
+  check phi.at(g1).is_homogeneous() ~is #false
+  check phi.at(g1).compose(phi.at(g1)) ~throws "ends in Stlc.T"
+  check phi.at(g1).star() ~throws "transitive closure"
+  check reduces.is_homogeneous() ~is #true
+
+  // equality up to bound names is the equality of the domain of terms
+  check phi.at(g1).holds(term(Stlc, λ a: Nat. a), term(Stlc, Nat → Nat)) ~is #true
+  check phi.at(g1).source.same(term(Stlc, λ a: Nat. a), term(Stlc, λ b: Nat. b)) ~is #true
+  check phi.at(g1).source.same(term(Stlc, λ a: Nat. a), term(Stlc, λ b: Nat. x)) ~is #false
+
+  // RENAMING a variable together with its binding
+  def f = renaming_of(Renaming({ #'x: #'z }))
+  check f.kind ~is #'renaming
+  check f.on_index(g2) ~is term(Stlc, [z: Nat, y: Bool])
+  check f.on_source(t) ~is term(Stlc, if y then succ z else zero)
+  check phi.at(f.on_index(g2)).holds(f.on_source(t), Nat) ~is #true
+  // on a list of terms: every pair of φ(Γ₂) is carried to a pair of φ(f Γ₂)
+  def some_terms:
+    [x, y, t, term(Stlc, succ x), term(Stlc, succ y), term(Stlc, λ z: Nat. x),
+     term(Stlc, λ x: Bool. x), term(Stlc, (λ w: Nat. w) x), term(Stlc, if y then y else x)]
+  def typed_pairs:
+    for values(ps :~ List = []) (t in some_terms):
+      ps ++ (for List (T in phi.at(g2).solve(t)): [t, T])
+  check typed_pairs.length() ~is 7
+  check phi.respects(f, g2, typed_pairs) ~is #true
+  // both names at once
+  def swap = renaming_of(Renaming({ #'x: #'y, #'y: #'x }))
+  check swap.on_index(g2) ~is term(Stlc, [y: Nat, x: Bool])
+  check swap.on_source(t) ~is term(Stlc, if x then succ y else zero)
+  check phi.respects(swap, g2, typed_pairs) ~is #true
+  // without capture: a bound name in the way is renamed apart
+  def under = rename_in(term(Stlc, λ x: Nat. y), #'y, x)
+  check alpha_equivalent(Stlc, under, term(Stlc, λ w: Nat. x)) ~is #true
+  check alpha_equivalent(Stlc, under, term(Stlc, λ x: Nat. x)) ~is #false
+  // and a bound name is not renamed
+  check alpha_equivalent(Stlc, rename_in(term(Stlc, λ x: Nat. x), #'x, y), term(Stlc, λ x: Nat. x)) ~is #true
+  // a renaming that puts two assumptions on one name is not a change of
+  // context, and asking about it is an error and not an answer
+  def collapse = renaming_of(Renaming({ #'y: #'x }))
+  check collapse.valid(g2) ~is #false
+  check collapse.valid(g1) ~is #true
+  check phi.respects(collapse, g2, typed_pairs) ~throws "not valid"
+
+  // WEAKENING is another change, with another condition
+  def w = weakening_by(#'z, Bool)
+  check w.kind ~is #'weakening
+  check w.valid(g2) ~is #true
+  check weakening_by(#'x, Bool).valid(g2) ~is #false
+  check phi.respects(w, g2, typed_pairs) ~is #true
+  // φ(Γ₁) ≤ φ(Γ₁, y:Bool) on these terms, as an inclusion of relations
+  def terms = Domain("some terms", some_terms, phi.at(g1).source.same)
+  def on_terms:
+    DependentRelation.from_judgment(types.handle, ~index: 0, ~source: 1, ~target: 2,
+                                    ~source_domain: terms)
+  check on_terms.at(g1).leq(on_terms.at(term(Stlc, extend($g1, y, Bool)))) ~is #true
+  check on_terms.at(g2).leq(on_terms.at(g1)) ~is #false
+  check on_terms.at(g2).counterexample(on_terms.at(g1)) ~is [y, Bool]
+
+  // RETYPING an assumption is a change of context that is not respected
+  def r = retyping_of(#'x, Bool)
+  check phi.respects(r, g2, typed_pairs) ~is #false
+  check phi.failures_of(r, g2, typed_pairs).length() ~is 5
+
+  // SUBSTITUTION discharges an assumption
+  def s = substitution_of(#'x, term(Stlc, succ zero))
+  check s.valid(g2) ~is #true
+  check substitution_of(#'x, term(Stlc, true)).valid(g2) ~is #false     // not of x's type
+  check s.on_index(g2) ~is term(Stlc, [y: Bool])
+  check s.on_source(t) ~is term(Stlc, if y then succ (succ zero) else zero)
+  check phi.respects(s, g2, typed_pairs) ~is #true
+
+  // RESTRICTING by a coreflexive
+  def is_value = fun (t): redex_match(Stlc, v, t)
+  def on_values = phi.at(g2).restrict("is a value", is_value)
+  check on_values.solve(term(Stlc, succ zero)) ~is [Nat]
+  check on_values.solve(term(Stlc, succ x)) ~is []
+  check on_values.derive(term(Stlc, zero), Nat)[0] is_a Through ~is #true
+  // on the target: the terms of type Nat
+  def nats = on_terms.at(g2).corestrict("is Nat", fun (T): T == Nat)
+  check nats.pairs().length() ~is 4
+  // a coreflexive is below the identity; all of it only if every element has the property
+  def id = Relation.identity(terms)
+  check Relation.coreflexive(terms, "is a value", is_value).leq(id) ~is #true
+  check id.leq(Relation.coreflexive(terms, "is a value", is_value)) ~is #false
+  check id.leq(Relation.coreflexive(terms, "is a term", fun (t): redex_match(Stlc, t, t))) ~is #true
+
+  // COMBINING compatible relations
+  // typing after a step: composable, because ⟶ ends where φ(Γ) starts
+  def redex = term(Stlc, (λ z: Nat. succ z) zero)
+  def after = reduces.compose(phi.at(g2))
+  check after.solve(redex) ~is [Nat]
+  // the evidence keeps the term in the middle and both derivations
+  def [via :: Through] = after.derive(redex, Nat)
+  check via.middle ~is term(Stlc, succ zero)
+  check (via.first :~ Derived).derivation.rule ~is "E-AppAbs"
+  check (via.second :~ Derived).derivation.rule ~is "T-Succ"
+  // terms with a type in common: φ;φ°
+  def alike = on_terms.at(g2).compose(on_terms.at(g2).converse())
+  check alike.holds(x, term(Stlc, succ x)) ~is #true
+  check alike.holds(x, y) ~is #false
+  // pointwise: (φ ∧ φ)(Γ) = φ(Γ) ∧ φ(Γ), and reasons from both sides of a join
+  check on_terms.meet(on_terms).at(g2).equals(on_terms.at(g2)) ~is #true
+  check on_terms.join(on_terms).at(g2).derive(x, Nat).length() ~is 2
+  check on_terms.leq_at(on_terms.join(on_terms), [g1, g2]) ~is #true
+
+  // FINITE INCLUSIONS that say something about the calculus. Each is a
+  // check on the closed terms listed, not a proof.
+  def closed_terms:
+    [term(Stlc, zero), term(Stlc, true), term(Stlc, succ zero), term(Stlc, succ true),
+     term(Stlc, if true then zero else succ zero), term(Stlc, if zero then zero else zero),
+     term(Stlc, (λ z: Nat. succ z) zero), term(Stlc, (λ z: Nat. z) true),
+     term(Stlc, succ ((λ z: Nat. z) zero)), term(Stlc, λ z: Bool. z), term(Stlc, true zero)]
+  def closed = Domain("closed terms", closed_terms, phi.at(g1).source.same)
+  def step_c = Relation.from_judgment(evaluates.handle, ~source_domain: closed)
+  def phi_c:
+    DependentRelation.from_judgment(types.handle, ~index: 0, ~source: 1, ~target: 2,
+                                    ~source_domain: closed).at(term(Stlc, []))
+  // preservation: a typed term's type is still its type after a step.
+  // φ ≤ ⟶ → φ, the residual; or, the other way round, ⟶°;φ ≤ φ.
+  check phi_c.pairs().length() ~is 7
+  check (for all (p in phi_c.pairs()):
+           for all (next in step_c.solve(p[0])): phi_c.holds(next, p[1])) ~is #true
+  // uniqueness of types: φ°;φ ≤ Δ
+  def types_of = Domain("types", [Nat, Bool, term(Stlc, Bool → Bool), term(Stlc, Nat → Nat)])
+  def phi_t:
+    DependentRelation.from_judgment(types.handle, ~index: 0, ~source: 1, ~target: 2,
+                                    ~source_domain: closed, ~target_domain: types_of).at(term(Stlc, []))
+  check phi_t.converse().compose(phi_t).leq(Relation.identity(types_of)) ~is #true
+  // progress: a typed term is a value or steps. As coreflexives: typed ≤ value ∨ steps
+  def typed = Relation.coreflexive(closed, "has a type", fun (t): phi_c.solve(t) != [])
+  def value = Relation.coreflexive(closed, "is a value", is_value)
+  def steps = Relation.coreflexive(closed, "steps", fun (t): step_c.solve(t) != [])
+  check typed.leq(value.join(steps)) ~is #true
+  // and the terms without a type show it is not vacuous
+  check Relation.identity(closed).leq(value.join(steps)) ~is #false
+
+  // CLOSURES of the homogeneous relation
+  def program = term(Stlc, succ ((λ z: Nat. succ z) ((λ z: Nat. z) zero)))
+  check reduces.star().solve(program).length() ~is 3
+  check reduces.star().holds(program, term(Stlc, succ (succ zero))) ~is #true
+  check (reduces.star().derive(program, term(Stlc, succ (succ zero)))[0] :~ Path).steps.length() ~is 2
+  check reduces.opt().holds(program, program) ~is #true
+  // types are kept along the whole path: ⟶* then typing gives only Nat
+  check reduces.star().compose(phi.at(term(Stlc, []))).solve(program) ~is [Nat]
+
+  // THE FAMILY INDEXED BY SETS OF NAMES
+  def open_redex = term(Stlc, if true then succ x else zero)
+  check psi.at([#'x]).holds(open_redex, term(Stlc, succ x)) ~is #true
+  check psi.at([]).holds(open_redex, term(Stlc, succ x)) ~is #false      // x is not in the index
+  // it respects a renaming f : {x} → {w}
+  def to_w = on_names(Renaming({ #'x: #'w }))
+  check psi.respects(to_w, [#'x], [[open_redex, term(Stlc, succ x)]]) ~is #true
+  check psi.at([#'w]).holds(to_w.on_source(open_redex), term(Stlc, succ w)) ~is #true
+  check to_w.on_index([#'x]) ~is [#'w]

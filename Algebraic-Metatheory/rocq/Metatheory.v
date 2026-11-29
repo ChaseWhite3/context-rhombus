@@ -1,0 +1,84 @@
+(* The metatheory of the calculus, stated in the algebra of relations.
+
+   Each statement below is a `Definition` of a proposition: what would
+   have to be proved, in the form the algebra gives it. They are stated,
+   not proved; the Rhombus checks in "../example.rhm" test them on finite
+   sets of terms. What is proved here is that the different ways of
+   writing a statement agree, and some facts about particular terms. *)
+From Stdlib Require Import String List.
+Import ListNotations.
+From AM Require Import Relations Stlc Families.
+Open Scope string_scope.
+
+(* ---- the statements ---- *)
+
+(* preservation: a step keeps a term's types.  ⟶° ; φ(Γ) ≤ φ(Γ) *)
+Definition preservation : Prop :=
+  forall Γ, reduces° ;; phi Γ ⊆ phi Γ.
+(* the same with a residual: φ(Γ) ≤ ⟶° → φ(Γ) *)
+Definition preservation_residual : Prop :=
+  forall Γ, phi Γ ⊆ rres (reduces°) (phi Γ).
+
+(* progress: a closed typed term is a value or takes a step, as an
+   inclusion of coreflexives *)
+Definition progress : Prop :=
+  corefl (fun t => exists T, phi [] t T)
+    ⊆ corefl is_v ⊔ corefl (fun t => exists t', reduces t t').
+
+(* uniqueness of types: φ(Γ)° ; φ(Γ) ≤ Δ *)
+Definition unique_types : Prop :=
+  forall Γ, (phi Γ)° ;; phi Γ ⊆ id.
+
+(* weakening, as φ respecting a change of context that leaves terms and
+   types alone *)
+Definition weakening : Prop :=
+  forall x T,
+    respects phi (fun Γ => ~ In x (map fst Γ)) (fun Γ => (x, T) :: Γ) (fun t => t) (fun T => T).
+
+(* types are kept along a whole evaluation: preservation for ⟶* *)
+Definition preservation_star : Prop :=
+  forall Γ, (star reduces)° ;; phi Γ ⊆ phi Γ.
+
+(* ---- what follows in the algebra alone ---- *)
+
+(* the two forms of preservation say the same thing: residuation *)
+Lemma preservation_forms : preservation <-> preservation_residual.
+Proof.
+  unfold preservation, preservation_residual. split; intros H Γ; apply rres_galois; apply H.
+Qed.
+
+(* preservation for one step gives it for any number of steps *)
+Lemma preservation_many : preservation -> preservation_star.
+Proof.
+  intros H Γ t' T [t [Hs Ht]]. unfold conv in Hs.
+  induction Hs; [ exact Ht | ].
+  apply IHHs. apply (H Γ). exists x. split; assumption.
+Qed.
+
+(* ---- facts about particular terms ---- *)
+
+(* φ(Γ₁) and φ(Γ₂) at Γ₁ = x:Nat and Γ₂ = x:Nat, y:Bool *)
+Definition Γ1 : Stlc_Γ := [("x", T_Nat)].
+Definition Γ2 : Stlc_Γ := [("x", T_Nat); ("y", T_Bool)].
+
+Example succ_x_1 : phi Γ1 (t_succ (t_x "x")) T_Nat.
+Proof. apply T_Succ. apply T_Var. simpl. auto. Qed.
+
+Example if_y_2 : phi Γ2 (t_if (t_x "y") (t_succ (t_x "x")) t_zero) T_Nat.
+Proof.
+  apply T_If.
+  - apply T_Var. simpl. auto.
+  - apply T_Succ. apply T_Var. simpl. auto.
+  - apply T_Zero.
+Qed.
+
+(* typing after a step: the pair is in ⟶ ; φ(Γ₂), through succ zero *)
+Example after_step :
+  (reduces ;; phi Γ2) (t_app (t_lam "z" T_Nat (t_succ (t_x "z"))) t_zero) T_Nat.
+Proof.
+  exists (t_succ t_zero). split.
+  - eapply E_AppAbs.
+    + apply v_nv. apply nv_zero.
+    + apply subst_6. apply subst_1.
+  - apply T_Succ. apply T_Zero.
+Qed.

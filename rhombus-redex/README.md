@@ -391,6 +391,37 @@ S-expression, and so does everything in a language written in
 S-expression style. An extended language uses its own productions and its
 parent's.
 
+## Judgments as relations
+
+`j.handle` is a judgment as a value: where the judgment's name is a form
+that takes terms as they are written, a handle takes terms that have been
+computed, so a judgment can be passed to a function.
+
+```
+def h = types.handle
+h.modes                          // [#'I, #'I, #'O]
+h.solve([Γ, t])                  // the outputs of each way it holds
+h.holds([Γ, t, T])
+h.derive([Γ, t, T])              // the derivations that end in T
+```
+
+[relations.rhm](relations.rhm) builds on that. A judgment of two positions
+is a `Relation`, and a judgment with a context is a `DependentRelation`, a
+family of relations with one for each context:
+
+```
+import: "relations.rhm" open
+def phi = DependentRelation.from_judgment(types.handle, ~index: 0, ~source: 1, ~target: 2)
+phi.at(Γ).solve(t)
+phi.at(Γ).derive(t, T)
+reduces.compose(phi.at(Γ)).explain(t, T)     // typing after a step, with the term in between
+```
+
+Relations have meet, join, converse, composition, identity, coreflexives,
+closures and residuals, each keeping the reasons its parts gave. The
+model, a worked example, the laws proved in Rocq, and a report of what is
+established are in [../Algebraic-Metatheory](../Algebraic-Metatheory).
+
 ## Exporting to Rocq
 
 `rocq(Lang)` gives the language, and every judgment and unordered
@@ -627,6 +658,7 @@ Expressions and functions:
 | `test_step(rel, from, to, ...)` | `test-->` |
 | `test_reduces(rel, from, to)` | `test-->>` |
 | `test_equal(expr, expr)`, `test_judgment((j term ...))`, `test_results()` | Redex's test forms |
+| `j.handle` | the judgment as a `JudgmentHandle`; see "Judgments as relations" |
 | `rocq(Lang)`, `rocq(Lang, path)` | the language and its judgments as Rocq definitions; see "Exporting to Rocq" |
 
 ## How it works

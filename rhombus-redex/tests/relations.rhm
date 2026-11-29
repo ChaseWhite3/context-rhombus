@@ -1,0 +1,292 @@
+#lang rhombus
+// Relations as values: the laws on finite relations, and judgments seen as
+// relations and as families of relations.
+import:
+  "../redex.rhm" open
+  "../relations.rhm" open
+
+// ---------------------------------------------------------------------------
+// A small typed language, for the adapter
+
+language Tiny:
+  ~strict
+  t: x
+     zero
+     succ t
+     true
+     if t then t else t
+  T: Nat
+     Bool
+  Γ: [x: T, ...]
+  x: variable_not_otherwise_mentioned
+
+judgment types(Tiny):
+  ~mode: I I O
+  ~contract: Γ t T
+  rule "T-Var":
+    (x: T) ∈ Γ
+    ─────────────────
+    types(Γ, x, T)
+  rule "T-Zero":
+    types(Γ, zero, Nat)
+  rule "T-Succ":
+    types(Γ, t, Nat)
+    ─────────────────
+    types(Γ, succ t, Nat)
+  rule "T-True":
+    types(Γ, true, Bool)
+  rule "T-If":
+    types(Γ, t₁, Bool)
+    types(Γ, t₂, T)
+    types(Γ, t₃, T)
+    ─────────────────
+    types(Γ, if t₁ then t₂ else t₃, T)
+
+judgment steps(Tiny):
+  ~mode: I O
+  ~contract: t t
+  rule "E-IfTrue":
+    steps(if true then t₂ else t₃, t₂)
+  rule "E-If":
+    steps(t₁, t₁′)
+    ─────────────────
+    steps(if t₁ then t₂ else t₃, if t₁′ then t₂ else t₃)
+  rule "E-Succ":
+    steps(t, t′)
+    ─────────────────
+    steps(succ t, succ t′)
+
+// a relation with no end: every term to its successor
+judgment grows(Tiny):
+  ~mode: I O
+  ~contract: t t
+  rule "grow":
+    grows(t, succ t)
+
+// ---------------------------------------------------------------------------
+// Every relation between two small domains
+
+def A = Domain("A", [0, 1])
+def B = Domain("B", [#'a, #'b])
+def C = Domain("C", ["p", "q"])
+def D = Domain("D", [#true, #false])
+
+fun subsets(xs :: List) :: List:
+  match xs
+  | []: [[]]
+  | [x, & rest]:
+      def r = subsets(rest)
+      r ++ (for List (sub in r): [x] ++ sub)
+
+fun relations(from :: Domain, to :: Domain) :: List:
+  def all:
+    for List:
+      each x in from.elements!!
+      each y in to.elements!!
+      [x, y]
+  for List (pairs in subsets(all), k in 0 ..):
+    Relation.from_pairs("r" +& k, from, to, pairs)
+
+def AA = relations(A, A)
+def AB = relations(A, B)
+def BC = relations(B, C)
+def CD = relations(C, D)
+def AC = relations(A, C)
+
+fun every(rs :: List, holds) :: Boolean:
+  for all (r in rs): holds(r)
+fun every2(rs :: List, ss :: List, holds) :: Boolean:
+  for all:
+    each r in rs
+    each s in ss
+    holds(r, s)
+fun every3(rs :: List, ss :: List, ts :: List, holds) :: Boolean:
+  for all:
+    each r in rs
+    each s in ss
+    each t in ts
+    holds(r, s, t)
+
+module test:
+  check AB.length() ~is 16
+
+  // THE LAWS, on every relation between two-element domains. None of this
+  // is a proof: see Algebraic-Metatheory/rocq/Relations.v for those.
+  def idA = Relation.identity(A)
+  def idB = Relation.identity(B)
+
+  // composition is associative, and Δ is its identity on both sides
+  check every3(AB, BC, CD, fun (r, s, t): r.compose(s).compose(t).equals(r.compose(s.compose(t)))) ~is #true
+  check every(AB, fun (r): idA.compose(r).equals(r) && r.compose(idB).equals(r)) ~is #true
+  // composition is monotone in each argument
+  check every3(AB, AB, BC, fun (r, r2, s): !r.leq(r2) || r.compose(s).leq(r2.compose(s))) ~is #true
+  check every3(AB, BC, BC, fun (r, s, s2): !s.leq(s2) || r.compose(s).leq(r.compose(s2))) ~is #true
+  // meet and join are commutative and idempotent, and are the bounds
+  check every2(AB, AB, fun (r, s): r.meet(s).equals(s.meet(r)) && r.join(s).equals(s.join(r))) ~is #true
+  check every(AB, fun (r): r.meet(r).equals(r) && r.join(r).equals(r)) ~is #true
+  check every2(AB, AB, fun (r, s): r.meet(s).leq(r) && r.leq(r.join(s))) ~is #true
+  check every3(AB, AB, AB, fun (r, s, t): (t.leq(r) && t.leq(s)) == t.leq(r.meet(s))) ~is #true
+  check every3(AB, AB, AB, fun (r, s, t): (r.leq(t) && s.leq(t)) == r.join(s).leq(t)) ~is #true
+  // converse is an involution, is monotone, and turns composition round
+  check every(AB, fun (r): r.converse().converse().equals(r)) ~is #true
+  check every2(AB, AB, fun (r, s): r.leq(s) == r.converse().leq(s.converse())) ~is #true
+  check every2(AB, BC, fun (r, s): r.compose(s).converse().equals(s.converse().compose(r.converse()))) ~is #true
+  check every2(AB, AB, fun (r, s): r.meet(s).converse().equals(r.converse().meet(s.converse()))) ~is #true
+  // the modular law: (R;S) ∧ T ≤ (R ∧ T;S°);S
+  check every3(AB, BC, AC,
+               fun (r, s, t):
+                 r.compose(s).meet(t).leq(r.meet(t.compose(s.converse())).compose(s))) ~is #true
+  // residuals: R;X ≤ S exactly when X ≤ R → S, and X;R ≤ S exactly when X ≤ S ← R
+  check every3(AB, AC, BC, fun (r, s, x): r.compose(x).leq(s) == x.leq(r.implies(s))) ~is #true
+  check every3(BC, AC, AB, fun (r, s, x): x.compose(r).leq(s) == x.leq(s.implied_by(r))) ~is #true
+  // so the residual is the greatest such X, not just one of them
+  check every2(AB, AC, fun (r, s): r.compose(r.implies(s)).leq(s)) ~is #true
+  // reflexive closure: extensive, monotone, idempotent, and reflexive
+  check every(AA, fun (r): r.leq(r.opt()) && idA.leq(r.opt()) && r.opt().opt().equals(r.opt())) ~is #true
+  check every2(AA, AA, fun (r, s): !r.leq(s) || r.opt().leq(s.opt())) ~is #true
+  // R* is reflexive, transitive, contains R, and is the least such
+  check every(AA,
+              fun (r):
+                def star = r.star()
+                idA.leq(star) && r.leq(star) && star.compose(star).leq(star)) ~is #true
+  check every2(AA, AA,
+               fun (r, t):
+                 !(idA.leq(t) && r.leq(t) && t.compose(t).leq(t)) || r.star().leq(t)) ~is #true
+  // and unfolds: R* = Δ ∨ R;R*
+  check every(AA, fun (r): r.star().equals(idA.join(r.compose(r.star())))) ~is #true
+  // coreflexives: below Δ, and composing with one restricts
+  def even = Relation.coreflexive(A, "is 0", fun (x): x == 0)
+  check even.leq(idA) ~is #true
+  check idA.leq(even) ~is #false                       // not every element has the property
+  check idA.leq(Relation.coreflexive(A, "is a number", fun (x): x is_a Int)) ~is #true
+  check every(AB, fun (r): (for all (p in r.restrict("is 0", fun (x): x == 0).pairs()): p[0] == 0)) ~is #true
+  check every(AB,
+              fun (r):
+                r.restrict("is 0", fun (x): x == 0).pairs().length()
+                  == (for values(n = 0) (p in r.pairs()): if p[0] == 0 | n + 1 | n)) ~is #true
+
+  // relations that do not fit together are refused, not guessed at
+  check AB[3].compose(AB[5]) ~throws "ends in B"
+  check AB[3].meet(BC[5]) ~throws "is from"
+  check AB[3].opt() ~throws "reflexive closure"
+  check AB[3].star() ~throws "transitive closure"
+
+  // THE REASONS. Operations keep what their parts gave.
+  def r = Relation.from_pairs("r", A, B, [[0, #'a], [0, #'b], [1, #'b]])
+  def s = Relation.from_pairs("s", B, C, [[#'a, "p"], [#'b, "p"]])
+  def u = Relation.from_pairs("u", A, B, [[0, #'a]])
+  // two ways through the middle are two reasons
+  check r.compose(s).derive(0, "p").length() ~is 2
+  check r.compose(s).derive(0, "p")[0] ~is Through(#'a, Listed(0, #'a), Listed(#'a, "p"))
+  check r.compose(s).derive(1, "p") ~is [Through(#'b, Listed(1, #'b), Listed(#'b, "p"))]
+  // a pair in both sides of a join has a reason from each
+  check r.join(u).derive(0, #'a) ~is [OnLeft(Listed(0, #'a)), OnRight(Listed(0, #'a))]
+  check r.meet(u).derive(0, #'a) ~is [Both(Listed(0, #'a), Listed(0, #'a))]
+  check r.converse().derive(#'a, 0) ~is [Backwards(Listed(0, #'a))]
+  check Relation.identity(A).derive(1, 1) ~is [Same(1)]
+  // forgetting the reasons gives the relation
+  check r.compose(s).holds(0, "p") ~is #true
+  check r.compose(s).holds(0, "q") ~is #false
+  check r.compose(s).explain(0, "q") ~prints "not related by (r;s)\n"
+
+  // The reasons are not an allegory in themselves: a law of relations can
+  // fail of them. R ∨ R has the pairs of R and twice its reasons, and R ∧ R
+  // a reason for every two of R's.
+  check r.join(r).equals(r) ~is #true
+  check r.join(r).derive(0, #'a).length() ~is 2
+  def twice = Relation.from_pairs("t", A, C, [[0, "p"]]).join(r.compose(s))
+  check twice.derive(0, "p").length() ~is 3
+  check twice.meet(twice).equals(twice) ~is #true
+  check twice.meet(twice).derive(0, "p").length() ~is 9
+
+  // A JUDGMENT AS A VALUE
+  def h = types.handle
+  check h.name ~is "types"
+  check h.modes ~is [#'I, #'I, #'O]
+  check h.domains() ~is ["Tiny.Γ", "Tiny.t", "Tiny.T"]
+  check h.solve([term(Tiny, [x: Nat]), term(Tiny, succ x)]) ~is [[term(Tiny, Nat)]]
+  check h.holds([term(Tiny, [x: Nat]), term(Tiny, succ x), term(Tiny, Nat)]) ~is #true
+  check h.holds([term(Tiny, [x: Nat]), term(Tiny, succ x), term(Tiny, Bool)]) ~is #false
+  check h.derive([term(Tiny, []), term(Tiny, zero), term(Tiny, Nat)])[0].rule ~is "T-Zero"
+  check h.derive([term(Tiny, []), term(Tiny, zero), term(Tiny, Bool)]) ~is []
+
+  // A JUDGMENT AS A RELATION
+  def step = Relation.from_judgment(steps.handle)
+  def if_true = term(Tiny, if true then zero else succ zero)
+  check step.holds(if_true, term(Tiny, zero)) ~is #true
+  check step.solve(if_true) ~is [term(Tiny, zero)]
+  // its reasons are the judgment's derivations
+  check step.derive(if_true, term(Tiny, zero)).length() ~is 1
+  check (step.derive(if_true, term(Tiny, zero))[0] :~ Derived).derivation.rule ~is "E-IfTrue"
+  check step.is_homogeneous() ~is #true
+  // many steps, with the points passed through
+  def nested = term(Tiny, succ (if (if true then true else true) then zero else zero))
+  check step.star().solve(nested).length() ~is 3
+  check step.star().holds(nested, term(Tiny, succ zero)) ~is #true
+  check (step.star().derive(nested, term(Tiny, succ zero))[0] :~ Path).points.length() ~is 3
+  check step.opt().holds(nested, nested) ~is #true
+  // a term that does not step is related only to itself
+  check step.star().solve(term(Tiny, zero)) ~is [term(Tiny, zero)]
+
+  // a search that is cut short is unknown, not false
+  def grow = Relation.from_judgment(grows.handle)
+  check grow.star(~limit: 4).holds(term(Tiny, zero), term(Tiny, succ (succ zero))) ~is #true
+  check grow.star(~limit: 4).status(term(Tiny, zero), term(Tiny, true)) ~is #'unknown
+  check grow.star(~limit: 4).holds(term(Tiny, zero), term(Tiny, true)) ~throws "unknown"
+  check grow.star(~limit: 4).solve(term(Tiny, zero)) ~throws "unknown"
+  // what cannot be listed is not guessed
+  check step.pairs() ~throws "cannot be listed"
+  check step.converse().solve(term(Tiny, zero)) ~throws "unknown"
+
+  // A JUDGMENT AS A FAMILY OF RELATIONS, one for each context
+  def phi = DependentRelation.from_judgment(types.handle, ~index: 0, ~source: 1, ~target: 2)
+  def g1 = term(Tiny, [x: Nat])
+  def g2 = term(Tiny, [x: Bool])
+  def x = term(Tiny, x)
+  def Nat = term(Tiny, Nat)
+  def Bool = term(Tiny, Bool)
+  check phi.at(g1).holds(x, Nat) ~is #true
+  check phi.at(g2).holds(x, Nat) ~is #false
+  check phi.at(g1).solve(term(Tiny, succ x)) ~is [Nat]
+  check phi.at(g2).solve(term(Tiny, succ x)) ~is []
+  check phi.at(g1).name ~is "types([x: Nat])"
+  check phi.at(g1).is_homogeneous() ~is #false
+  // a typing relation is not composable with itself, and has no closure
+  check phi.at(g1).compose(phi.at(g1)) ~throws "ends in"
+  check phi.star().at(g1) ~throws "transitive closure"
+  // the derivation, with its rules, premises and bindings
+  def why = phi.at(g1).derive(term(Tiny, succ x), Nat)
+  check why.length() ~is 1
+  check (why[0] :~ Derived).derivation.rule ~is "T-Succ"
+  check (why[0] :~ Derived).derivation.premises[0].rule ~is "T-Var"
+  // operations are done at each index
+  def terms = Domain("some terms", [x, term(Tiny, zero), term(Tiny, true), term(Tiny, succ x)])
+  def some = DependentRelation.from_judgment(types.handle, ~index: 0, ~source: 1, ~target: 2,
+                                             ~source_domain: terms)
+  check some.at(g1).pairs().length() ~is 4
+  check some.at(g2).pairs().length() ~is 3
+  check some.meet(some).at(g1).equals(some.at(g1)) ~is #true
+  check some.join(some).at(g2).derive(x, Bool).length() ~is 2
+  check some.leq_at(some.join(some), [g1, g2]) ~is #true
+  // terms of type Nat, by a coreflexive on the target
+  def nats = some.at(g1).corestrict("is Nat", fun (T): T == Nat)
+  check nats.pairs().length() ~is 3
+  // typing then its converse: terms with a type in common
+  def alike = some.at(g1).compose(some.at(g1).converse())
+  check alike.holds(x, term(Tiny, zero)) ~is #true
+  check alike.holds(x, term(Tiny, true)) ~is #false
+  check (alike.derive(x, term(Tiny, zero))[0] :~ Through).middle ~is Nat
+
+  // CHANGES OF INDEX
+  def rename = Renaming({ #'x: #'y })
+  check rename.of(#'x) ~is #'y
+  check rename.of(#'z) ~is #'z
+  check rename.is_injective_on([#'x, #'z]) ~is #true
+  check rename.is_injective_on([#'x, #'y]) ~is #false
+  // all at once: x and y change places
+  check Renaming({ #'x: #'y, #'y: #'x }).on_names([#'x, #'y, #'z]) ~is [#'y, #'x, #'z]
+
+  // TO ROCQ: the same views as definitions over the exported relations
+  check DependentRelation.rocq_definition("phi", types.handle, ~index: 0, ~source: 1, ~target: 2) ~is "Definition phi : DepRel _ _ _ := fun i x y => types i x y."
+  check Relation.rocq_definition("step", steps.handle) ~is "Definition step : Rel _ _ := fun x y => steps x y."
+  check Relation.rocq_definition("back", steps.handle, ~source: 1, ~target: 0) ~is "Definition back : Rel _ _ := fun x y => steps y x."

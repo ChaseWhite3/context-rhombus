@@ -1,0 +1,169 @@
+#lang rhombus
+// The simply typed lambda calculus with Nat and Bool, as the model the
+// relational examples are about. It is TAPL's Chapter 9, written with
+// rhombus-redex as in "../TAPL/9-Simply-Typed-Lambda/stlc.rhm", with
+// numbers added so that two base types can be told apart.
+import:
+  "../rhombus-redex/redex.rhm" open
+
+export:
+  Stlc
+  evaluates
+  types
+  subst
+  fv
+  extend
+  dom
+
+language Stlc:
+  ~strict
+  t: x
+     true
+     false
+     zero
+     succ t
+     if t then t else t
+     t t
+     λ x: T. t
+  v: true
+     false
+     nv
+     λ x: T. t
+  nv: zero
+      succ nv
+  T: Bool
+     Nat
+     T → T
+  Γ: [x: T, ...]
+  xs: [x, ...]
+  x: variable_not_otherwise_mentioned
+  ~binding_forms:
+    λ x: T. t ~refers_to x
+  ~operators:
+    ~right: →
+
+// Γ, x:T
+metafunction extend(Stlc):
+  ~contract: Γ x T -> Γ
+  extend([x₁: T₁, ...], x, T) = [x: T, x₁: T₁, ...]
+
+// dom(Γ)
+metafunction dom(Stlc):
+  ~contract: Γ -> xs
+  dom([x: T, ...]) = [x, ...]
+
+metafunction without(Stlc):
+  ~contract: xs x -> xs
+  without([], x) = []
+  without([x, x₁, ...], x) = without([x₁, ...], x)
+  case:
+    without([x₂, x₁, ...], x) = [x₂, x₃, ...]
+    x₂ ≠ x
+    [x₃, ...] = without([x₁, ...], x)
+
+// FV(t)
+metafunction fv(Stlc):
+  ~contract: t -> xs
+  fv(x) = [x]
+  fv(true) = []
+  fv(false) = []
+  fv(zero) = []
+  fv(succ t) = fv(t)
+  case:
+    fv(t₁ t₂) = [x₁, ..., x₂, ...]
+    [x₁, ...] = fv(t₁)
+    [x₂, ...] = fv(t₂)
+  case:
+    fv(if t₁ then t₂ else t₃) = [x₁, ..., x₂, ..., x₃, ...]
+    [x₁, ...] = fv(t₁)
+    [x₂, ...] = fv(t₂)
+    [x₃, ...] = fv(t₃)
+  fv(λ x: T. t₁) = without(fv(t₁), x)
+
+// [x ↦ s] t
+metafunction subst(Stlc):
+  ~contract: x t t -> t
+  [x ↦ t₁] x = t₁
+  case:
+    [x ↦ t₁] x₁ = x₁
+    x₁ ≠ x
+  [x ↦ t₁] true = true
+  [x ↦ t₁] false = false
+  [x ↦ t₁] zero = zero
+  [x ↦ t₁] (succ t₂) = succ ([x ↦ t₁] t₂)
+  [x ↦ t₁] (if t₂ then t₃ else t₄) = if [x ↦ t₁] t₂ then [x ↦ t₁] t₃ else [x ↦ t₁] t₄
+  [x ↦ t₁] (t₂ t₃) = ([x ↦ t₁] t₂) ([x ↦ t₁] t₃)
+  case:
+    [x ↦ t₁] (λ x₁: T. t₂) = (λ x₁: T. [x ↦ t₁] t₂)
+    x₁ ≠ x
+    x₁ ∉ fv(t₁)
+
+// t ⟶ t′, call by value
+judgment evaluates(Stlc):
+  ~mode: I O
+  ~contract: t t
+  ~notation: t ⟶ t
+  rule "E-App1":
+    t₁ ⟶ t₁′
+    ──────────────────
+    t₁ t₂ ⟶ t₁′ t₂
+  rule "E-App2":
+    t₂ ⟶ t₂′
+    ──────────────────
+    v₁ t₂ ⟶ v₁ t₂′
+  rule "E-AppAbs":
+    ─────────────────────────────────────
+    (λ x: T. t₁₂) v₂ ⟶ [x ↦ v₂] t₁₂
+  rule "E-Succ":
+    t₁ ⟶ t₁′
+    ──────────────────
+    succ t₁ ⟶ succ t₁′
+  rule "E-IfTrue":
+    ───────────────────────────────
+    if true then t₂ else t₃ ⟶ t₂
+  rule "E-IfFalse":
+    ────────────────────────────────
+    if false then t₂ else t₃ ⟶ t₃
+  rule "E-If":
+    t₁ ⟶ t₁′
+    ──────────────────────────────────────────────────
+    if t₁ then t₂ else t₃ ⟶ if t₁′ then t₂ else t₃
+
+// Γ ⊢ t : T
+judgment types(Stlc):
+  ~mode: I I O
+  ~contract: Γ t T
+  ~notation: Γ ⊢ t : T
+  rule "T-Var":
+    (x: T) ∈ Γ
+    ────────────
+    Γ ⊢ x : T
+  rule "T-Abs":
+    x ∉ dom(Γ)
+    extend(Γ, x, T₁) ⊢ t₂ : T₂
+    ───────────────────────────────
+    Γ ⊢ λ x: T₁. t₂ : T₁ → T₂
+  rule "T-App":
+    Γ ⊢ t₁ : T₁₁ → T₁₂
+    Γ ⊢ t₂ : T₁₁
+    ───────────────────
+    Γ ⊢ t₁ t₂ : T₁₂
+  rule "T-True":
+    ─────────────────
+    Γ ⊢ true : Bool
+  rule "T-False":
+    ──────────────────
+    Γ ⊢ false : Bool
+  rule "T-Zero":
+    ─────────────────
+    Γ ⊢ zero : Nat
+  rule "T-Succ":
+    Γ ⊢ t₁ : Nat
+    ─────────────────────
+    Γ ⊢ succ t₁ : Nat
+  rule "T-If":
+    Γ ⊢ t₁ : Bool
+    Γ ⊢ t₂ : T
+    Γ ⊢ t₃ : T
+    ──────────────────────────────────
+    Γ ⊢ if t₁ then t₂ else t₃ : T

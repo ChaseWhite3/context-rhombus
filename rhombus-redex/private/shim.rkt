@@ -34,6 +34,7 @@
          redex-register-rules
          exported-grammar
          exported-rules
+         judgment-contract
          rocq-export
          registered-matchers
          side:∈ side:∉ side:≠ side:=

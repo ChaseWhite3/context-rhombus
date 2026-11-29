@@ -37,7 +37,8 @@
          racket/list
          racket/string)
 
-(provide register-language!
+(provide judgment-contract
+         register-language!
          register-judgment-surface!
          register-clause-surface!
          call-with-renaming
@@ -364,6 +365,11 @@
 ;; patterns (one per position) or #f, and notation is a list of literal
 ;; strings with #f at each position, or #f
 (define judgment-surfaces (make-hasheq))
+
+;; the judgment's contract, one datum for each position, or #f
+(define (judgment-contract name)
+  (define j (hash-ref judgment-surfaces name #f))
+  (and j (cadr j)))
 
 (define (register-judgment-surface! name lang contract [notation #f])
   (hash-set! judgment-surfaces name (list lang contract notation)))

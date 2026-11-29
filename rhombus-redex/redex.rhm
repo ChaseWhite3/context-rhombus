@@ -68,6 +68,7 @@ export:
   judgment_holds
   Derivation
   Attempt
+  JudgmentHandle
   test_reduces
   test_step
   test_equal
@@ -1089,12 +1090,34 @@ meta:
                          fun (): search($(expr_meta.pack_s_exp(['#{redex-search}',
                                                                 ['#{judgment-holds}', q]])))))',
                '$rest ...')
+    | '. handle $rest ...':
+        // The judgment as a value: see `JudgmentHandle`
+        let ids:
+          for List (m in modes, i in 0 ..):
+            skip_when m != #'I
+            Syntax.make_temp_id("input")
+        let [id, ...] = ids
+        let (q, outs) = judgment_query(form, modes, ['$('$')$id', ...], self, ~inputs_only: #true)
+        let tmpl:
+          match outs
+          | [o]: o
+          | ~else: outs
+        let [mode, ...] = (for List (m in modes): if m == #'I | '#'I' | '#'O')
+        values('(JudgmentHandle($(Syntax.make(to_string(form), '#false')), [$mode, ...],
+                                $(expr_meta.pack_s_exp(['#{redex-language-value}', lang])),
+                                fun ($id, ...):
+                                  solutions($(expr_meta.pack_s_exp(['#{judgment-holds}', q, tmpl])),
+                                            $(outs.length())),
+                                fun ($id, ...):
+                                  derivations($(expr_meta.pack_s_exp(['#{build-derivations}', q])),
+                                              $matchers)))',
+               '$rest ...')
     | '. trace ($(arg :: Group), ...) $rest ...':
         let (q, _) = judgment_query(form, modes, [arg, ...], self)
         values('(search($(expr_meta.pack_s_exp(['#{redex-search}', ['#{judgment-holds}', q]]))))',
                '$rest ...')
     | '. $(other :: Identifier) $_ ...':
-        syntax_meta.error("unknown judgment operation; expected `holds`, `solve`, `derive`, `by`, `explain`, `trace`, or `rules`",
+        syntax_meta.error("unknown judgment operation; expected `holds`, `solve`, `derive`, `by`, `explain`, `trace`, `rules`, or `handle`",
                           other)
     | '($(arg :: Group), ...) $rest ...':
         let (q, _) = judgment_query(form, modes, [arg, ...], self)
@@ -1745,6 +1768,60 @@ class Derivation(conclusion,
 
   method print_stack():
     println(stack_string())
+
+// A judgment as a value, from `j.handle`. A judgment's name is otherwise a
+// form that takes terms as they are written; a handle takes terms that
+// have been computed, so a judgment can be passed to a function.
+//
+//   modes     #'I or #'O for each position
+//   solve     given the inputs, in order: the outputs of each way the
+//             judgment holds, each a list
+//   derive    given a term for every position: the derivations of the
+//             judgment with those inputs that end in those outputs
+//   holds     whether there is one
+//   same      whether two terms are the same up to the language's binding
+//   show      a term in the language's notation
+//   domains   what each position holds, by name
+class JudgmentHandle(name :: String, modes :: List, language,
+                     solve_inputs, derive_inputs):
+  method arity() :: Int: modes.length()
+  method inputs(args :: List) :: List:
+    for List (a in args, m in modes):
+      skip_when m != #'I
+      a
+  method outputs(args :: List) :: List:
+    for List (a in args, m in modes):
+      skip_when m == #'I
+      a
+  method same(a, b) :: Boolean:
+    a == b || rdx.#{redex-alpha-equivalent?}(language, a, b)
+  method show(t) :: String: render_term(language, t)
+  // what each position holds, as the contract says it: "Lang.t". Positions
+  // with the same name hold the same terms.
+  method domains() :: List.of(String):
+    let lang :: String:
+      match rdx.#{exported-grammar}(language)
+      | PairList[name, & _]: to_string(name)
+      | ~else: "?"
+    match rdx.#{judgment-contract}(Symbol.from_string(name))
+    | PairList[c, ...]: [lang ++ "." +& to_string(c), ...]
+    | ~else: for List (i in 0 .. arity()): name ++ "." +& i
+  method solve(ins :: List) :: List:
+    let n_out = arity() - inputs(modes).length()
+    for List (r in (solve_inputs(& ins) :~ List)):
+      if n_out == 1 | [r] | r
+  method derive(args :: List) :: List.of(Derivation):
+    unless args.length() == arity()
+    | error(~who: #'derive, name ++ " takes " +& arity() +& " terms")
+    let wanted = outputs(args)
+    for List (d :: Derivation in (derive_inputs(& inputs(args)) :~ List)):
+      let ended = outputs(PairList.to_list(d.conclusion).drop(1))
+      keep_when (for all (w in wanted, e in ended): same(w, e))
+      d
+  method holds(args :: List) :: Boolean:
+    let wanted = outputs(args)
+    for any (outs :: List in solve(inputs(args))):
+      for all (w in wanted, o in outs): same(w, o)
 
 fun pad(s :: String, n :: Int) :: String:
   rdx.#{pad-right}(s, n)

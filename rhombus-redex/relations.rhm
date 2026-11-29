@@ -1,0 +1,637 @@
+#lang rhombus
+// Relations as values, and families of relations indexed by a context.
+//
+// A judgment `Γ ⊢ e : τ` is usually asked one question at a time. Here it
+// is a family of relations, one for each Γ,
+//
+//   φ(Γ) = { (e, τ) | Γ ⊢ e : τ }
+//
+// and the relations have an algebra: inclusion, meet, join, converse,
+// composition, identity, coreflexives, closures and residuals.
+//
+// The layers, each built only on the one before:
+//
+//   JudgmentHandle      a judgment as a value          (redex.rhm)
+//   Relation            a view of one relation: asked, not stored
+//   DependentRelation   a family of views, one for each index
+//   the operations      on views, and pointwise on families
+//   Evidence            what a view answers with: why a pair is related
+//   ContextMap          a change of index, and what it does to terms
+//   the laws            checked on finite relations  (tests/relations.rhm)
+//
+// A view answers questions. It does not hold its pairs, so a relation over
+// all terms is as usable as one over three elements. What needs every pair,
+// such as deciding R ≤ S, needs a domain that can be listed, and says so
+// when it has none. A search that was cut short raises `Unknown`: it is
+// never reported as "does not hold".
+//
+// Two readings of one relation:
+//
+//   extensional       R(x, y) is true or false:              `holds`
+//   proof-relevant    E(x, y) is every reason x R y holds:    `derive`
+//
+// and `holds(x, y)` is `derive(x, y) != []`. The operations are defined on
+// the reasons: a pair is in R ∨ S for a reason on the left or a reason on
+// the right, and both are kept. The laws of an allegory are laws of the
+// extensional reading. See "Algebraic-Metatheory/REPORT.md" for which of
+// them are tested here, which are proved, and which do not hold of the
+// reasons themselves.
+import:
+  "redex.rhm" open
+
+export:
+  Domain
+  Unknown
+  Evidence
+  Listed
+  Derived
+  OnLeft
+  OnRight
+  Both
+  Through
+  Same
+  Satisfies
+  Backwards
+  Path
+  ForEvery
+  Relation
+  DependentRelation
+  ContextMap
+  Renaming
+
+// ---------------------------------------------------------------------------
+// Domains
+
+// What a relation is from and to. Two relations fit together when their
+// domains have the same name. `elements` is every element, when they can be
+// listed; `same` is equality in the domain, which for terms with binding
+// is equality up to bound names.
+class Domain(name :: String, elements :: maybe(List), same):
+  constructor
+  | (name :: String): super(name, #false, fun (a, b): a == b)
+  | (name :: String, elements :: maybe(List)): super(name, elements, fun (a, b): a == b)
+  | (name :: String, elements :: maybe(List), same): super(name, elements, same)
+  method is_finite() :: Boolean: elements != #false
+  method fits(other :: Domain) :: Boolean: name == other.name
+  method member(x, xs :: List) :: Boolean: for any (y in xs): same(x, y)
+  // a list without repeats, by this domain's equality
+  method distinct(xs :: List) :: List:
+    for values(kept :~ List = []) (x in xs):
+      if member(x, kept) | kept | kept.add(x)
+  method listed(who) :: List:
+    elements || error(~who: who, "the domain " ++ name ++ " cannot be listed")
+
+// A question that was not answered: a search stopped at its limit, or
+// would have to go through a domain that cannot be listed. Not "no".
+class Unknown(reason :: String):
+  extends Exn.Fail
+  constructor (reason :: String):
+    super("unknown: " ++ reason, Continuation.Marks.current())(reason)
+
+fun unknown(reason :: String):
+  throw Unknown(reason)
+
+// ---------------------------------------------------------------------------
+// Evidence: a reason a pair is in a relation
+
+class Evidence():
+  nonfinal
+  // the lines that say it, most general first
+  method lines() :: List.of(String): ["?"]
+  method show() :: String: String.join(lines(), "\n")
+
+// an element as it is shown in a reason: a Redex term as a term
+fun written(v) :: String:
+  cond
+  | v is_a PairList || v is_a Symbol: term_string(v)
+  | ~else: to_string(v, ~mode: #'expr)
+
+fun indent(ls :: List) :: List:
+  for List (l in ls): "  " ++ l
+
+// it is one of the pairs the relation was given as
+class Listed(x, y):
+  extends Evidence
+  override method lines(): ["listed: " +& written(x) +& " ↦ " +& written(y)]
+
+// a derivation of the judgment: its rules, premises and bindings
+class Derived(judgment :: String, derivation :: Derivation):
+  extends Evidence
+  override method lines(): derivation.stack_string().split("\n")
+
+// R ∨ S: a reason on one side
+class OnLeft(reason :: Evidence):
+  extends Evidence
+  override method lines(): ["on the left:", & indent(reason.lines())]
+class OnRight(reason :: Evidence):
+  extends Evidence
+  override method lines(): ["on the right:", & indent(reason.lines())]
+
+// R ∧ S: a reason on each side
+class Both(left :: Evidence, right :: Evidence):
+  extends Evidence
+  override method lines(): ["both:", & indent(left.lines()), & indent(right.lines())]
+
+// R;S: the element in the middle, and a reason for each step
+class Through(middle, first :: Evidence, second :: Evidence):
+  extends Evidence
+  override method lines():
+    ["through " +& written(middle) +& ":", & indent(first.lines()), & indent(second.lines())]
+
+// Δ: it is the same element
+class Same(x):
+  extends Evidence
+  override method lines(): ["the same: " +& written(x)]
+
+// a coreflexive: the element has the property
+class Satisfies(property :: String, x):
+  extends Evidence
+  override method lines(): [written(x) +& " satisfies " ++ property]
+
+// R°: a reason the other way round
+class Backwards(reason :: Evidence):
+  extends Evidence
+  override method lines(): ["backwards:", & indent(reason.lines())]
+
+// R*: the points passed through, and the reasons for each step
+class Path(points :: List, steps :: List):
+  extends Evidence
+  override method lines():
+    ["in " +& steps.length() +& " steps: "
+       +& String.join(for List (p in points): written(p), " ↦ "),
+     & (for values(ls :~ List = []) (rs :: List in steps):
+          ls ++ indent((rs[0] :~ Evidence).lines()))]
+
+// a residual: a reason for each case that had to be covered
+class ForEvery(cases :: List):
+  extends Evidence
+  override method lines():
+    ["in each of " +& cases.length() +& " cases:",
+     & (for values(ls :~ List = []) (c :: List in cases):
+          ls ++ indent(["for " +& written(c[0]) +& ":", & indent((c[1] :~ Evidence).lines())]))]
+
+// ---------------------------------------------------------------------------
+// A relation, as a view
+
+// `reasons(x, y)` is every reason x is related to y. `image(x)` is every y
+// that x is related to, and `preimage(y)` every x, where those can be
+// found without listing a domain; #false where they cannot.
+class Relation(name :: String, source :: Domain, target :: Domain,
+               reasons, image, preimage):
+
+  // ---- asking ----
+
+  // every reason x R y
+  method derive(x, y) :: List.of(Evidence): reasons(x, y)
+
+  // whether x R y. Raises `Unknown` if the search could not finish.
+  method holds(x, y) :: Boolean: reasons(x, y) != []
+
+  // #'holds, #'fails or #'unknown
+  method status(x, y) :: Symbol:
+    try:
+      if holds(x, y) | #'holds | #'fails
+      ~catch _ :: Unknown: #'unknown
+
+  // every y with x R y
+  method solve(x) :: List:
+    cond
+    | image: target.distinct(image(x))
+    | target.is_finite():
+        for List (y in target.elements!!):
+          keep_when holds(x, y)
+          y
+    | ~else: unknown("the image of an element under " ++ name ++ " needs " ++ target.name ++ " listed")
+
+  // every x with x R y
+  method sources(y) :: List:
+    cond
+    | preimage: source.distinct(preimage(y))
+    | source.is_finite():
+        for List (x in source.elements!!):
+          keep_when holds(x, y)
+          x
+    | ~else: unknown("what is related to an element by " ++ name ++ " needs " ++ source.name ++ " listed")
+
+  // every pair, where the source can be listed
+  method pairs() :: List:
+    for values(ps :~ List = []) (x in source.listed(#'pairs)):
+      ps ++ (for List (y in solve(x)): [x, y])
+
+  // says why x R y, or that it does not
+  method explain(x, y):
+    let found = derive(x, y)
+    when found == []
+    | println("not related by " ++ name)
+    for (r :: Evidence in found, k in 1 ..):
+      when found.length() > 1
+      | println("reason " +& k +& ":")
+      println(r.show())
+
+  // ---- the operations ----
+
+  method must_fit(other :: Relation, who):
+    unless source.fits(other.source) && target.fits(other.target)
+    | error(~who: who,
+            name ++ " is from " ++ source.name ++ " to " ++ target.name ++ ", but "
+              ++ other.name ++ " is from " ++ other.source.name ++ " to " ++ other.target.name)
+
+  method is_homogeneous() :: Boolean: source.fits(target)
+
+  // R ∧ S: related by both
+  method meet(other :: Relation) :: Relation:
+    must_fit(other, #'meet)
+    Relation("(" ++ name ++ " ∧ " ++ other.name ++ ")", source, target,
+             fun (x, y):
+               for List:
+                 each l in derive(x, y)
+                 each r in other.derive(x, y)
+                 Both(l, r),
+             (image || other.image)
+               && (fun (x):
+                     if image
+                     | (for List (y in solve(x)):
+                          keep_when other.holds(x, y)
+                          y)
+                     | (for List (y in other.solve(x)):
+                          keep_when holds(x, y)
+                          y)),
+             (preimage || other.preimage)
+               && (fun (y):
+                     if preimage
+                     | (for List (x in sources(y)):
+                          keep_when other.holds(x, y)
+                          x)
+                     | (for List (x in other.sources(y)):
+                          keep_when holds(x, y)
+                          x)))
+
+  // R ∨ S: related by either, with the reasons of both kept
+  method join(other :: Relation) :: Relation:
+    must_fit(other, #'join)
+    Relation("(" ++ name ++ " ∨ " ++ other.name ++ ")", source, target,
+             fun (x, y):
+               (for List (r in derive(x, y)): OnLeft(r))
+                 ++ (for List (r in other.derive(x, y)): OnRight(r)),
+             (image && other.image) && (fun (x): solve(x) ++ other.solve(x)),
+             (preimage && other.preimage) && (fun (y): sources(y) ++ other.sources(y)))
+
+  // R°: the same pairs, the other way round
+  method converse() :: Relation:
+    Relation(name ++ "°", target, source,
+             fun (y, x): (for List (r in derive(x, y)): Backwards(r)),
+             preimage && (fun (y): sources(y)),
+             image && (fun (x): solve(x)))
+
+  // R;S: x to z when x R y and y S z for some y. The y is kept.
+  method compose(other :: Relation) :: Relation:
+    unless target.fits(other.source)
+    | error(~who: #'compose,
+            name ++ " ends in " ++ target.name ++ ", but " ++ other.name ++ " starts from "
+              ++ other.source.name)
+    let middle = target
+    // the candidates for the element in the middle
+    fun between(x, z) :: List:
+      cond
+      | image: solve(x)
+      | other.preimage: other.sources(z)
+      | middle.is_finite(): middle.elements!!
+      | ~else:
+          unknown(name ++ ";" ++ other.name ++ " needs the elements between: an image of "
+                    ++ name ++ ", or " ++ middle.name ++ " listed")
+    Relation("(" ++ name ++ ";" ++ other.name ++ ")", source, other.target,
+             fun (x, z):
+               for List:
+                 each y in between(x, z)
+                 each l in derive(x, y)
+                 each r in other.derive(y, z)
+                 Through(y, l, r),
+             ((image || middle.is_finite()) && (other.image || other.target.is_finite()))
+               && (fun (x):
+                     for values(zs :~ List = []) (y in solve(x)):
+                       zs ++ other.solve(y)),
+             ((other.preimage || middle.is_finite()) && (preimage || source.is_finite()))
+               && (fun (z):
+                     for values(xs :~ List = []) (y in other.sources(z)):
+                       xs ++ sources(y)))
+
+  // p;R for the coreflexive of a property: R on the elements that have it
+  method restrict(property :: String, has) :: Relation:
+    coreflexive_of(source, property, has).compose(this)
+
+  // R;q: R into the elements that have a property
+  method corestrict(property :: String, has) :: Relation:
+    compose(coreflexive_of(target, property, has))
+
+  // R ≤ S: every pair of R is a pair of S. Needs the pairs of R.
+  method leq(other :: Relation) :: Boolean:
+    must_fit(other, #'leq)
+    !counterexample(other)
+
+  // a pair of R that is not a pair of S, or #false
+  method counterexample(other :: Relation):
+    must_fit(other, #'counterexample)
+    for any (p :: List in pairs()):
+      !other.holds(p[0], p[1]) && p
+
+  // the same pairs
+  method equals(other :: Relation) :: Boolean:
+    leq(other) && other.leq(this)
+
+  // R? = Δ ∨ R
+  method opt() :: Relation:
+    unless is_homogeneous()
+    | error(~who: #'opt, name ++ " is from " ++ source.name ++ " to " ++ target.name
+                           ++ ": a reflexive closure needs them to be the same")
+    identity_of(source).join(this)
+
+  // R* = μX. Δ ∨ R;X, as far as `limit` steps. A pair is related when
+  // there is a path. Looking for one stops at `limit` steps: if none was
+  // found and some path was cut off there, the answer is `Unknown`.
+  method star(~limit: limit :: Int = 64) :: Relation:
+    unless is_homogeneous()
+    | error(~who: #'star, name ++ " is from " ++ source.name ++ " to " ++ target.name
+                            ++ ": a transitive closure needs them to be the same")
+    let dom = source
+    // paths from x without a repeated point, each as [points, steps];
+    // and whether any was cut off
+    fun paths(x, wanted) :: values(List, Boolean):
+      recur walk(points :~ List = [x], steps :~ List = []) :: values(List, Boolean):
+        let here = points[points.length() - 1]
+        let found :~ List:
+          if !wanted || dom.same(here, wanted) | [[points, steps]] | []
+        if steps.length() >= limit
+        | values(found, solve(here) != [])
+        | for values(all :~ List = found, cut = #false) (next in solve(here)):
+            skip_when dom.member(next, points)
+            let (more, more_cut) = walk(points.add(next), steps.add(derive(here, next)))
+            values(all ++ more, cut || more_cut)
+    Relation(name ++ "*", dom, dom,
+             fun (x, y):
+               let (found :~ List, cut) = paths(x, y)
+               when found == [] && cut
+               | unknown("no path of " ++ name ++ " within " +& limit +& " steps, and some go on")
+               for List (p :: List in found): Path(p[0], p[1]),
+             fun (x):
+               let (found :~ List, cut) = paths(x, #false)
+               when cut
+               | unknown("the paths of " ++ name ++ " go on past " +& limit +& " steps")
+               for List (p :: List in found): (p[0] :~ List)[(p[0] :~ List).length() - 1],
+             #false)
+
+  // R → S, the right residual: the greatest X with R;X ≤ S.
+  // y (R → S) z when every x with x R y has x S z.
+  method implies(other :: Relation) :: Relation:
+    unless source.fits(other.source)
+    | error(~who: #'implies, name ++ " and " ++ other.name ++ " start from different domains")
+    Relation("(" ++ name ++ " → " ++ other.name ++ ")", target, other.target,
+             fun (y, z):
+               let cases:
+                 for List (x in sources(y)):
+                   [x, other.derive(x, z)]
+               if (for all (c :: List in cases): c[1] != [])
+               | [ForEvery(for List (c :: List in cases): [c[0], (c[1] :~ List)[0]])]
+               | [],
+             #false,
+             #false)
+
+  // S ← R, the left residual: the greatest X with X;R ≤ S.
+  // x (S ← R) w when every y with w R y has x S y.
+  method implied_by(other :: Relation) :: Relation:
+    // S ← R = (R° → S°)°
+    other.converse().implies(converse()).converse()
+
+
+// The judgment with some positions fixed, as a relation between two others
+fun judgment_view(judgment :: JudgmentHandle, fixed_at :: List, fixed :: List,
+                  source_at :: Int, target_at :: Int, source_given, target_given) :: Relation:
+  let n = judgment.arity()
+  fun domain(given, at) :: Domain:
+    given || Domain(judgment.domains()[at], #false, fun (a, b): judgment.same(a, b))
+  let source :: Domain = domain(source_given, source_at)
+  let target :: Domain = domain(target_given, target_at)
+  // a term for every position, from those fixed and the two asked about;
+  // #false where one is not known
+  fun args(x, y) :: List:
+    for List (i in 0 .. n):
+      cond
+      | i == source_at: x
+      | i == target_at: y
+      | ~else: fixed[fixed_at.find_index(fun (p): p == i)!!]
+  fun is_input(i): judgment.modes[i] == #'I
+  // the position not known, from the ways the judgment holds of the rest,
+  // where the rest are all its inputs
+  fun found(known_at :: Int, known, unknown_at :: Int):
+    let needed = (for all (i in 0 .. n): !is_input(i) || i != unknown_at)
+    needed
+      && (fun (v):
+            let given = (if known_at == source_at | args(v, #false) | args(#false, v))
+            let want = judgment.outputs(given)
+            let asked = (for values(k = 0) (i in 0 .. unknown_at): if is_input(i) | k | k + 1)
+            for List (outs :: List in judgment.solve(judgment.inputs(given))):
+              keep_when (for all (w in want, o in outs): !w || judgment.same(w, o))
+              outs[asked])
+  let label:
+    if fixed == []
+    | judgment.name
+    | judgment.name ++ "(" ++ String.join(for List (f in fixed): judgment.show(f), ", ") ++ ")"
+  Relation(label, source, target,
+           fun (x, y):
+             for List (d in judgment.derive(args(x, y))): Derived(judgment.name, d),
+           found(source_at, #false, target_at),
+           found(target_at, #false, source_at))
+
+// ---- making a relation ----
+
+// the pairs given, and no others
+fun Relation.from_pairs(name :: String, source :: Domain, target :: Domain, pairs :: List) :: Relation:
+  Relation(name, source, target,
+           fun (x, y):
+             for List (p :: List in pairs):
+               keep_when source.same(p[0], x) && target.same(p[1], y)
+               Listed(x, y),
+           fun (x):
+             for List (p :: List in pairs):
+               keep_when source.same(p[0], x)
+               p[1],
+           fun (y):
+             for List (p :: List in pairs):
+               keep_when target.same(p[1], y)
+               p[0])
+
+// Δ
+fun Relation.identity(domain :: Domain) :: Relation:
+  identity_of(domain)
+fun identity_of(domain :: Domain) :: Relation:
+  Relation("Δ", domain, domain,
+           fun (x, y): if domain.same(x, y) | [Same(x)] | [],
+           fun (x): [x],
+           fun (y): [y])
+
+// { (x, x) | P(x) }, for a property P
+fun Relation.coreflexive(domain :: Domain, property :: String, has) :: Relation:
+  coreflexive_of(domain, property, has)
+fun coreflexive_of(domain :: Domain, property :: String, has) :: Relation:
+  Relation("⟨" ++ property ++ "⟩", domain, domain,
+           fun (x, y): if domain.same(x, y) && has(x) | [Satisfies(property, x)] | [],
+           fun (x): if has(x) | [x] | [],
+           fun (y): if has(y) | [y] | [])
+
+// A judgment of two positions as a relation between them. Positions
+// count from 0.
+fun Relation.from_judgment(judgment :: JudgmentHandle,
+                           ~source: source_at :: Int = 0,
+                           ~target: target_at :: Int = 1,
+                           ~source_domain: source = #false,
+                           ~target_domain: target = #false) :: Relation:
+  unless judgment.arity() == 2
+  | error(~who: #'from_judgment,
+          judgment.name ++ " has " +& judgment.arity() +& " positions; use DependentRelation.from_judgment")
+  judgment_view(judgment, [], [], source_at, target_at, source, target)
+
+// ---------------------------------------------------------------------------
+// A family of relations, one for each index
+
+// φ = (φ(i)) for i in the index domain. `at(i)` is the relation at i. The
+// operations are the operations on relations, done at each index.
+class DependentRelation(name :: String, index :: Domain, view):
+
+  // φ(i)
+  method at(i) :: Relation: view(i)
+
+  method pointwise(label :: String, f) :: DependentRelation:
+    DependentRelation(label, index, fun (i): f(at(i)))
+
+  method with(other :: DependentRelation, label :: String, f) :: DependentRelation:
+    unless index.fits(other.index)
+    | error(~who: #'DependentRelation,
+            name ++ " is indexed by " ++ index.name ++ ", but " ++ other.name ++ " by " ++ other.index.name)
+    DependentRelation(label, index, fun (i): f(at(i), other.at(i)))
+
+  // (φ ∧ ψ)(i) = φ(i) ∧ ψ(i), and so on
+  method meet(other :: DependentRelation) :: DependentRelation:
+    with(other, "(" ++ name ++ " ∧ " ++ other.name ++ ")", fun (r :: Relation, s :: Relation): r.meet(s))
+  method join(other :: DependentRelation) :: DependentRelation:
+    with(other, "(" ++ name ++ " ∨ " ++ other.name ++ ")", fun (r :: Relation, s :: Relation): r.join(s))
+  method compose(other :: DependentRelation) :: DependentRelation:
+    with(other, "(" ++ name ++ ";" ++ other.name ++ ")", fun (r :: Relation, s :: Relation): r.compose(s))
+  method implies(other :: DependentRelation) :: DependentRelation:
+    with(other, "(" ++ name ++ " → " ++ other.name ++ ")", fun (r :: Relation, s :: Relation): r.implies(s))
+  method converse() :: DependentRelation:
+    pointwise(name ++ "°", fun (r :: Relation): r.converse())
+  method opt() :: DependentRelation:
+    pointwise(name ++ "?", fun (r :: Relation): r.opt())
+  method star(~limit: limit :: Int = 64) :: DependentRelation:
+    pointwise(name ++ "*", fun (r :: Relation): r.star(~limit: limit))
+  // the property may depend on the index: has(i, x)
+  method restrict(property :: String, has) :: DependentRelation:
+    DependentRelation("(⟨" ++ property ++ "⟩;" ++ name ++ ")", index,
+                      fun (i): at(i).restrict(property, fun (x): has(i, x)))
+
+  // φ(i) ≤ ψ(i) at each of the indices given
+  method leq_at(other :: DependentRelation, indices :: List) :: Boolean:
+    for all (i in indices): at(i).leq(other.at(i))
+
+  // Whether φ respects a change of index m at i, on the pairs given:
+  // (x, y) ∈ φ(i) implies (m x, m y) ∈ φ(m i). Returns the pairs of φ(i)
+  // for which it fails. It is an error to ask where m is not valid.
+  method failures_of(m :: ContextMap, i, pairs :: List) :: List:
+    unless m.valid(i)
+    | error(~who: #'failures_of, m.name ++ " is not valid at this index")
+    let there = at(m.on_index(i))
+    for List (p :: List in pairs):
+      keep_when at(i).holds(p[0], p[1])
+      skip_when there.holds(m.on_source(p[0]), m.on_target(p[1]))
+      p
+
+  method respects(m :: ContextMap, i, pairs :: List) :: Boolean:
+    failures_of(m, i, pairs) == []
+
+
+// the same relation at every index
+fun DependentRelation.constant(index :: Domain, relation :: Relation) :: DependentRelation:
+  DependentRelation(relation.name, index, fun (i): relation)
+
+// A judgment as a family: one position is the index, and at each index
+// the judgment is a relation between two others. Positions count from 0.
+fun DependentRelation.from_judgment(judgment :: JudgmentHandle,
+                                    ~index: index_at :: Int,
+                                    ~source: source_at :: Int,
+                                    ~target: target_at :: Int,
+                                    ~index_domain: index = #false,
+                                    ~source_domain: source = #false,
+                                    ~target_domain: target = #false) :: DependentRelation:
+  unless judgment.arity() == 3 && Set(index_at, source_at, target_at) == Set(0, 1, 2)
+  | error(~who: #'from_judgment,
+          judgment.name ++ " as a family needs three positions: an index, a source and a target")
+  DependentRelation(judgment.name,
+                    index || Domain(judgment.domains()[index_at], #false,
+                                    fun (a, b): judgment.same(a, b)),
+                    fun (i):
+                      judgment_view(judgment, [index_at], [i], source_at, target_at, source, target))
+
+// ---------------------------------------------------------------------------
+// Changes of index
+
+// A way of going from one index to another, with what it does to the
+// elements related there. The kinds are different things with different
+// conditions, and are kept apart by `kind`:
+//
+//   #'renaming       names are replaced by names, one for one
+//   #'weakening      the context gains an assumption; terms stay as they are
+//   #'substitution   a name is replaced by a term
+//   #'retyping       an assumption's type is changed
+//
+// `valid(i)` says whether the change makes sense at index i: a renaming
+// has to keep the names of i apart, and a weakening has to add a name i
+// does not have.
+class ContextMap(name :: String, kind :: Symbol, on_index, on_source, on_target, valid)
+
+// Names replaced by names. A finite map; a name it does not mention is
+// left alone. This is the change of index of a family indexed by finite
+// sets of names, f : i → j.
+class Renaming(names :: Map):
+  method of(x): names.get(x, x)
+  // the image of a set of names
+  method on_names(xs :: List) :: List:
+    for List (x in xs): of(x)
+  // whether it keeps the names of a set apart
+  method is_injective_on(xs :: List) :: Boolean:
+    let image = on_names(xs)
+    (for Set (y in image): y).length() == image.length()
+  // Applies the renaming to a term, given how to replace one free name by
+  // another in a term without capture: `replace(t, from, to)`. All the
+  // names change at once, so x ↦ y, y ↦ x exchanges them: each goes by
+  // way of a name used nowhere.
+  method on_term(replace, t):
+    let pairs = (for List ((from, to) in names): [from, to])
+    let spare = (for List (p in pairs, k in 0 ..): Symbol.from_string("#rename" +& k))
+    let parked:
+      for values(t = t) (p :: List in pairs, s in spare): replace(t, p[0], s)
+    for values(t = parked) (p :: List in pairs, s in spare): replace(t, s, p[1])
+
+// ---------------------------------------------------------------------------
+// To Rocq
+
+// The same views as definitions over the relations `rocq(Lang)` exports,
+// for "Algebraic-Metatheory/rocq/Relations.v": a judgment of two positions
+// as a `Rel`, and a judgment with an index as a `DepRel`.
+fun Relation.rocq_definition(name :: String, judgment :: JudgmentHandle,
+                             ~source: source_at :: Int = 0,
+                             ~target: target_at :: Int = 1) :: String:
+  let args = (for List (i in 0 .. 2): if i == source_at | "x" | "y")
+  "Definition " ++ name ++ " : Rel _ _ := fun x y => " ++ judgment.name ++ " "
+    ++ String.join(args, " ") ++ "."
+
+fun DependentRelation.rocq_definition(name :: String, judgment :: JudgmentHandle,
+                                      ~index: index_at :: Int,
+                                      ~source: source_at :: Int,
+                                      ~target: target_at :: Int) :: String:
+  let args:
+    for List (i in 0 .. 3):
+      cond
+      | i == index_at: "i"
+      | i == source_at: "x"
+      | ~else: "y"
+  "Definition " ++ name ++ " : DepRel _ _ _ := fun i x y => " ++ judgment.name ++ " "
+    ++ String.join(args, " ") ++ "."
