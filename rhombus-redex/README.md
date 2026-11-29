@@ -500,16 +500,18 @@ axioms.
 
 A type can have several binding forms (`λ` and `let`), a binder can bind
 in more than one part of its form, and the name it binds need not be the
-first. A constructor can hold a list of terms, `(tuple t ...)`: names are
-exchanged in each element, and two lists are related when their elements
-are, in order (`Forall2`). For such a type the export also states and
+first. A constructor can hold a list of terms, `(tuple t ...)`, or a list
+whose elements have a term among their parts, as the labelled fields of a
+record do, `(record (l t) ...)`: names are exchanged in each element, and
+two lists are related when their elements are, in order (`Forall2`), a
+field's label having to be the same on both sides. For such a type the export also states and
 proves `Lang_t_ind'` and `Lang_t_aeq_ind'`, induction principles that give
 a hypothesis for each element of a list, which the ones Rocq derives do
 not; the lemmas are proved with them, and they are there for your own
 proofs. What is left out, with a comment saying so:
 
-- a list of terms inside a form that itself binds, or a list of anything
-  more than terms, such as the labelled fields of a record;
+- a list inside a form that itself binds, such as a `case` with a
+  variable in each branch, or a list of lists;
 - a type whose binding forms bind names of two kinds, as System F's terms
   bind both term and type variables;
 - a `~refers_to` that names more than one binder.

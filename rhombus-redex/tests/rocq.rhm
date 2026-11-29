@@ -107,6 +107,17 @@ language Tup:
   ~binding_forms:
     λ x. t ~refers_to x
 
+// Records: a list of labelled fields.
+language Rec:
+  ~strict
+  t: x
+     λ x. t
+     (record (l t) ...)
+  x: variable_not_otherwise_mentioned
+  l: variable_not_otherwise_mentioned
+  ~binding_forms:
+    λ x. t ~refers_to x
+
 module test:
   def arith = rocq(Arith)
   fun has(text :: String, part :: String): text.contains(part)
@@ -191,3 +202,14 @@ module test:
   check has(tup, "not exported") || has(tup, "«") ~is #false
   // a type without lists uses the induction Rocq derives
   check has(lam, "_ind'") ~is #false
+
+  // a record: each field's term is exchanged and compared, its label kept
+  // and required to be the same
+  def rec = rocq(Rec)
+  check has(rec, "  | t_record : (list (Rec_l * Rec_t)) -> Rec_t") ~is #true
+  check has(rec, "  | t_record p1 => t_record (map (fun e => ((fst e), Rec_t_swap a b (snd e))) p1)") ~is #true
+  check has(rec, "  | t_record p1 => flat_map (fun e => Rec_t_names (snd e)) p1") ~is #true
+  check has(rec, "      Forall2 (fun e f => (fst e) = (fst f) /\\ Rec_t_aeq (snd e) (snd f)) p1 q1 ->\n      Rec_t_aeq (t_record p1) (t_record q1)") ~is #true
+  check has(rec, "  (forall (p1 : list (Rec_l * Rec_t)), Forall (fun e => P (snd e)) p1 -> P (t_record p1)) ->") ~is #true
+  check has(rec, "Lemma Rec_t_aeq_trans") ~is #true
+  check has(rec, "not exported") || has(rec, "«") ~is #false

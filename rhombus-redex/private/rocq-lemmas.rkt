@@ -68,32 +68,59 @@ EOT
   )
 
 (define lemmas-terms #<<EOT
-(* For a constructor that holds a list of terms: the fact about the list
-   from the fact about each of its elements. *)
+(* For a constructor that holds a list: the fact about the list from the
+   fact about each of its elements. An element is a term, or a tuple with
+   terms among its parts. *)
+Ltac «T»_pairs :=
+  repeat match goal with
+         | e : (_ * _)%type |- _ => destruct e
+         end.
 Ltac «T»_list_eq :=
   match goal with
-  | IH : Forall _ _ |- _ => induction IH; simpl; rewrite ?map_app; congruence
+  | IH : Forall _ _ |- _ =>
+      induction IH; «T»_pairs; simpl in *; rewrite ?map_app; simpl;
+      first [ congruence
+            | repeat match goal with
+                     | |- _ :: _ = _ :: _ => f_equal
+                     | |- (_, _) = (_, _) => f_equal
+                     end;
+              solve [ congruence | auto using «SX»_invol, «SX»_comm, «SX»_swap ] ]
   end.
-Ltac «T»_list_fresh :=
+Ltac «T»_list_fresh a b :=
   match goal with
-  | IH : Forall _ ?l |- map _ ?l = ?l =>
-      rewrite Forall_forall in IH;
-      transitivity (map (fun x => x) l); [ | apply map_id ];
-      apply map_ext_in;
-      let x := fresh "x" in
-      let Hx := fresh "Hx" in
-      intros x Hx; apply IH; [ exact Hx | .. ];
-      rewrite ?in_flat_map in *; firstorder
+  | IH : Forall _ ?l, Ha : context [flat_map ?g ?l] |- map ?f ?l = ?l =>
+      apply (redex_map_fresh f g a b);
+      [ eapply Forall_impl; [ | exact IH ];
+        let e := fresh "e" in
+        let He := fresh "He" in
+        let Hae := fresh "Hae" in
+        let Hbe := fresh "Hbe" in
+        intros e He Hae Hbe;
+        first [ exact (He Hae Hbe)
+              | «T»_pairs; simpl in *; rewrite ?in_app_iff in *; simpl in *;
+                repeat match goal with
+                       | |- (_, _) = (_, _) => f_equal
+                       end;
+                solve [ apply «SX»_fresh; intuition congruence
+                      | apply He; intuition congruence
+                      | intuition congruence ] ]
+      | intuition congruence
+      | intuition congruence ]
   end.
 Ltac «T»_lists :=
   match goal with
-  | IH : Forall _ ?l |- Forall2 _ ?l ?l => induction IH; constructor; auto; fail
+  | IH : Forall _ ?l |- Forall2 _ ?l ?l =>
+      induction IH; constructor; solve [ auto | simpl in *; intuition (auto; congruence) ]
+  | IH : Forall2 _ ?l ?m, H2 : Forall2 ?R ?m ?n |- Forall2 ?R ?l ?n =>
+      apply (redex_Forall2_trans R l m); [ | exact H2 ];
+      first [ exact IH
+            | eapply Forall2_impl; [ | exact IH ];
+              simpl; intros; solve [ intuition (eauto; congruence) ] ]
   (* the hypothesis about the two lists themselves is set aside first, so
      that the induction is on the fact about their elements alone *)
-  | IH : Forall2 _ ?l ?m, H2 : Forall2 _ ?m ?n |- Forall2 _ ?l ?n =>
-      exact (redex_Forall2_trans _ l m IH n H2)
   | IH : Forall2 _ ?l ?m, H : Forall2 _ ?l ?m |- Forall2 _ _ _ =>
-      clear H; induction IH; simpl; constructor; auto; fail
+      clear H; induction IH; simpl; constructor;
+      solve [ auto | simpl in *; intuition (auto; congruence) ]
   end.
 
 Lemma «SW»_invol : forall a b u, «SW» a b («SW» a b u) = u.
@@ -107,7 +134,7 @@ Lemma «SW»_fresh : forall a b u,
   ~ In a («NM» u) -> ~ In b («NM» u) -> «SW» a b u = u.
 Proof.
   intros a b u. induction u«TIND»; simpl; intros Ha Hb; rewrite ?in_app_iff in Ha, Hb; simpl in Ha, Hb;
-    f_equal; first [ «T»_list_fresh | apply «SX»_fresh | auto ]; intuition congruence.
+    f_equal; first [ «T»_list_fresh a b | apply «SX»_fresh | auto ]; intuition congruence.
 Qed.
 Lemma «NM»_swap : forall a b u,
   «NM» («SW» a b u) = map («SX» a b) («NM» u).
@@ -223,6 +250,14 @@ EOT
 
 ;; about lists alone, stated once in a file
 (define lemmas-lists #<<EOT
+Lemma redex_map_fresh : forall {A B : Type} (f : A -> A) (g : A -> list B) (a b : B) (l : list A),
+  Forall (fun e => ~ In a (g e) -> ~ In b (g e) -> f e = e) l ->
+  ~ In a (flat_map g l) -> ~ In b (flat_map g l) -> map f l = l.
+Proof.
+  intros A B f g a b l H. induction H; simpl; intros Ha Hb; [ reflexivity | ].
+  rewrite in_app_iff in Ha, Hb. f_equal; intuition.
+Qed.
+
 Lemma redex_Forall2_trans : forall {A : Type} (R : A -> A -> Prop) (l m : list A),
   Forall2 (fun t u => forall v, R u v -> R t v) l m ->
   forall n, Forall2 R m n -> Forall2 R l n.

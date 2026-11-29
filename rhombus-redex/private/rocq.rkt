@@ -37,7 +37,8 @@
 ;; differs only in bound names.
 ;;
 ;; A type can have several binding forms, and a constructor that does not
-;; bind can hold a list of terms; such a type also gets induction
+;; bind can hold a list of terms, or of tuples with a term among their
+;; parts (a record's labelled fields); such a type also gets induction
 ;; principles that reach the elements of its lists.
 ;;
 ;; With them come lemmas, proved: a name outside any given list exists,
@@ -691,7 +692,14 @@
       (match t
         [`(nt ,n) #:when (eq? (main-of n) m) 'rec]
         [`(nt ,n) #:when (eq? n atom) 'name]
-        [`(list (nt ,n)) #:when (eq? (main-of n) m) 'list]
+        ;; a list whose elements are terms, or tuples with a term among their
+        ;; parts: the kind is the list of the parts' kinds
+        [`(list ,e)
+         #:when (mentions-type? e m)
+         (define parts (match e [`(shape ,s) (shape-args s)] [_ (list e)]))
+         (define kinds (map arg-kind parts))
+         (when (ormap pair? kinds) (give-up "~a holds a list of lists" m))
+         kinds]
         [_ (when (or (mentions-type? t m) (mentions-type? t atom))
              (give-up "~a holds names inside a ~a" m (type->string t)))
            'other]))
@@ -703,7 +711,7 @@
               (and form (list (third form) (fourth form) (fifth form))))))
     (for ([c (in-list cases)])
       (match-define (list _ kinds _ binding) c)
-      (when (and binding (memq 'list kinds))
+      (when (and binding (ormap pair? kinds))
         (give-up "a form that binds holds a list of ~a" m))
       (when binding
         (for ([k (in-list kinds)] [i (in-naturals)])
@@ -719,6 +727,55 @@
     (define (app c args) (if (null? args) c (format "~a ~a" c (string-join args " "))))
     (define (papp c args) (if (null? args) c (format "(~a ~a)" c (string-join args " "))))
 
+    ;; ---- the elements of a list ----
+    ;; part i of n of an element e: a tuple (a, b, c) is ((a, b), c)
+    (define (part e i n)
+      (cond [(= n 1) e]
+            [(= i (sub1 n)) (format "(snd ~a)" e)]
+            [else (part (format "(fst ~a)" e) i (sub1 n))]))
+    (define (single? ks) (equal? ks '(rec)))
+    (define (element-swap ks)
+      (if (single? ks)
+          (format "(~a a b)" swap)
+          (format "(fun e => (~a))"
+                  (string-join
+                   (for/list ([k (in-list ks)] [i (in-naturals)])
+                     (define c (part "e" i (length ks)))
+                     (case k
+                       [(rec) (format "~a a b ~a" swap c)]
+                       [(name) (format "~a a b ~a" swap-x c)]
+                       [else c]))
+                   ", "))))
+    (define (element-names ks)
+      (if (single? ks)
+          names
+          (format "(fun e => ~a)"
+                  (string-join
+                   (for/list ([k (in-list ks)] [i (in-naturals)] #:unless (eq? k 'other))
+                     (define c (part "e" i (length ks)))
+                     (if (eq? k 'rec) (format "~a ~a" names c) (format "[~a]" c)))
+                   " ++ "))))
+    ;; the relation between two elements, with `rel` between their terms
+    (define (element-related ks rel)
+      (if (single? ks)
+          rel
+          (format "(fun e f => ~a)"
+                  (string-join
+                   (for/list ([k (in-list ks)] [i (in-naturals)])
+                     (define c (part "e" i (length ks)))
+                     (define d (part "f" i (length ks)))
+                     (if (eq? k 'rec) (format "~a ~a ~a" rel c d) (format "~a = ~a" c d)))
+                   " /\\ "))))
+    ;; what an induction says of each element
+    (define (element-holds ks)
+      (if (single? ks)
+          "P"
+          (format "(fun e => ~a)"
+                  (string-join
+                   (for/list ([k (in-list ks)] [i (in-naturals)] #:when (eq? k 'rec))
+                     (format "P ~a" (part "e" i (length ks))))
+                   " /\\ "))))
+
     (emit "(* Binding in ~a: ~a. *)" m
           (string-join (for/list ([f (in-list forms)])
                          (string-join (map (lambda (x) (format "~a" x)) (second f)) " "))
@@ -730,10 +787,10 @@
       (define ps (vars "p" (length kinds)))
       (emit "  | ~a => ~a" (app ctor ps)
             (app ctor (for/list ([p (in-list ps)] [k (in-list kinds)])
-                        (case k
-                          [(rec) (format "(~a a b ~a)" swap p)]
-                          [(list) (format "(map (~a a b) ~a)" swap p)]
-                          [(name) (format "(~a a b ~a)" swap-x p)]
+                        (cond
+                          [(pair? k) (format "(map ~a ~a)" (element-swap k) p)]
+                          [(eq? k 'rec) (format "(~a a b ~a)" swap p)]
+                          [(eq? k 'name) (format "(~a a b ~a)" swap-x p)]
                           [else p])))))
     (emit "  end.")
     (emit "")
@@ -744,16 +801,16 @@
       (define ps (vars "p" (length kinds)))
       (define parts
         (for/list ([p (in-list ps)] [k (in-list kinds)] #:unless (eq? k 'other))
-          (case k
-            [(rec) (format "~a ~a" names p)]
-            [(list) (format "flat_map ~a ~a" names p)]
+          (cond
+            [(pair? k) (format "flat_map ~a ~a" (element-names k) p)]
+            [(eq? k 'rec) (format "~a ~a" names p)]
             [else (format "[~a]" p)])))
       (emit "  | ~a => ~a" (app ctor ps) (if (null? parts) "[]" (string-join parts " ++ "))))
     (emit "  end.")
     (emit "")
     ;; A type that holds lists of itself needs its own induction principles:
     ;; the ones Rocq derives say nothing about the elements of the lists.
-    (define lists? (for/or ([c (in-list cases)]) (and (memq 'list (second c)) #t)))
+    (define lists? (for/or ([c (in-list cases)]) (ormap pair? (second c))))
     (define t-ind (and lists? (fresh-name (format "~a_ind'" T))))
     (define aeq-ind (and lists? (fresh-name (format "~a_ind'" aeq))))
     (define (hyp-names n) (for/list ([i (in-range 1 (add1 n))]) (format "H~a" i)))
@@ -772,8 +829,11 @@
                                          (format "(~a : ~a)" p t))
                                        " ")))
               (apply string-append
-                     (for/list ([p (in-list ps)] [k (in-list kinds)] #:when (memq k '(rec list)))
-                       (if (eq? k 'rec) (format "P ~a -> " p) (format "Forall P ~a -> " p))))
+                     (for/list ([p (in-list ps)] [k (in-list kinds)]
+                                #:when (or (eq? k 'rec) (pair? k)))
+                       (if (eq? k 'rec)
+                           (format "P ~a -> " p)
+                           (format "Forall ~a ~a -> " (element-holds k) p))))
               (papp ctor ps)))
       (emit "  forall u, P u.")
       (emit "Proof.")
@@ -781,12 +841,13 @@
       (emit "  all: [> ~a ]."
             (string-join
              (for/list ([h (in-list (hyp-names (length cases)))])
-               (format "apply ~a; first [ match goal with |- Forall _ ?l => induction l; constructor; [ apply IH | assumption ] end | apply IH ]" h))
+               (format "apply ~a; first [ match goal with |- Forall _ ?l => induction l; constructor; [ repeat split; apply IH | assumption ] end | apply IH ]" h))
              "\n        | "))
       (emit "Qed.")
       (emit ""))
     (define binder-rules '())
     (define aeq-cases '()) ; for the induction principle: (list binders hyps conclusion)
+    (define list-hyps (make-hash)) ; a hypothesis about a list -> the same with P
     (emit "Inductive ~a : ~a -> ~a -> Prop :=" aeq T T)
     (for ([c (in-list cases)])
       (match-define (list ctor kinds types binding) c)
@@ -795,7 +856,7 @@
       ;; the other side: its own name where the two may differ
       (define qs
         (for/list ([p (in-list ps)] [k (in-list kinds)] [i (in-naturals)])
-          (if (or (memq k '(rec list)) (and binding (= i binder-at)))
+          (if (or (eq? k 'rec) (pair? k) (and binding (= i binder-at)))
               (string-append "q" (substring p 1))
               p)))
       (define (in-scope? i)
@@ -812,9 +873,13 @@
                    (format "~~ In z (~a ~a)" names (papp ctor qs)))
              '())
          (for/list ([p (in-list ps)] [q (in-list qs)] [k (in-list kinds)] [i (in-naturals)]
-                    #:when (memq k '(rec list)))
+                    #:when (or (eq? k 'rec) (pair? k)))
            (cond
-             [(eq? k 'list) (format "Forall2 ~a ~a ~a" aeq p q)]
+             [(pair? k)
+              ;; kept with its form for the induction principle, P for aeq
+              (define h (format "Forall2 ~a ~a ~a" (element-related k aeq) p q))
+              (hash-set! list-hyps h (format "Forall2 ~a ~a ~a" (element-related k "P") p q))
+              h]
              [(in-scope? i)
               (format "~a (~a ~a z ~a) (~a ~a z ~a)" aeq
                       swap (list-ref ps binder-at) p swap (list-ref qs binder-at) q)]
@@ -836,8 +901,7 @@
     (when lists?
       ;; a hypothesis about aeq, with P in its place
       (define (with-P h)
-        (cond [(string-prefix? h (format "Forall2 ~a " aeq))
-               (string-append "Forall2 P " (substring h (+ 9 (string-length aeq))))]
+        (cond [(hash-ref list-hyps h #f)]
               [(string-prefix? h (string-append aeq " "))
                (string-append "P " (substring h (add1 (string-length aeq))))]
               [else #f]))
@@ -857,7 +921,7 @@
       (emit "  all: [> ~a ]."
             (string-join
              (for/list ([h (in-list (hyp-names (length aeq-cases)))])
-               (format "eapply ~a; first [ eassumption | match goal with HF : Forall2 ~a ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]" h aeq))
+               (format "eapply ~a; first [ eassumption | match goal with HF : Forall2 _ ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ repeat match goal with Hc : _ /\\ _ |- _ => destruct Hc end; repeat split; first [ assumption | apply IH; assumption ] | assumption ] end | apply IH; assumption ]" h))
              "\n        | "))
       (emit "Qed.")
       (emit ""))
