@@ -5,6 +5,8 @@
 ;; them, renames `term` (the Rhombus layer defines its own `term`), and
 ;; wraps Redex's contracted functions as plain procedures.
 (require redex/reduction-semantics
+         racket/list
+         racket/string
          racket/pretty
          racket/trace
          racket/port
@@ -18,13 +20,21 @@
          rhombus-escape
          (for-syntax racket-ellipsis
                      in-judgment-space
-                     language-info)
+                     language-info
+                     redex-name
+                     bound-id?)
          redex-define-language-info
          redex-rule-matcher
          matcher-name
          matcher-applies?
          redex-register-judgment
+         redex-register-clauses
          registered-matchers
+         side:∈ side:∉ side:≠ side:=
+         redex-alpha-equivalent?
+         redex-unique-result
+         call-with-renaming
+         term-language
          redex-search
          redex-check/quiet
          redex-surface-language
@@ -61,6 +71,34 @@
   (define (in-judgment-space id)
     (judgment-introducer id 'add)))
 
+;; Names as the book writes them: `t₁` is Redex's `t_1`, `t′` is `t_′`, and
+;; `t₁′` is `t_1′`: a nonterminal, an underscore, then what tells two of
+;; them apart. A name with no subscript or prime is left alone.
+(begin-for-syntax
+  (define subscripts "₀₁₂₃₄₅₆₇₈₉")
+  (define (subscript-digit c)
+    (for/first ([s (in-string subscripts)] [k (in-naturals)] #:when (char=? c s)) k))
+  (define (redex-name str)
+    (define i
+      (for/first ([c (in-string str)] [k (in-naturals)]
+                  #:when (or (char=? c #\′) (subscript-digit c)))
+        k))
+    (string->immutable-string
+     (if (and i (> i 0))
+         (string-append
+          (substring str 0 i) "_"
+          (list->string
+           (for/list ([c (in-string (substring str i))])
+             (define d (subscript-digit c))
+             (if d (integer->char (+ 48 d)) c))))
+         str)))
+  ;; Does the name mean something where it is written: a metafunction, a
+  ;; judgment, or anything else that is bound?
+  (define (bound-id? id)
+    (and (or (identifier-binding id)
+             (identifier-binding (in-judgment-space id)))
+         #t)))
+
 ;; (redex-rule-matcher lang name pattern input-pattern)
 ;;
 ;; What is known about one rule at run time: its name (a string, or #f),
@@ -81,12 +119,66 @@
 (define judgment-registry (make-hasheq))
 
 ;; `contract` is the judgment's `#:contract` patterns, one per position, or
-;; #f; with `lang`, it says how to print each position of a use.
-(define-syntax-rule (redex-register-judgment name lang contract matcher ...)
+;; #f; with `lang`, it says how to print each position of a use. `notation`
+;; is how the judgment is written, `Γ ⊢ t : T`, as a list of literal strings
+;; with #f at each position, or #f for the plain `name(term, ...)`.
+(define-syntax-rule (redex-register-judgment name lang contract notation matcher ...)
   (let ([ms (list matcher ...)])
     (hash-set! judgment-registry (quote name) ms)
-    (register-judgment-surface! (quote name) lang (quote contract))
+    (register-judgment-surface! (quote name) lang (quote contract) (quote notation))
     ms))
+
+;; ---- side premises ----
+;;
+;; `x ∈ Y`, `x ∉ Y`, `a ≠ b` and `a = b` in a rule are premises on these
+;; small judgments, so a derivation shows them, with the terms they held
+;; of. They belong to a language of their own with no grammar, and work on
+;; the terms of any language.
+(define-language side-language)
+
+(define-judgment-form side-language
+  #:mode (side:∈ I O)
+  [-----------------------------------------
+   (side:∈ (any_1 ... any_x any_2 ...) any_x)])
+
+(define-judgment-form side-language
+  #:mode (side:∉ I I)
+  [(side-condition ,(not (member (term any_x) (term any_list))))
+   -----------------------------------------
+   (side:∉ any_list any_x)])
+
+(define-judgment-form side-language
+  #:mode (side:≠ I I)
+  [(side-condition ,(not (equal? (term any_a) (term any_b))))
+   -----------------------------------------
+   (side:≠ any_a any_b)])
+
+;; `any_text` is the right side as it was written, to show beside its value
+(define-judgment-form side-language
+  #:mode (side:= I I O)
+  [-----------------------------------------
+   (side:= any_text any_value any_value)])
+
+;; ---- unordered clauses ----
+;;
+;; In a `~strict` language a metafunction's clauses are the rules of a
+;; judgment, `f:clauses`, and the function's value is what the clauses that
+;; apply agree on. It is an error for them to disagree, or for none to
+;; apply.
+(define-syntax-rule (redex-register-clauses clauses lang name)
+  (register-clause-surface! (quote clauses) lang (quote name)))
+
+(define-syntax-rule (redex-unique-result name lang args results)
+  (unique-result (quote name) lang args results))
+
+(define (unique-result name lang args results)
+  (define distinct (remove-duplicates results (lambda (a b) (alpha-equivalent? lang a b))))
+  (define (show ts) (string-join (map (lambda (t) (render-term lang t)) ts) ", "))
+  (cond
+    [(null? distinct) (error name "no clause applies to ~a" (show args))]
+    [(null? (cdr distinct)) (car distinct)]
+    [else (error name "its clauses overlap and disagree on ~a: ~a" (show args)
+                 (string-join (map (lambda (t) (render-term lang t)) distinct) " and "))]))
 
 ;; (redex-surface-language lang (parent) (operator ...) (nonterminal layout ...) ...)
 ;; or with `()` when there is no parent;
@@ -104,7 +196,12 @@
 ;; keyword-headed production, and its nonterminals. Like a judgment form,
 ;; this is bound to the language's name in a binding space of its own, so
 ;; it travels with the name through `export` and `import`.
-;;   info = ((operator ...) (keyword ...) (nonterminal ...)), all strings
+;;   info = ((operator ...) (keyword ...) (nonterminal ...) (literal ...)
+;;           applies? strict? ((keyword item ...) ...))
+;; Names are strings. applies? says whether two terms side by side are an
+;; application, and strict? whether the language is `~strict`. The last
+;; part is how each keyword's production is written: an item is a literal's
+;; text, or #f where a nonterminal stands.
 (begin-for-syntax
   (define language-introducer
     (make-interned-syntax-introducer 'rhombus-redex/language))
@@ -167,11 +264,16 @@
       (set-node-results! (car open) results)
       (set! open (cdr open)))
     (newline))
-  (define (node->list n)
-    (list (node-name n)
-          (node-call n)
-          (node-results n)
-          (map node->list (reverse (node-children n)))))
+  ;; A metafunction's clause judgment is how it is carried out, not a call
+  ;; anyone wrote: the calls made beneath it are shown in its place.
+  ;; The same goes for a side premise, which makes no calls.
+  (define (clause-judgment? name)
+    (regexp-match? #rx":clauses$|^side:" (symbol->string name)))
+  (define (node->lists n)
+    (define children (append-map node->lists (reverse (node-children n))))
+    (if (clause-judgment? (node-name n))
+        children
+        (list (list (node-name n) (node-call n) (node-results n) children))))
   (define err
     (with-handlers ([exn:fail? exn-message])
       (parameterize ([current-traced-metafunctions 'all]
@@ -183,7 +285,7 @@
                      [current-output-port (open-output-nowhere)])
         (thunk))
       #f))
-  (list (map node->list (reverse roots))
+  (list (append-map node->lists (reverse roots))
         (and err (string->immutable-string err))))
 
 ;; -> (listof (list name-string term)), or '() if the pattern cannot be
@@ -234,6 +336,8 @@
   (syntax-case stx ()
     [(_ ctx (_ g))
      #`(rhombus-expression #,(reattach #'ctx #'g))]))
+
+(define (redex-alpha-equivalent? lang a b) (and (alpha-equivalent? lang a b) #t))
 
 (define (redex-step rel t) (apply-reduction-relation rel t))
 (define (redex-step* rel t) (apply-reduction-relation* rel t))

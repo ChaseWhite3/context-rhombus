@@ -25,6 +25,12 @@ import:
       #{judgment-form->rule-names}
       #{redex-rule-matcher}
       #{redex-register-judgment}
+      #{redex-register-clauses}
+      #{redex-unique-result}
+      #{side:∈}
+      #{side:∉}
+      #{side:≠}
+      #{side:=}
       #{redex-search}
       #{redex-check/quiet}
       #{generate-term}
@@ -70,6 +76,7 @@ export:
   term_string
   surface_string
   find_counterexample
+  alpha_equivalent
   generate_term
   print_surface
   print_term
@@ -99,9 +106,13 @@ meta:
 
   fun alias(id :: Syntax) :: Syntax:
     let replacement = aliases.get(Syntax.unwrap(id), #false)
-    if replacement
-    | Syntax.relocate(replacement, id)
-    | in_space(id)
+    let name = to_string(id)
+    let plain :: String = rdx.#{redex-name}(name)
+    cond
+    | replacement: Syntax.relocate(replacement, id)
+    // `t₁` and `t′` are `t_1` and `t_′`
+    | plain != name: in_space(Syntax.relocate(Syntax.make_id(plain, id), id))
+    | ~else: in_space(id)
 
   // See `in-judgment-space` in "private/shim.rkt"
   fun in_space(id :: Syntax) :: Syntax:
@@ -122,13 +133,24 @@ meta:
   fun is_op(t :: Syntax, name :: String) :: Boolean:
     op_name(t) == name
 
+  // A rule's bar: a line of `-`, or of the box-drawing `─`
   fun is_dashes(t :: Syntax) :: Boolean:
     let n = op_name(t)
-    n && (n!!.length() >= 3) && (n!!.replace("-", "", ~all: #true) == "")
+    n && (n!!.length() >= 3)
+      && (n!!.replace("-", "", ~all: #true) == "" || n!!.replace("─", "", ~all: #true) == "")
 
+  // The terms of a group. A name directly followed by primes, `t₁′`, is one
+  // name: Rhombus reads the prime as an operator of its own.
   fun group_terms(g :: Syntax) :: List:
     match g
-    | '$t ...': [t, ...]
+    | '$t ...': merge_primes([t, ...])
+
+  fun merge_primes(ts :: List) :: List:
+    match ts
+    | [(id :: Syntax), (p :: Syntax), & rest] when (id is_a Identifier) && is_op(p, "′") && touches(id, p):
+        merge_primes([Syntax.relocate(Syntax.make_id(to_string(id) ++ "′", id), p), & rest])
+    | [t, & rest]: List.cons(t, merge_primes(rest))
+    | []: []
 
   // `~refers_to` ==> `#:refers-to`
   fun conv_keyword(k :: Syntax) :: Syntax:
@@ -218,24 +240,89 @@ meta:
 
   // ops: operator name -> [level, associativity]; a lower level binds tighter
   // keywords: identifiers that begin a production, such as `if0` or `fun`
-  class LangInfo(ops :: Map, keywords :: Set, nts :: Set)
+  // literals: every other name and operator a production uses
+  // applies: a production of two nonterminals side by side, `t t`, makes
+  //          juxtaposition application, grouping to the left
+  // strict:  the language is for proofs. Names in rules are checked, and
+  //          a metafunction's clauses are unordered.
+  // forms:   keyword -> the rest of its production, as the literal texts
+  //          with #false where a nonterminal stands. `if t then t else t`
+  //          is `[#false, "then", #false, "else", #false]`.
+  class LangInfo(ops :: Map, keywords :: Set, nts :: Set, literals :: Set, applies :: Boolean,
+                 strict :: Boolean, forms :: Map)
 
   // The language whose notation is being converted, set by each form
   def mutable current_info :: maybe(LangInfo) = #false
 
+  // Whether names are being checked: in the rules of a reduction, a
+  // metafunction or a judgment over a `~strict` language, a name has to be a
+  // metavariable, a literal of the grammar, or something bound. `defining` holds the names the
+  // form itself is defining.
+  def mutable checking :: Boolean = #false
+  def mutable defining :: List = []
+
   fun info_of(lang :: Syntax) :: maybe(LangInfo):
     match rdx.#{language-info}(lang)
-    | PairList[PairList[PairList[name, level, assoc], ...], PairList[kw, ...], PairList[nt, ...]]:
-        LangInfo(Map{name: [level, assoc], ...}, Set{kw, ...}, Set{nt, ...})
+    | PairList[PairList[PairList[name, level, assoc], ...], PairList[kw, ...], PairList[nt, ...],
+               PairList[lit, ...], applies, strict, PairList[PairList[form, item, ...], ...]]:
+        LangInfo(Map{name: [level, assoc], ...}, Set{kw, ...}, Set{nt, ...}, Set{lit, ...}, applies,
+                 strict, Map{form: [item, ...], ...})
     | ~else: #false
 
-  fun use_language(lang :: maybe(Syntax)):
+  // The metafunction being defined, when its clauses are a judgment (below)
+  def mutable strict_defining :: maybe(String) = #false
+
+  fun use_language(lang :: maybe(Syntax), ~check: check :: Boolean = #false, ~defining: names :: List = []):
     current_info := lang && info_of(lang!!)
+    checking := check
+    defining := names
+    strict_defining := #false
+
+  fun prefix_of(name :: String) :: String:
+    (name.split("_") ++ [""])[0]
+
+  // Redex reads a name it does not know as a symbol standing for itself,
+  // which turns a misspelt metavariable into a rule that means something
+  // else. So such a name is refused.
+  fun check_name(t :: Syntax, name :: String):
+    let info = current_info
+    when checking && info && info!!.strict
+    | let prefix = prefix_of(name)
+      let ok:
+        name == "_" || name == "..." || name == "′"
+          || name == "->"                      // the arrow of a `~contract`
+          || (prefix in info!!.nts)
+          || (name in info!!.literals)
+          || info!!.ops.has_key(name)
+          || (name in builtin_patterns) || (prefix in builtin_patterns)
+          || (name in defining)
+          || rdx.#{bound-id?}(Syntax.make_id(name, t))
+      unless ok
+      | syntax_meta.error("`" ++ name ++ "` is not a metavariable of the language (it has no nonterminal `"
+                            ++ prefix ++ "`), nor a literal of its grammar, a metafunction or a judgment",
+                          t)
+
+  // A name that cannot be the function of an application: a keyword or
+  // literal of the grammar, or something bound
+  fun is_fixed_head(t :: Syntax) :: Boolean:
+    let info = current_info
+    match t
+    | '$(id :: Identifier)':
+        let name :: String = rdx.#{redex-name}(to_string(id))
+        (info && ((name in info!!.keywords) || (name in info!!.literals))) || (name in defining)
+          || rdx.#{bound-id?}(id) || aliases.has_key(Syntax.unwrap(id))
+    | '$(_ :: Operator)': #true
+    | ~else: #false
+
+  // `f x y` as `((f x) y)`
+  fun apply_left(items :: List):
+    for values(acc = items[0]) (x in items.drop(1)):
+      [acc, x]
 
   fun token_name(t :: Syntax) :: maybe(String):
     match t
     | '$(o :: Operator)': to_string(Syntax.unwrap_op(o))
-    | '$(id :: Identifier)': to_string(id)
+    | '$(id :: Identifier)': rdx.#{redex-name}(to_string(id))
     | ~else: #false
 
   // `[level, associativity]` if `t` is one of the language's operators
@@ -252,12 +339,21 @@ meta:
 
   // The items of a group, as for `conv_terms`, but with the language's
   // infix operators grouped by precedence
-  fun structure(ts :: List, tmpl :: Boolean, where_stx :: Syntax) :: List:
+  fun structure(ts0 :: List, tmpl :: Boolean, where_stx :: Syntax) :: List:
+    let ts = keyword_form_parts(ts0, where_stx)
     let first_op:
       for any (t :~ Syntax in ts):
         declared_op(t) && t
     cond
-    | !first_op: conv_terms(ts, tmpl)
+    | !first_op:
+        let items = conv_terms(ts, tmpl)
+        let info = current_info
+        // juxtaposition is application, where the grammar has `t t`
+        if info && info!!.applies && items.length() > 2 && !is_fixed_head(ts[0])
+             // an operator among them is punctuation, as the `.` of `λ x: T. t` is
+             && !(for any (t :~ Syntax in ts): (op_name(t) && #true) || is_keyword(t))
+        | apply_left(items)
+        | items
     // `(+ a b)`: an operator in front is S-expression style
     | declared_op(ts[0]): conv_terms(ts, tmpl)
     | is_keyword_head(ts):
@@ -301,20 +397,75 @@ meta:
         // the outermost operator's list is the group
         done[0]
 
-  fun conv_term(t :: Syntax, tmpl :: Boolean):
+  // `head` is true for the name in a call such as `f(a, b)`, which is not
+  // checked: it need not be defined yet
+  // A keyword form written the way its production is, `if t then t else t`
+  // or `λ x: T. t`, takes a whole term in each part: `if f x then y else z`.
+  // Each part of more than one item is put in parentheses, after which the
+  // form reads as before (the grouping is done with braces, which do not
+  // make a list). A part runs to the first place its closing literal
+  // appears, so a form nested in a part that is not the last needs
+  // parentheses of its own.
+  fun keyword_form_parts(ts :: List, where_stx :: Syntax) :: List:
+    let info = current_info
+    let name = info && ts != [] && token_name(ts[0])
+    let items = name && is_keyword_head(ts) && info!!.forms.get(name!!, #false)
+    if !items
+    | ts
+    | let all_toks = tokens_of(ts.drop(1))
+      // a trailing `~refers_to x`, in a binding form, is not part of the form
+      let cut:
+        for any (t in all_toks, i in 0 ..):
+          t && is_keyword(t) && i
+      let toks = if cut | all_toks.take(cut) | all_toks
+      let after :~ List = if cut | all_toks.drop(cut) | []
+      let slots = fill(items, toks, #false)
+      if !slots || (for all (slot :~ List in (slots :~ List)): slot.length() == 1)
+      | ts
+      | let (out0 :~ List, _, _):
+          for values(out :~ List = [ts[0]], rest :~ List = toks, slots :~ List = slots) (item in (items :~ List)):
+            cond
+            | item: values(out.add(rest[0]), rest.drop(1), slots)
+            | ~else:
+                let slot :~ List = slots[0]
+                let part:
+                  if slot.length() == 1 && slot[0]
+                  | slot[0]
+                  | '{$(regroup(slot, where_stx))}'
+                values(out.add(part), rest.drop(slot.length()), slots.drop(1))
+        let out = out0 ++ after
+        group_terms(regroup(out, where_stx))
+
+  fun conv_term(t :: Syntax, tmpl :: Boolean, ~head: head :: Boolean = #false):
     match tag(t)
     | #'parens:
         match groups_of(t)
-        | [g]: structure(group_terms(g), tmpl, t)
+        | [g]:
+            let ts = group_terms(g)
+            // parentheses around a substitution only group it: `([x ↦ s] t)`
+            // is the substitution, not a list holding it
+            if ts.length() > 1 && is_substitution(ts[0])
+            | structure(ts, tmpl, t)[0]
+            | structure(ts, tmpl, t)
         | groups: per_group(groups, tmpl)
     | #'brackets:
         per_group(groups_of(t), tmpl)
+    // braces only group: `{a b}` is the term `a b` is, where `(a)` is a
+    // list of one element
+    | #'braces:
+        match groups_of(t)
+        | [g]: conv_one(g, tmpl)
+        | ~else: syntax_meta.error("expected one term in the braces", t)
     | #false:
         match t
-        | '$(id :: Identifier)': alias(id)
+        | '$(id :: Identifier)':
+            unless head || aliases.has_key(Syntax.unwrap(id))
+            | check_name(id, rdx.#{redex-name}(to_string(id)))
+            alias(id)
         | '$(k :: Keyword)': conv_keyword(k)
         | '$(o :: Operator)':
             let name = to_string(Syntax.unwrap_op(o))
+            check_name(o, name)
             if name == "..."
             | Syntax.relocate(rdx.#{racket-ellipsis}, o)
             | in_space(Syntax.relocate(Syntax.make_id(name, o), o))
@@ -357,8 +508,28 @@ meta:
             | []: syntax_meta.error("expected an expression after `$`", t)
             | [e, & more]:
                 postfix(['unquote', esc(e)], e, more, tmpl)
+        // `[x ↦ s] t`: substitution
+        | is_substitution(t) && rest != []:
+            let [g] = groups_of(t)
+            let (x, replacement) = split_at(g, "↦")
+            let own = Syntax.make_id("subst", t)
+            let body = one_of(rest, tmpl, t)
+            // the model's own `subst(x, s, t)` if it has one, or else Redex's
+            if ("subst" in defining) || rdx.#{bound-id?}(own)
+            | [[in_space(own), one_of(x, tmpl, g), one_of(replacement, tmpl, g), body]]
+            | [['substitute', body, one_of(x, tmpl, g), one_of(replacement, tmpl, g)]]
         | ~else:
-            postfix(conv_term(t, tmpl), t, rest, tmpl)
+            let called:
+              match rest
+              | [b :: Syntax, & _]: tag(b) == #'parens && touches(t, b)
+              | ~else: #false
+            postfix(conv_term(t, tmpl, ~head: called), t, rest, tmpl)
+
+  fun is_substitution(t :: Syntax) :: Boolean:
+    tag(t) == #'brackets
+      && (match groups_of(t)
+          | [g :: Syntax]: (for any (x :~ Syntax in group_terms(g)): is_op(x, "↦"))
+          | ~else: #false)
 
   // A sequence of terms as one term: a lone item is itself, and several
   // items form a list
@@ -469,11 +640,71 @@ meta:
               let (layout, rest) = lay_postfix(lay_term(t), t, rest)
               loop(rest, parts.add(lay_item(" ", "item", layout)))
 
+  // In a keyword form written the way the book writes it, the literals
+  // between the parts mark where each ends, so a part needs parentheses
+  // less often than an item of an ordinary group: the last part never, and
+  // an earlier one only if it is itself a group. The parts are the
+  // nonterminals of the production, in order.
+  fun mark_parts(layout, nts :: Set):
+    let mutable left = count_parts(layout, nts)
+    fun is_part(l) :: Boolean:
+      match l
+      | [k :: Syntax, d :: Syntax]:
+          Syntax.unwrap(k) == #'A
+            && (match d
+                | '$(id :: Identifier)': prefix_of(to_string(id)) in nts
+                | ~else: #false)
+      | ~else: #false
+    fun is_dot(l) :: Boolean:
+      match l
+      | [k :: Syntax, d :: Syntax]: Syntax.unwrap(k) == #'A && to_string(d) == "."
+      | ~else: #false
+    fun mark(l):
+      match l
+      | [k :: Syntax, pre, context, inner] when Syntax.unwrap(k) == #'I:
+          cond
+          | is_part(inner):
+              left := left - 1
+              [k, pre, lay_sym(if left == 0 | "last" | "part"), inner]
+          // the dot of `λ x: T. t` sits against what it follows
+          | is_dot(inner): [k, Syntax.make(""), context, inner]
+          | ~else: [k, pre, context, mark(inner)]
+      | [k :: Syntax, kind, & parts] when Syntax.unwrap(k) == #'L:
+          [k, kind, & (for List (p in parts): mark(p))]
+      | ~else: l
+    // an undelimited form with literals in it is a kind of its own, `form`
+    match mark(layout)
+    | [k :: Syntax, kind :: Syntax, & parts] when Syntax.unwrap(k) == #'L && Syntax.unwrap(kind) == #'bare:
+        [k, lay_sym("form"), & parts]
+    | marked: marked
+
+  fun count_parts(layout, nts :: Set) :: Int:
+    match layout
+    | [k :: Syntax, d :: Syntax] when Syntax.unwrap(k) == #'A:
+        match d
+        | '$(id :: Identifier)':
+            if prefix_of(to_string(id)) in nts
+            | 1
+            | 0
+        | ~else: 0
+    | [k :: Syntax, _, _, inner] when Syntax.unwrap(k) == #'I: count_parts(inner, nts)
+    | [k :: Syntax, _, & parts] when Syntax.unwrap(k) == #'L:
+        for values(n = 0) (p in parts): n + count_parts(p, nts)
+    | ~else: 0
+
   // The layout of a production, or `#false` if it uses notation that
   // cannot be printed back (such a term prints as an S-expression)
   fun production_layout(g :: Syntax):
+    let info = current_info
     try:
-      lay_group(g)
+      let layout = lay_group(g)
+      let name = token_name(group_terms(g)[0])
+      // a keyword with only arguments, `succ t`, reads like an application
+      // and is left as an ordinary group
+      let items = info && name && info!!.forms.get(name!!, #false)
+      if items && (for any (i in (items :~ List)): i && #true)
+      | mark_parts(layout, info!!.nts)
+      | layout
       ~catch _: '#false'
 
   // Splits a group's terms at the first top-level use of operator `name`
@@ -538,14 +769,148 @@ meta:
      one_of(rhs, #true, eqn),
      & (for List (x in extras): conv_extra(x, #false))]
 
+  // ---- judgment notation ----
+  //
+  // A judgment can say how it is written, `~notation: Γ ⊢ t : T`. A line
+  // of a rule is then recognised by its shape. Lines are read as a flat
+  // run of tokens: shrubbery reads `a : b` as `a` and a block holding `b`,
+  // so the colon is put back as a token of its own, written #false here.
+
+  fun tokens(g :: Syntax) :: List:
+    tokens_of(group_terms(g))
+
+  fun tokens_of(ts :: List) :: List:
+    for values(all :~ List = []) (t :~ Syntax in ts):
+      if tag(t) == #'block && groups_of(t).length() == 1
+      | all ++ [#false] ++ tokens(groups_of(t)[0])
+      | all.add(t)
+
+  fun token_text(t) :: String:
+    cond
+    | !t: ":"
+    | ~else: token_name(t) || ""
+
+  // Tokens as a group again, each colon reopening its block
+  fun regroup(toks :: List, where_stx :: Syntax) :: Syntax:
+    let colon:
+      for any (t in toks, i in 0 ..):
+        !t && i
+    cond
+    | toks == [] || colon == 0: syntax_meta.error("expected a term", where_stx)
+    | colon:
+        let [a, ...] = toks.take(colon)
+        let inner = regroup(toks.drop(colon + 1), where_stx)
+        '$a ...: $inner'
+    | ~else:
+        let [t, ...] = toks
+        '$t ...'
+
+  // How each judgment with a notation is written, newest first:
+  // `[form, items]`, an item being a literal's text, or #false where one of
+  // the judgment's positions stands
+  def mutable notations :: List = []
+
+  fun notation_items(g :: Syntax) :: List:
+    let items:
+      for List (t in tokens(g)):
+        cond
+        | !t: ":"
+        | op_name(t): op_name(t)!!
+        | ~else: #false
+    for (a in items, b in items.drop(1)):
+      when !a && !b
+      | syntax_meta.error("two positions of a notation need an operator between them", g)
+    items
+
+  // The tokens that fill a notation's positions, or #false if the line is
+  // not written that way. Where a position's closing literal appears more
+  // than once, `last` chooses the last place that lets the rest fit, or the
+  // first. A judgment takes the last: in `Γ ⊢ λ x: T. t : T → T` its colon
+  // is the final one. A keyword form in a term takes the first.
+  fun fill(items :: List, toks :: List, last :: Boolean):
+    match items
+    | []: toks == [] && []
+    | [item, & more]:
+        cond
+        | item:
+            toks != [] && token_text(toks[0]) == item && fill(more, toks.drop(1), last)
+        | more == []:
+            toks != [] && [toks]
+        | ~else:
+            let places :~ List:
+              for List (t in toks, i in 0 ..):
+                keep_when i >= 1 && token_text(t) == more[0]
+                i
+            for any (at in (if last | places.reverse() | places)):
+              let rest = fill(more, toks.drop(at), last)
+              rest && List.cons(toks.take(at), rest)
+
+  // The line as a use of a judgment whose notation it is written in
+  fun by_notation(toks :: List, tmpl :: Boolean, where_stx :: Syntax):
+    for any (entry :~ List in notations):
+      let slots = fill(entry[1], toks, #true)
+      slots && [entry[0],
+                & (for List (slot in (slots :~ List)):
+                     conv_one(regroup(slot, where_stx), tmpl))]
+
+  // A conclusion, or a premise that is a judgment
+  fun conv_line(line :: Syntax, tmpl :: Boolean):
+    by_notation(tokens(line), tmpl, line) || conv_one(line, tmpl)
+
+  // ---- side premises ----
+  //
+  //   x ∈ Y    x is somewhere in the list Y
+  //   x ∉ Y    x is nowhere in the list Y
+  //   a ≠ b    a and b are different terms
+  //   a = b    a names, or has to match, the term b
+  //
+  // Each is a premise on a small judgment (see "private/shim.rkt"), so it
+  // appears in a derivation with the terms it held of.
+
+  // Does the metafunction `id` have its clauses as a judgment?
+  fun has_clauses(id :: Syntax) :: Boolean:
+    let name = to_string(id)
+    strict_defining == name || rdx.#{bound-id?}(Syntax.make_id(name ++ ":clauses", id))
+
+  fun clauses_id(id :: Syntax) :: Syntax:
+    Syntax.make_id(to_string(id) ++ ":clauses", id)
+
+  fun side_premise(toks :: List, where_stx :: Syntax):
+    let at:
+      for any (t in toks, i in 0 ..):
+        t && op_name(t) && (op_name(t)!! in Set{"∈", "∉", "≠", "="}) && i
+    at && (block:
+             let sign = op_name(toks[at])!!
+             let left = conv_one(regroup(toks.take(at), where_stx), #true)
+             let right_stx = regroup(toks.drop(at + 1), where_stx)
+             let right = conv_one(right_stx, #true)
+             match sign
+             | "∈": ['#{side:∈}', right, left]
+             | "∉": ['#{side:∉}', right, left]
+             | "≠": ['#{side:≠}', left, right]
+             | ~else:
+                 // `a = f(b)`: a step of f's clauses, so the derivation shows
+                 // which clause, and where no clause applies the rule does not
+                 match right
+                 | [f :: Syntax, & args] when (f is_a Identifier) && has_clauses(f):
+                     [clauses_id(f), & args, left]
+                 | ~else:
+                     ['#{side:=}', Syntax.make(to_string(right_stx.to_source_string())), right, left])
+
   fun conv_premise(line :: Syntax) :: List:
     if is_extra(line)
     | [conv_extra(line, #true)]
-    | let ts = group_terms(line)
+    | let toks = tokens(line)
+      let ts = group_terms(line)
+      let noted = by_notation(toks, #true, line)
+      let side = !noted && side_premise(toks, line)
+      cond
+      | noted: [noted]
+      | side: [side]
       // `(j term ...) ...` repeats a premise
-      if ts.length() > 1 && is_op(ts.last, "...")
-      | [one_of(ts.drop_last(1), #true, line), conv_term(ts.last, #true)]
-      | [conv_one(line, #true)]
+      | ts.length() > 1 && is_op(ts.last, "..."):
+          [one_of(ts.drop_last(1), #true, line), conv_term(ts.last, #true)]
+      | ~else: [conv_one(line, #true)]
 
   // Returns `[rule, name, conclusion]`: the Redex rule, its name as a
   // zero- or one-element list, and its conclusion pattern
@@ -556,7 +921,7 @@ meta:
           // no dashes: the rule is an axiom, and its only line is the conclusion
           match lines
           | [concl]:
-              let c = conv_one(concl, #false)
+              let c = conv_line(concl, #false)
               let n = rule_name(names, where_stx)
               [[c, & n], n, c]
           | ~else:
@@ -566,7 +931,7 @@ meta:
           | '$d' when is_dashes(d):
               match more
               | [concl]:
-                  let c = conv_one(concl, #false)
+                  let c = conv_line(concl, #false)
                   let n = rule_name(names, where_stx)
                   [[& premises, d_to_id(d), & n, c], n, c]
               | ~else:
@@ -575,7 +940,7 @@ meta:
               loop(premises ++ conv_premise(line), more)
 
   fun d_to_id(d :: Syntax) :: Syntax:
-    Syntax.make_id(op_name(d)!!)
+    Syntax.make_id(op_name(d)!!.replace("─", "-", ~all: #true))
 
   // Run-time information about one rule: see `redex-rule-matcher` in
   // "private/shim.rkt". The judgment's name in the conclusion is replaced
@@ -651,6 +1016,31 @@ meta:
         let (q, _) = judgment_query(form, modes, [arg, ...], self)
         values('(derivations($(expr_meta.pack_s_exp(['#{build-derivations}', q])), $matchers))',
                '$rest ...')
+    | '. by ($(arg :: Group), ...) $rest ...':
+        // An output position takes a pattern, not a term. So the search is
+        // by the inputs, and the derivations kept are those that end in the
+        // outputs given, if any are.
+        let args = [arg, ...]
+        let n_in = (for values(n = 0) (m in modes): if m == #'I | n + 1 | n)
+        let inputs:
+          if args.length() == modes.length()
+          | for List (a in args, m in modes):
+              skip_when m != #'I
+              a
+          | args
+        let (q, _) = judgment_query(form, modes, inputs, self, ~inputs_only: #true)
+        let wanted:
+          if args.length() == modes.length() && n_in < modes.length()
+          | expr_meta.pack_s_exp(['#{redex-term}',
+                                  [bare("_"), & (for List (a in args): conv_one(a, #true))]])
+          | '#false'
+        let [out_position, ...]:
+          for List (m in modes, i in 1 ..):
+            skip_when m == #'I
+            i
+        values('(rules_by(derivations($(expr_meta.pack_s_exp(['#{build-derivations}', q])), $matchers),
+                          $wanted, [$out_position, ...]))',
+               '$rest ...')
     | '. explain ($(arg :: Group), ...) $rest ...':
         let (q, _) = judgment_query(form, modes, [arg, ...], self)
         values('(explain(fun (): derivations($(expr_meta.pack_s_exp(['#{build-derivations}', q])),
@@ -663,7 +1053,7 @@ meta:
         values('(search($(expr_meta.pack_s_exp(['#{redex-search}', ['#{judgment-holds}', q]]))))',
                '$rest ...')
     | '. $(other :: Identifier) $_ ...':
-        syntax_meta.error("unknown judgment operation; expected `holds`, `solve`, `derive`, `explain`, `trace`, or `rules`",
+        syntax_meta.error("unknown judgment operation; expected `holds`, `solve`, `derive`, `by`, `explain`, `trace`, or `rules`",
                           other)
     | '($(arg :: Group), ...) $rest ...':
         let (q, _) = judgment_query(form, modes, [arg, ...], self)
@@ -746,6 +1136,53 @@ meta:
         | []
     | ~else: []
 
+  // Every name and operator written in a group
+  fun names_in(g :: Syntax) :: List:
+    for values(all :~ List = []) (t :~ Syntax in group_terms(g)):
+      all ++ names_in_term(t)
+
+  fun names_in_term(t :: Syntax) :: List:
+    match tag(t)
+    | #false:
+        let n = token_name(t)
+        if n | [n!!] | []
+    | #'alts:
+        for values(all :~ List = []) (alt :~ Syntax in groups_of(t)):
+          for values(all :~ List = all) (g :~ Syntax in groups_of(alt)):
+            all ++ names_in(g)
+    | ~else:
+        for values(all :~ List = []) (g :~ Syntax in groups_of(t)):
+          all ++ names_in(g)
+
+  // The parts of a keyword production after its keyword: a literal's text,
+  // or #false where a nonterminal stands. #false for the whole if it holds
+  // anything but names, operators and colons, or two nonterminals with
+  // nothing between them.
+  fun form_items(g :: Syntax, nts :: Set):
+    let toks = tokens(g).drop(1)
+    let plain:
+      for all (t in toks):
+        !t || (t is_a Identifier) || (op_name(t) && #true)
+    let items:
+      for List (t in toks):
+        cond
+        | !t: ":"
+        | (t is_a Identifier) && ((prefix_of(token_name(t)!!) in nts)
+                                    || (prefix_of(token_name(t)!!) in builtin_patterns)): #false
+        | ~else: token_text(t)
+    let adjacent:
+      for any (a in items, b in items.drop(1)):
+        !a && !b
+    plain && !adjacent && items != [] && items
+
+  // `t t`: two nonterminals side by side
+  fun is_juxtaposition(g :: Syntax, nts :: Set) :: Boolean:
+    match group_terms(g)
+    | [a :: Syntax, b :: Syntax]:
+        (a is_a Identifier) && (b is_a Identifier)
+          && (prefix_of(token_name(a)!!) in nts) && (prefix_of(token_name(b)!!) in nts)
+    | ~else: #false
+
   fun mode_id(m :: Syntax) :: Syntax:
     match m
     | 'I': 'I'
@@ -763,6 +1200,7 @@ defn.macro 'language $(name :: Identifier):
               ...':
   // First pass: what the notation needs before any production is read
   let mutable parent = #false
+  let mutable strict_here = #false
   let mutable op_lines :~ List = []
   let mutable own_nts :~ List = []
   let mutable all_rhs :~ List = []
@@ -770,6 +1208,8 @@ defn.macro 'language $(name :: Identifier):
     match c
     | '~extends: $(p :: Identifier)':
         parent := p
+    | '~strict':
+        strict_here := #true
     | '~operators:
          $line
          ...':
@@ -783,7 +1223,7 @@ defn.macro 'language $(name :: Identifier):
         own_nts := own_nts ++ [to_string(nt), ...]
         all_rhs := all_rhs ++ [rhs, ...]
     | ~else:
-        syntax_meta.error("expected `nonterminal ...: pattern`, `~extends: lang`, `~operators:`, or `~binding_forms:`", c)
+        syntax_meta.error("expected `nonterminal ...: pattern`, `~extends: lang`, `~strict`, `~operators:`, or `~binding_forms:`", c)
   let base :: maybe(LangInfo) = parent && info_of(parent)
   // an extension that declares no operators keeps its parent's
   let ops :: Map:
@@ -796,7 +1236,28 @@ defn.macro 'language $(name :: Identifier):
   let keywords :: Set:
     for values(ks :~ Set = (if base | base!!.keywords | Set{})) (rhs :~ Syntax in all_rhs):
       ks ++ (for Set (k in keyword_of(rhs, nts, ops)): k)
-  current_info := LangInfo(ops, keywords, nts)
+  // every name and operator in a production that is not a nonterminal
+  let literals :: Set:
+    for values(ls :~ Set = (if base | base!!.literals | Set{})) (rhs :~ Syntax in all_rhs):
+      ls ++ (for Set (n :~ String in names_in(rhs)):
+               skip_when prefix_of(n) in nts
+               n)
+  let applies :: Boolean:
+    (base && base!!.applies) || (for any (rhs :~ Syntax in all_rhs): is_juxtaposition(rhs, nts))
+  // how each keyword's production is written, where it is made of names,
+  // operators and colons only
+  let forms :: Map:
+    for values(fs :~ Map = (if base | base!!.forms | {})) (rhs :~ Syntax in all_rhs):
+      match keyword_of(rhs, nts, ops)
+      | [k]:
+          let items = form_items(rhs, nts)
+          if items | fs ++ { k: items } | fs
+      | ~else: fs
+  // an extension of a strict language is strict
+  let strict :: Boolean = strict_here || ((base && base!!.strict) || #false)
+  current_info := LangInfo(ops, keywords, nts, literals, applies, strict, forms)
+  checking := #false
+  defining := []
   // Second pass: the productions
   let mutable prods :~ List = []
   let mutable rows :~ List = []
@@ -808,6 +1269,7 @@ defn.macro 'language $(name :: Identifier):
          ...':
         bindings := ['~#{binding-forms}', & List.append(conv_elems(bf, #false), ...)]
     | '$(_ :: Keyword): $_; ...': #void
+    | '~strict': #void
     | '$(nt :: Identifier) ...:
          $rhs
          ...':
@@ -829,7 +1291,12 @@ defn.macro 'language $(name :: Identifier):
                           [(for List (e :~ List in op_entries):
                               [Syntax.make(e[0]), Syntax.make(e[1]), Syntax.make(e[2])]),
                            (for List (k in keywords): Syntax.make(k)),
-                           (for List (n in nts): Syntax.make(n))]])
+                           (for List (n in nts): Syntax.make(n)),
+                           (for List (l in literals): Syntax.make(l)),
+                           Syntax.make(applies),
+                           Syntax.make(strict),
+                           (for List ((k, items :~ List) in forms):
+                              [Syntax.make(k), & (for List (i in items): Syntax.make(i))])]])
   // Run-time information: how each production was written, and the
   // operators, for printing terms back in the same notation
   let own_ops:
@@ -861,7 +1328,7 @@ defn.macro 'language $(name :: Identifier):
 defn.macro 'reduction $(name :: Identifier)($(lang :: Identifier)):
               $clause
               ...':
-  use_language(lang)
+  use_language(lang, ~check: #true)
   let mutable base = #false
   let mutable opts :~ List = []
   let mutable rules :~ List = []
@@ -894,9 +1361,22 @@ defn.macro 'reduction $(name :: Identifier)($(lang :: Identifier)):
 defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
               $clause
               ...':
-  use_language(lang)
+  use_language(lang, ~check: #true, ~defining: [to_string(name)])
+  let strict :: Boolean = (current_info && current_info!!.strict) || #false
+  when strict
+  | strict_defining := to_string(name)
   let mutable contract :~ List = []
   let mutable cases :~ List = []
+  // for a strict language: `[lhs, rhs, premises]`
+  let mutable strict_cases :~ List = []
+  fun add_case(eqn :: Syntax, extras :: List):
+    if strict
+    | let (lhs, rhs) = split_at(eqn, "=")
+      strict_cases := strict_cases.add([one_of(lhs, #false, eqn),
+                                        one_of(rhs, #true, eqn),
+                                        for values(all :~ List = []) (x :~ Syntax in extras):
+                                          all ++ conv_premise(x)])
+    | cases := cases.add(conv_case(eqn, extras))
   for (c in [clause, ...]):
     match c
     | '~contract: $(g :: Group)':
@@ -905,10 +1385,48 @@ defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
          $eqn
          $extra
          ...':
-        cases := cases.add(conv_case(eqn, [extra, ...]))
+        add_case(eqn, [extra, ...])
     | ~else:
-        cases := cases.add(conv_case(c, []))
-  '$(defn_meta.pack_s_exp(['#{define-metafunction}', lang, & contract, & cases]))'
+        add_case(c, [])
+  if strict
+  | // Clauses as the rules of a judgment, and the function as what they
+    // agree on; see "unordered clauses" in "private/shim.rkt"
+    let clauses = clauses_id(name)
+    let arity:
+      match strict_cases
+      | [[lhs :: List, & _], & _]: lhs.length() - 1
+      | ~else: syntax_meta.error("expected at least one clause", name)
+    let rules:
+      for List (c :~ List in strict_cases, k in 1 ..):
+        let [lhs :: List, rhs, premises :: List] = c
+        unless lhs.length() - 1 == arity
+        | syntax_meta.error("every clause takes the same number of arguments", name)
+        // A clause whose value is another call, `f(a) = g(b)`, takes a step
+        // of g's clauses: the derivation follows the recursion, and where
+        // g has no clause neither has f
+        let (value, call):
+          match rhs
+          | [g :: Syntax, & args] when (g is_a Identifier) && has_clauses(g):
+              values(Syntax.make_id("any_value"), [[clauses_id(g), & args, Syntax.make_id("any_value")]])
+          | ~else: values(rhs, [])
+        [& premises, & call, Syntax.make_id("-----"),
+         Syntax.make(to_string(name) ++ ", clause " +& k),
+         [clauses, & lhs.drop(1), value]]
+    let modes = (for List (_ in 0 .. arity): 'I') ++ ['O']
+    let args = (for List (k in 1 ..= arity): Syntax.make_id("any_arg" +& k))
+    let any_result = Syntax.make_id("any_result")
+    '«
+       $(defn_meta.pack_s_exp(['#{define-judgment-form}', lang, '~mode', [clauses, & modes], & rules]))
+       $(defn_meta.pack_s_exp(['#{define-metafunction}', lang, & contract,
+                               [[name, & args],
+                                ['unquote',
+                                 ['#{redex-unique-result}', name, lang,
+                                  ['#{redex-term}', args],
+                                  ['#{judgment-holds}', [clauses, & args, any_result],
+                                   any_result]]]]]))
+       def clause_surface = $(expr_meta.pack_s_exp(['#{redex-register-clauses}', clauses, lang, name]))
+     »'
+  | '$(defn_meta.pack_s_exp(['#{define-metafunction}', lang, & contract, & cases]))'
 
 // judgment name(Lang):
 //   ~mode: I I O
@@ -923,7 +1441,7 @@ defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
 defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
               $clause
               ...':
-  use_language(lang)
+  use_language(lang, ~check: #true, ~defining: [to_string(name)])
   let form = in_space(name)
   let mutable mode = #false
   let mutable contract = '#false'
@@ -933,8 +1451,18 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
   fun add_rule(parts :~ List):
     rules := rules.add(parts[0])
     all_parts := all_parts.add(parts)
+  // The notation is needed before any rule is read
+  let mutable notation = '#false'
   for (c in [clause, ...]):
     match c
+    | '~notation: $(g :: Group)':
+        let items = notation_items(g)
+        notations := List.cons([form, items], notations)
+        notation := (for List (i in items): Syntax.make(i))
+    | ~else: #void
+  for (c in [clause, ...]):
+    match c
+    | '~notation: $_': #void
     | '~mode: $m ...':
         mode := '$m ...'
         opts := opts ++ ['~mode', [form, mode_id(m), ...]]
@@ -964,7 +1492,7 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
      $(defn_meta.pack_s_exp(['#{define-judgment-form}', lang, & opts, & rules]))
      def rule_matchers :: List:
        PairList.to_list($(expr_meta.pack_s_exp(['#{redex-register-judgment}', name, lang, contract,
-                                                & matchers])))
+                                                notation, & matchers])))
      expr.macro '$name $('$')tail $('...')':
        ~all_stx: stx
        judgment_dispatch('$form', 'rule_matchers', '$mode', stx, '$('$')tail $('...')', '$lang')
@@ -1036,6 +1564,11 @@ expr.macro 'print_surface($(lang :: Identifier), $(e :: Group))':
 fun render_term(lang, t) :: String:
   rdx.#{render-term}(lang, t)
 
+// alpha_equivalent(Lang, expr, expr): are the two terms the same up to the
+// names of the variables the language's binding forms bind?
+expr.macro 'alpha_equivalent($(lang :: Identifier), $(a :: Group), $(b :: Group))':
+  '(rdx.#{redex-alpha-equivalent?}($(expr_meta.pack_s_exp(['#{redex-language-value}', lang])), $a, $b))'
+
 // find_counterexample(Lang, pattern, expr): random testing with Redex's
 // `redex-check`. Generates terms matching `pattern` and evaluates `expr`
 // for each, with the pattern's variables available through `term`.
@@ -1105,17 +1638,22 @@ class Derivation(conclusion,
   // application and indented by depth. A frame lists the rule's variable
   // bindings, leaving out any that are unchanged from the frame above.
   method stack_string() :: String:
-    let frames = stack_frames(this, 0, {})
-    let width:
-      for values(w = 0) (f in frames):
-        math.max(w, (f[0] :~ String).length())
-    let rule_width:
-      for values(w = 0) (f in frames):
-        math.max(w, (f[1] :~ String).length())
-    String.join(
-      for List (f in frames):
-        trim_right(pad(f[0], width + 2) +& pad(f[1], rule_width + 2) +& f[2]),
-      "\n"
+    // one renaming of bound names for the whole derivation
+    rdx.#{call-with-renaming}(
+      derivation_terms(this),
+      fun ():
+        let frames = stack_frames(this, 0, {}, #false)
+        let width:
+          for values(w = 0) (f in frames):
+            math.max(w, (f[0] :~ String).length())
+        let rule_width:
+          for values(w = 0) (f in frames):
+            math.max(w, (f[1] :~ String).length())
+        String.join(
+          for List (f in frames):
+            trim_right(pad(f[0], width + 2) +& pad(f[1], rule_width + 2) +& f[2]),
+          "\n"
+        )
     )
 
   method print_stack():
@@ -1127,7 +1665,27 @@ fun pad(s :: String, n :: Int) :: String:
 fun trim_right(s :: String) :: String:
   rdx.#{trim-right}(s)
 
-fun stack_frames(d :: Derivation, depth :: Int, outer :: Map) :: List.of(List):
+// Every judgment a derivation shows, as one Racket list. (What a rule's
+// variables stood for is shown beside each, and named on its own.)
+fun derivation_terms(d :: Derivation):
+  for values(all = PairList[d.conclusion]) (p in d.premises):
+    PairList[all, derivation_terms(p)]
+
+// The rules the derivations end in: what an inversion lemma says the
+// judgment can have come from
+// `wanted` is the judgment with the outputs asked for, or #false for any
+fun rules_by(ds :: List.of(Derivation), wanted, out_positions :: List) :: List.of(String):
+  for values(found :~ List.of(String) = []) (d in ds):
+    let ends_as_wanted:
+      !wanted || (for all (i in out_positions):
+                    PairList.to_list(d.conclusion)[i] == PairList.to_list(wanted)[i])
+    if ends_as_wanted && d.rule && !(d.rule in found)
+    | found.add(d.rule!!)
+    | found
+
+// `context` is the nearest judgment above, which says what language the
+// terms of a side premise are in
+fun stack_frames(d :: Derivation, depth :: Int, outer :: Map, context) :: List.of(List):
   let shown:
     for List (b in d.bindings):
       skip_when outer.get(b[0], #false) == [b[1]]
@@ -1135,11 +1693,12 @@ fun stack_frames(d :: Derivation, depth :: Int, outer :: Map) :: List.of(List):
   let inner:
     for values(m :~ Map = outer) (b in d.bindings):
       m ++ { b[0]: [b[1]] }
-  let frame = [pad("", depth * 2) +& rdx.#{render-judgment-term}(d.conclusion),
+  let frame = [pad("", depth * 2) +& rdx.#{render-judgment-term}(d.conclusion, context),
                d.rule || "",
                String.join(shown, ", ")]
+  let below = if rdx.#{term-language}(d.conclusion) | d.conclusion | context
   for values(frames :~ List.of(List) = [frame]) (p in d.premises):
-    frames ++ stack_frames(p, depth + 1, inner)
+    frames ++ stack_frames(p, depth + 1, inner, below)
 
 // The rules of the judgment that `t` is a use of, if it is registered
 fun matchers_of(t, default :: List) :: List:

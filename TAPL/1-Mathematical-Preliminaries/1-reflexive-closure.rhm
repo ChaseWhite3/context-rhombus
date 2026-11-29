@@ -1,5 +1,5 @@
 #lang rhombus
-// TAPL Exercise 2.2.6, in the notation of ../notation/math.rhm.
+// TAPL Exercise 2.2.6, written with rhombus-redex.
 // 1-reflexive-closure.rkt is the same model written directly in Redex, with
 // the proof in its comments.
 //
@@ -7,44 +7,52 @@
 //
 // A union has two ways in, so the judgment has two rules.
 import:
-  "../notation/math.rhm" open
+  "../../rhombus-redex/redex.rhm" open
 
 language Rel:
-  s ::= variable_not_otherwise_mentioned
-  S ::= {s, ...}
-  R ::= {(s, s), ...}
+  ~strict
+  s: variable_not_otherwise_mentioned
+  S: [s, ...]
+  R: [(s, s), ...]
 
-judgment Closure(S, R) gives (s, s) in Rel:
+judgment closure(Rel):
+  ~mode: I I O
+  ~contract: S R (s, s)
   rule "in R":
     (s₁, s₂) ∈ R
     ──────────────────────────
-    Closure(S, R) gives (s₁, s₂)
+    closure(S, R, (s₁, s₂))
   rule "refl":
     s ∈ S
     ────────────────────────
-    Closure(S, R) gives (s, s)
-
-def S = tm({a, b, c})
-def R = tm({(a, b), (b, c)})
+    closure(S, R, (s, s))
 
 module main:
   println("R′ for S = {a,b,c}, R = {(a,b),(b,c)}:")
-  println("  " ++ String.join(Closure_all(S, R).map(show), " "))
-  println("why is (a,b) in R′?  " ++ Closure_why(S, R, tm((a, b))))
-  println("why is (a,a) in R′?  " ++ Closure_why(S, R, tm((a, a))))
-  println("why is (c,a) in R′?  " ++ Closure_why(S, R, tm((c, a))))
+  def pairs = for List (p in closure.solve([a, b, c], [(a, b), (b, c)])):
+    surface_string(Rel, p)
+  println("  " ++ String.join(pairs, " "))
+  println("why is (a,b) in R′?")
+  closure.explain([a, b, c], [(a, b), (b, c)], (a, b))
+  println("why is (a,a) in R′?")
+  closure.explain([a, b, c], [(a, b), (b, c)], (a, a))
+  println("why is (c,a) in R′?")
+  closure.explain([a, b, c], [(a, b), (b, c)], (c, a))
 
 module test:
-  check Closure_holds(S, R, tm((a, b))) ~is #true
-  check Closure_holds(S, R, tm((c, c))) ~is #true
-  check Closure_holds(S, R, tm((c, a))) ~is #false
-  check Closure_holds(S, R, tm((a, c))) ~is #false   // not the transitive closure
+  check closure([a, b, c], [(a, b), (b, c)], (a, b)) ~is #true
+  check closure([a, b, c], [(a, b), (b, c)], (c, c)) ~is #true
+  check closure([a, b, c], [(a, b), (b, c)], (c, a)) ~is #false
+  check closure([a, b, c], [(a, b), (b, c)], (a, c)) ~is #false   // not the transitive closure
 
-  // When R already holds (a, a), the pair is in R′ for two reasons, and both
-  // derivations are shown. The union's two sides overlap there.
-  check Closure_by(tm({a}), tm({(a, a)}), tm((a, a))) ~is ["in R", "refl"]
-  check Closure_by(S, R, tm((a, b))) ~is ["in R"]
-  check Closure_why(tm({a}), tm({(a, a)}), tm((a, a))) ~is "derivation 1 of 2\n  in R:  Closure((a), ((a, a))) gives (a, a)\n    (a, a) ∈ ((a, a))\nderivation 2 of 2\n  refl:  Closure((a), ((a, a))) gives (a, a)\n    a ∈ (a)\n"
+  // When R already holds (a, a), the pair is in R′ for two reasons: the
+  // union's two sides overlap there. `by` gives the rules a judgment can
+  // have come from, and `derive` every derivation.
+  check closure.by([a], [(a, a)], (a, a)) ~is ["in R", "refl"]
+  check closure.by([a, b, c], [(a, b), (b, c)], (a, b)) ~is ["in R"]
+  check closure.derive([a], [(a, a)], (a, a)).length() ~is 2
+  // a derivation shows its side premise, with the terms it held of
+  check closure.derive([a, b], [(a, b)], (a, b))[0].stack_string() ~is "closure([a, b], [(a, b)], [a, b])  in R  R = [(a, b)], S = [a, b], s_1 = a, s_2 = b\n  [a, b] ∈ [(a, b)]"
 
   // Against the definition, for every relation on {a, b, c}.
   def elements = [#'a, #'b, #'c]
@@ -58,8 +66,13 @@ module test:
     | [x, & rest]:
         def r = subsets(rest)
         r ++ (for List (sub in r): [x] ++ sub)
+  // a Rhombus list of pairs as a Redex term
+  fun relation(pairs :: List):
+    for PairList (p in pairs): PairList[p[0], p[1]]
   def relations = subsets(all_pairs)
   check relations.length() ~is 512
-  for (relation in relations):
-    def expected = Set(& relation, & (for List (s in elements): [s, s]))
-    check Set(& Closure_all(elements, relation)) ~is expected
+  for (pairs in relations):
+    def expected = Set(& pairs, & (for List (s in elements): [s, s]))
+    def found = for Set (p in closure.solve([a, b, c], $(relation(pairs)))):
+      PairList.to_list(p)
+    check found ~is expected

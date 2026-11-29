@@ -1,7 +1,7 @@
 #lang rhombus
 // TAPL Figure 9-1: the simply typed lambda calculus, with booleans so that
-// there is a base type. Written in the notation of ../notation/math.rhm, in
-// the book's own syntax: λ x: T. t for abstraction, t t for application.
+// there is a base type. Written with rhombus-redex in the book's own syntax:
+// λ x: T. t for abstraction, t t for application.
 //
 //   racket stlc.rhm        the examples below
 //   raco test stlc.rhm     the checks
@@ -9,27 +9,39 @@
 // The proofs of the chapter's theorems are written out after the rules, each
 // step naming the rule or lemma it leans on. The checks at the end try the
 // same statements on a few thousand small terms. A check that passes is not
-// a proof: it says the statement has no small counterexample here, and each
-// one says what it would take to go from the check to the proof.
+// a proof: it says the statement has no small counterexample here.
 import:
-  "../notation/math.rhm" open
+  "../../rhombus-redex/redex.rhm" open
 
 export:
   Stlc
-  Step_all
-  Step_steps
-  Type_all
+  evaluates
+  types
+  subst
+  fv
 
+// `~strict`: a name in a rule has to be a metavariable or a literal of this
+// grammar, and a metafunction's clauses are unordered.
 language Stlc:
-  t ::= x | true | false | if t then t else t | t t | λ x: T. t
-  v ::= true | false | λ x: T. t
-  T ::= Bool | T → T
-  Γ ::= {(x, T), ...}
-  x ::= variable_not_otherwise_mentioned
-  operators:
-    → right
-  binding:
-    λ x: T. t binds x in t
+  ~strict
+  t: x
+     true
+     false
+     if t then t else t
+     t t
+     λ x: T. t
+  v: true
+     false
+     λ x: T. t
+  T: Bool
+     T → T
+  Γ: [x: T, ...]
+  xs: [x, ...]
+  x: variable_not_otherwise_mentioned
+  ~binding_forms:
+    λ x: T. t ~refers_to x
+  ~operators:
+    ~right: →
 
 // A context is a list of bindings, read as a finite function from names to
 // types: that reading needs its names to be distinct. T-Abs below only adds
@@ -37,58 +49,71 @@ language Stlc:
 // one is such a function.
 
 // Γ, x:T
-metafunction extend(Γ, x, T) gives Γ in Stlc:
-  extend({(x₁, T₁), ...}, x, T) = {(x, T), (x₁, T₁), ...}
+metafunction extend(Stlc):
+  ~contract: Γ x T -> Γ
+  extend([x₁: T₁, ...], x, T) = [x: T, x₁: T₁, ...]
 
 // dom(Γ)
-metafunction dom(Γ) gives {x, ...} in Stlc:
-  dom({(x, T), ...}) = {x, ...}
+metafunction dom(Stlc):
+  ~contract: Γ -> xs
+  dom([x: T, ...]) = [x, ...]
 
 // A list of names with one name taken out.
-metafunction without({x, ...}, x) gives {x, ...} in Stlc:
-  without({}, x) = {}
-  without({x, x₁, ...}, x) = without({x₁, ...}, x)
-  without({x₂, x₁, ...}, x) = {x₂, x₃, ...} when:
+metafunction without(Stlc):
+  ~contract: xs x -> xs
+  without([], x) = []
+  without([x, x₁, ...], x) = without([x₁, ...], x)
+  case:
+    without([x₂, x₁, ...], x) = [x₂, x₃, ...]
     x₂ ≠ x
-    {x₃, ...} = without({x₁, ...}, x)
+    [x₃, ...] = without([x₁, ...], x)
 
 // FV(t), the free variables of t (5.3.2). A name can be listed twice.
-metafunction fv(t) gives {x, ...} in Stlc:
-  fv(x) = {x}
-  fv(true) = {}
-  fv(false) = {}
-  fv(t₁ t₂) = {x₁, ..., x₂, ...} when:
-    {x₁, ...} = fv(t₁)
-    {x₂, ...} = fv(t₂)
-  fv(if t₁ then t₂ else t₃) = {x₁, ..., x₂, ..., x₃, ...} when:
-    {x₁, ...} = fv(t₁)
-    {x₂, ...} = fv(t₂)
-    {x₃, ...} = fv(t₃)
+metafunction fv(Stlc):
+  ~contract: t -> xs
+  fv(x) = [x]
+  fv(true) = []
+  fv(false) = []
+  case:
+    fv(t₁ t₂) = [x₁, ..., x₂, ...]
+    [x₁, ...] = fv(t₁)
+    [x₂, ...] = fv(t₂)
+  case:
+    fv(if t₁ then t₂ else t₃) = [x₁, ..., x₂, ..., x₃, ...]
+    [x₁, ...] = fv(t₁)
+    [x₂, ...] = fv(t₂)
+    [x₃, ...] = fv(t₃)
   fv(λ x: T. t₁) = without(fv(t₁), x)
 
 // [x ↦ s] t: substitution (5.3.5), defined here so that the substitution
-// lemma (9.3.8) has clauses to go by. The clause for an abstraction carries
-// the book's two conditions: the bound name is not the one being replaced,
-// and is not free in what replaces it. They always hold when the clause is
+// lemma (9.3.8) has clauses to go by. A metafunction named `subst` is what
+// the notation [x ↦ s] t means. The clause for an abstraction carries the
+// book's two conditions: the bound name is not the one being replaced, and
+// is not free in what replaces it. They always hold when the clause is
 // used, because the binding declaration makes Redex rename the bound name to
 // a fresh one as it takes the abstraction apart. Were that renaming missing,
 // no clause would apply and the function would stop with an error, where
 // without the conditions it would capture a variable and carry on.
-metafunction subst(x, t, t) gives t in Stlc:
-  notation [x ↦ t] t
+metafunction subst(Stlc):
+  ~contract: x t t -> t
   [x ↦ t₁] x = t₁
-  [x ↦ t₁] x₁ = x₁ when x₁ ≠ x
+  case:
+    [x ↦ t₁] x₁ = x₁
+    x₁ ≠ x
   [x ↦ t₁] true = true
   [x ↦ t₁] false = false
   [x ↦ t₁] (if t₂ then t₃ else t₄) = if [x ↦ t₁] t₂ then [x ↦ t₁] t₃ else [x ↦ t₁] t₄
   [x ↦ t₁] (t₂ t₃) = ([x ↦ t₁] t₂) ([x ↦ t₁] t₃)
-  [x ↦ t₁] (λ x₁: T. t₂) = (λ x₁: T. [x ↦ t₁] t₂) when:
+  case:
+    [x ↦ t₁] (λ x₁: T. t₂) = (λ x₁: T. [x ↦ t₁] t₂)
     x₁ ≠ x
     x₁ ∉ fv(t₁)
 
 // t ⟶ t′, call by value
-judgment Step(t) gives t in Stlc:
-  notation t ⟶ t
+judgment evaluates(Stlc):
+  ~mode: I O
+  ~contract: t t
+  ~notation: t ⟶ t
   rule "E-App1":
     t₁ ⟶ t₁′
     ──────────────────
@@ -112,10 +137,12 @@ judgment Step(t) gives t in Stlc:
     if t₁ then t₂ else t₃ ⟶ if t₁′ then t₂ else t₃
 
 // Γ ⊢ t : T
-judgment Has(Γ, t) gives T in Stlc:
-  notation Γ ⊢ t : T
+judgment types(Stlc):
+  ~mode: I I O
+  ~contract: Γ t T
+  ~notation: Γ ⊢ t : T
   rule "T-Var":
-    (x, T) ∈ Γ
+    (x: T) ∈ Γ
     ────────────
     Γ ⊢ x : T
   rule "T-Abs":
@@ -141,15 +168,12 @@ judgment Has(Γ, t) gives T in Stlc:
     ──────────────────────────────────
     Γ ⊢ if t₁ then t₂ else t₃ : T
 
-// a closed term's types
-fun Type_all(t): Has_all(tm({}), t)
-
 // ---------------------------------------------------------------------------
 // THE PROOFS, with the rule each step leans on.
 //
 // Inversion (9.3.1). The typing rules are syntax-directed: each form of term
 // is the conclusion of exactly one rule. So a derivation of Γ ⊢ t : T ends in
-// the rule for t's form, and its premises hold. Has_by asks which rules a
+// the rule for t's form, and its premises hold. `types.by` asks which rules a
 // judgment can end in.
 //
 // Uniqueness of types (9.3.3). By induction on t, using inversion: the one
@@ -214,34 +238,48 @@ fun Type_all(t): Has_all(tm({}), t)
 //             premises. E-If uses the induction hypothesis on t₁.
 
 // (λx:Bool→Bool. λy:Bool. x y) (λz:Bool. if z then false else true) true
-def example = tm((λ x: Bool → Bool. λ y: Bool. x y) (λ z: Bool. if z then false else true) true)
-def apply = tm(λ x: Bool → Bool. λ y: Bool. x y)
+def example = term(Stlc, (λ x: Bool → Bool. λ y: Bool. x y) (λ z: Bool. if z then false else true) true)
+def apply = term(Stlc, λ x: Bool → Bool. λ y: Bool. x y)
+
+// a term, then each term it evaluates to in turn
+fun run(t) :: List:
+  match evaluates.solve($t)
+  | [next, & _]: List.cons(t, run(next))
+  | ~else: [t]
 
 module main:
-  println("evaluating " ++ show(example))
-  for (t in Step_steps(example)):
-    println("  " ++ show(t))
-  println("the type of the function being applied:")
-  print(Has_why(tm({}), apply, Type_all(apply)[0]))
+  println("evaluating " ++ surface_string(Stlc, example))
+  for (t in run(example)):
+    println("  " ++ surface_string(Stlc, t))
+  println("")
+  println("the type of the function being applied, and why:")
+  types.explain([], $apply)
+  println("")
+  println("why true true has no type:")
+  types.explain([], true true)
 
 module test:
-  check Step_steps(example)[Step_steps(example).length() - 1] ~is #'false
-  check Type_all(example).map(show) ~is ["Bool"]
-  check Type_all(apply).map(show) ~is ["(Bool → Bool) → Bool → Bool"]
-  check Type_all(tm(true true)) ~is []               // true is not a function
-  check Type_all(tm(λ x: Bool. y)) ~is []           // y is free
-  check extend_of(tm({(a, Bool)}), #'b, tm(Bool → Bool)).map(show) ~is ["(b, Bool → Bool)", "(a, Bool)"]
+  fun show(t): surface_string(Stlc, t)
+  fun type_of(t) :: List: types.solve([], $t)
+
+  check run(example)[run(example).length() - 1] ~is #'false
+  check type_of(example).map(show) ~is ["Bool"]
+  check type_of(apply).map(show) ~is ["(Bool → Bool) → Bool → Bool"]
+  check type_of(term(Stlc, true true)) ~is []          // true is not a function
+  check type_of(term(Stlc, λ x: Bool. y)) ~is []       // y is free
+  check show(term(Stlc, extend([a: Bool], b, Bool → Bool))) ~is "[b: Bool → Bool, a: Bool]"
 
   // Substitution avoids capture: putting y for x under a λy must not turn
   // the free y into the bound one. Bound names do not matter to equality.
-  def under = subst_of(#'x, #'y, tm(λ y: Bool. x))
-  check Stlc_same(under, tm(λ z: Bool. y)) ~is #true
-  check Stlc_same(under, tm(λ y: Bool. y)) ~is #false
-  check Stlc_same(tm(λ a: Bool. a), tm(λ b: Bool. b)) ~is #true
-  check Stlc_same(tm(λ a: Bool. a), tm(λ b: Bool. c)) ~is #false
+  def under = term(Stlc, [x ↦ y] (λ y: Bool. x))
+  check alpha_equivalent(Stlc, under, term(Stlc, λ z: Bool. y)) ~is #true
+  check alpha_equivalent(Stlc, under, term(Stlc, λ y: Bool. y)) ~is #false
+  check alpha_equivalent(Stlc, term(Stlc, λ a: Bool. a), term(Stlc, λ b: Bool. b)) ~is #true
+  check alpha_equivalent(Stlc, term(Stlc, λ a: Bool. a), term(Stlc, λ b: Bool. c)) ~is #false
   // a bound x is left alone
-  check Stlc_same(subst_of(#'x, #'true, tm(λ x: Bool. x)), tm(λ x: Bool. x)) ~is #true
-  check Stlc_same(subst_of(#'x, tm(true), tm(if x then x y else z)), tm(if true then true y else z)) ~is #true
+  check alpha_equivalent(Stlc, term(Stlc, [x ↦ true] (λ x: Bool. x)), term(Stlc, λ x: Bool. x)) ~is #true
+  check alpha_equivalent(Stlc, term(Stlc, [x ↦ true] (if x then x y else z)),
+                         term(Stlc, if true then true y else z)) ~is #true
 
   // CHECKS OF THE THEOREMS, on small terms. None of these is a proof: a
   // proof covers every term by induction, as written above. What a check
@@ -250,108 +288,97 @@ module test:
   //
   // The terms: every term one level deep over x, true and false, and every
   // abstraction and application of those. 2160 in all.
-  def leaves = [#'x, #'true, #'false]
-  def types = [tm(Bool), tm(Bool → Bool)]
+  def leaves = [term(Stlc, x), term(Stlc, true), term(Stlc, false)]
+  def some_types = [term(Stlc, Bool), term(Stlc, Bool → Bool)]
   fun abstractions(bodies):
     for List:
-      each T in types
+      each T in some_types
       each body in bodies
-      [#'λ, #'x, T, body]
+      term(Stlc, λ x: $T. $body)
   fun applications(parts):
     for List:
       each f in parts
       each a in parts
-      [#'app, f, a]
+      term(Stlc, $f $a)
   def one_deep:
     leaves ++ abstractions(leaves) ++ applications(leaves)
       ++ (for List:
             each a in leaves
             each b in leaves
             each c in leaves
-            [#'if, a, b, c])
+            term(Stlc, if $a then $b else $c))
   def all = one_deep ++ abstractions(one_deep) ++ applications(one_deep)
   check all.length() ~is 2160
-  fun is_value(t):
-    match t
-    | #'true: #true
-    | #'false: #true
-    | [#'λ, _, _, _]: #true
-    | _: #false
+  fun is_value(t): redex_match(Stlc, v, t)
   def mutable typed = 0
   def mutable stepped = 0
   for (t in all):
-    def nexts = Step_all(t)
-    def types = Type_all(t)
+    def nexts = evaluates.solve($t)
+    def found = type_of(t)
     check nexts.length() <= 1 ~is #true                    // evaluation is deterministic
-    check types.length() <= 1 ~is #true                    // 9.3.3 uniqueness of types
-    when types.length() == 1
+    check found.length() <= 1 ~is #true                    // 9.3.3 uniqueness of types
+    when found.length() == 1
     | typed := typed + 1
-      check Has_by(tm({}), t, types[0]).length() ~is 1     // 9.3.1 inversion: one last rule
+      check types.by([], $t, $(found[0])).length() ~is 1   // 9.3.1 inversion: one last rule
       check is_value(t) || nexts.length() == 1 ~is #true   // 9.3.5 progress
+      check term(Stlc, fv($t)) ~is PairList[]                        // a closed term
       for (next in nexts):
         stepped := stepped + 1
-        check Type_all(next) ~is types                     // 9.3.9 preservation
-  // the sweep is not vacuous
+        check type_of(next) ~is found                      // 9.3.9 preservation
+  // how much of the sweep the typed theorems cover
   check typed > 100 ~is #true
   check stepped > 20 ~is #true
 
-  // The book's syntax and the terms underneath.
-  check tm(f x y) ~is tm((f x) y)                       // application groups left
-  check tm(f x y) ~is PairList[#'app, PairList[#'app, #'f, #'x], #'y]
-  check tm(λ x: Bool. x y) ~is PairList[#'λ, #'x, #'Bool, PairList[#'app, #'x, #'y]]
-  check tm(f (x y)) ~is PairList[#'app, #'f, PairList[#'app, #'x, #'y]]
-  check tm(if a then b else c d) ~is PairList[#'if, #'a, #'b, PairList[#'app, #'c, #'d]]
-  check show(tm(f x y)) ~is "f x y"
-  check show(tm(f (x y))) ~is "f (x y)"
-  check show(tm((λ x: Bool. x) true)) ~is "(λ x: Bool. x) true"
-  check show(tm(f (λ x: Bool. x))) ~is "f (λ x: Bool. x)"
-  check show(tm(λ x: Bool → Bool. λ y: Bool. x y)) ~is "λ x: Bool → Bool. λ y: Bool. x y"
-  check show(tm(if (if a then b else c) then d else e f)) ~is "if (if a then b else c) then d else e f"
-  check show(tm(λ f: (Bool → Bool) → Bool. f)) ~is "λ f: (Bool → Bool) → Bool. f"
-
   // 9.3.6 permutation and 9.3.7 weakening, on the same terms with x in the
   // context. z is not in it.
-  def with_x = tm({(x, Bool)})
   def mutable open_typed = 0
   for (t in all):
-    def types = Has_all(with_x, t)
-    when types.length() == 1
+    def found = types.solve([x: Bool], $t)
+    when found.length() == 1
     | open_typed := open_typed + 1
-      check Has_all(tm({(x, Bool), (y, Bool → Bool)}), t) ~is types      // weakening
-      check Has_all(tm({(y, Bool → Bool), (x, Bool)}), t) ~is types      // and its permutation
-      check Has_all(tm({(z, Bool), (x, Bool)}), t) ~is types
+      check types.solve([x: Bool, y: Bool → Bool], $t) ~is found      // weakening
+      check types.solve([y: Bool → Bool, x: Bool], $t) ~is found      // and its permutation
+      check types.solve([z: Bool, x: Bool], $t) ~is found
   check open_typed > 100 ~is #true
 
   // Why the names of a context have to be distinct: with x twice, x has two
   // types, and uniqueness of types fails. T-Abs cannot build such a context.
-  check Has_all(tm({(x, Bool), (x, Bool → Bool)}), #'x).length() ~is 2
+  check types.solve([x: Bool, x: Bool → Bool], x).length() ~is 2
 
   // 9.3.8 substitution: if x:S ⊢ t : T and ⊢ s : S then ⊢ [x ↦ s] t : T.
   def mutable substituted = 0
   for:
-    each [S, replacements] in [[tm(Bool), [tm(true), tm(false)]],
-                               [tm(Bool → Bool), [tm(λ y: Bool. y), tm(λ y: Bool. true)]]]
+    each [S, replacements] in [[term(Stlc, Bool), [term(Stlc, true), term(Stlc, false)]],
+                               [term(Stlc, Bool → Bool),
+                                [term(Stlc, λ y: Bool. y), term(Stlc, λ y: Bool. true)]]]
     each t in all
-    def types = Has_all([[#'x, S]], t)
-    when types.length() == 1
+    def found = types.solve([x: $S], $t)
+    when found.length() == 1
     | for (s in replacements):
         substituted := substituted + 1
-        check Type_all(subst_of(#'x, s, t)) ~is types
+        check type_of(term(Stlc, [x ↦ $s] $t)) ~is found
   check substituted > 200 ~is #true
 
+  // The book's syntax and the terms underneath.
+  check term(Stlc, f x y) ~is term(Stlc, (f x) y)       // application groups left
+  check term_string(term(Stlc, f x y)) ~is "((f x) y)"
+  check term_string(term(Stlc, f (x y))) ~is "(f (x y))"
+  check show(term(Stlc, (λ x: Bool. x) true)) ~is "(λ x: Bool. x) true"
+  check show(term(Stlc, f (λ x: Bool. x))) ~is "f (λ x: Bool. x)"
+  check show(term(Stlc, λ x: Bool → Bool. λ y: Bool. x y)) ~is "λ x: Bool → Bool. λ y: Bool. x y"
+  check show(term(Stlc, λ f: (Bool → Bool) → Bool. f)) ~is "λ f: (Bool → Bool) → Bool. f"
   // Bound names that Redex renamed apart are shown under their own names
   // again, with a prime where that would clash with another variable.
-  check show(Step_all(example)[0]) ~is "(λ y: Bool. (λ z: Bool. if z then false else true) y) true"
-  check show(subst_of(#'x, #'y, tm(λ y: Bool. x))) ~is "λ y′: Bool. y"
+  check show(evaluates.solve($example)[0]) ~is "(λ y: Bool. (λ z: Bool. if z then false else true) y) true"
+  check show(under) ~is "λ y′: Bool. y"
 
   // Free variables, and the list operation under them.
-  check fv_of(tm(λ x: Bool. x y)) ~is [#'y]
-  check fv_of(tm(x (λ x: Bool. x) z)) ~is [#'x, #'z]
-  check fv_of(tm(if a then λ b: Bool. b else c)) ~is [#'a, #'c]
-  check fv_of(tm(λ x: Bool. λ y: Bool. x y)) ~is []
-  check without_of([#'a, #'b, #'a, #'c], #'a) ~is [#'b, #'c]
-  // A term with no type in the empty context has a free variable, or is
-  // ill-typed for another reason; a closed term never mentions x free.
-  for (t in all):
-    when Type_all(t).length() == 1
-    | check fv_of(t) ~is []
+  check term(Stlc, fv(λ x: Bool. x y)) ~is PairList[#'y]
+  check term(Stlc, fv(x (λ x: Bool. x) z)) ~is PairList[#'x, #'z]
+  check term(Stlc, fv(λ x: Bool. λ y: Bool. x y)) ~is PairList[]
+  check term(Stlc, without([a, b, a, c], a)) ~is PairList[#'b, #'c]
+
+  // Inversion: the rules a judgment can have come from.
+  check types.by([a: Bool], a, Bool) ~is ["T-Var"]
+  check types.by([], λ x: Bool. x, Bool → Bool) ~is ["T-Abs"]
+  check types.by([], true, Bool → Bool) ~is []

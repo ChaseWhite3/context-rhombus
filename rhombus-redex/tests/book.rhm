@@ -1,0 +1,198 @@
+#lang rhombus/static
+
+// Book notation: subscripts and primes, keyword forms, juxtaposition,
+// judgment notations, side premises, and `~strict` languages.
+
+import:
+  "../redex.rhm" open
+
+language Ctx:
+  ~strict
+  t: x
+     true
+     zero
+     pair t t
+     fst t
+     if t then t else t
+     t t
+     λ x: T. t
+  T: Bool
+     Nat
+     T × T
+     T → T
+  Γ: [x: T, ...]
+  xs: [x, ...]
+  x: variable_not_otherwise_mentioned
+  ~binding_forms:
+    λ x: T. t ~refers_to x
+  ~operators:
+    ~left: ×
+    ~right: →
+
+// ---- names, forms and application ----
+
+// `t₁` is `t_1`, `t′` is `t_′`, `t₁′` is `t_1′`
+test_equal(term_string(term(t₁ t′ t₁′)), "(t_1 t_′ t_1′)")
+// application groups to the left, where the grammar has `t t`
+test_equal(term(Ctx, f x y), term(Ctx, (f x) y))
+test_equal(term_string(term(Ctx, f x y)), "((f x) y)")
+test_equal(term_string(term(Ctx, f (x y))), "(f (x y))")
+// a keyword form takes a whole term in each part
+test_equal(term_string(term(Ctx, if f x then a else b c)), "(if (f x) then a else (b c))")
+test_equal(term_string(term(Ctx, fst pair a b)), "(fst (pair a b))")
+test_equal(term_string(term(Ctx, λ x: Bool → Bool. x true)), "(λ x ((Bool → Bool) |.| (x true)))")
+test_equal(term(Ctx, λ x: Bool. λ y: Nat. x y), term(Ctx, λ x: Bool. (λ y: Nat. (x y))))
+// braces only group
+test_equal(term(Ctx, f {x y}), term(Ctx, f (x y)))
+test_equal(term(Ctx, {a}), #'a)
+// and it all prints back the way it was written
+test_equal(surface_string(Ctx, term(Ctx, λ x: Bool → Bool. λ y: Bool. x y)), "λ x: Bool → Bool. λ y: Bool. x y")
+test_equal(surface_string(Ctx, term(Ctx, (λ x: Bool. x) true)), "(λ x: Bool. x) true")
+test_equal(surface_string(Ctx, term(Ctx, if fst (pair a b) then a else b c)),
+           "if fst (pair a b) then a else b c")
+test_equal(surface_string(Ctx, term(Ctx, if (if a then b else c) then d else e)),
+           "if (if a then b else c) then d else e")
+test_equal(surface_string(Ctx, term(Ctx, λ f: (Bool → Bool) → Nat × Bool. f)),
+           "λ f: (Bool → Bool) → Nat × Bool. f")
+
+// ---- metafunctions of a strict language: unordered clauses ----
+
+metafunction dom(Ctx):
+  ~contract: Γ -> xs
+  dom([x: T, ...]) = [x, ...]
+
+// the second clause says when it applies; nothing depends on its coming second
+metafunction lookup(Ctx):
+  ~contract: Γ x -> T
+  lookup([x: T, x₁: T₁, ...], x) = T
+  case:
+    lookup([x₂: T₂, x₁: T₁, ...], x) = lookup([x₁: T₁, ...], x)
+    x₂ ≠ x
+
+// clauses that both apply and disagree
+metafunction both(Ctx):
+  ~contract: x -> T
+  both(x) = Nat
+  both(x) = Bool
+
+fun message(thunk :: () -> Any) :: String:
+  try:
+    thunk()
+    "no error"
+    ~catch e :: Exn.Fail: Exn.message(e)
+
+test_equal(term(Ctx, dom([a: Nat, b: Bool])), term([a, b]))
+test_equal(term(Ctx, lookup([a: Nat, b: Bool], b)), #'Bool)
+test_equal(term(Ctx, lookup([a: Nat, a: Bool], a)), #'Nat)
+test_equal(message(fun (): term(Ctx, both(a))).contains("its clauses overlap and disagree on a"), #true)
+test_equal(message(fun (): term(Ctx, lookup([a: Nat], z))).contains("no clause applies"), #true)
+
+// `[x ↦ s] t` is a metafunction named `subst`, when there is one
+metafunction subst(Ctx):
+  ~contract: x t t -> t
+  [x ↦ t₁] x = t₁
+  case:
+    [x ↦ t₁] x₁ = x₁
+    x₁ ≠ x
+  [x ↦ t₁] true = true
+  [x ↦ t₁] (t₂ t₃) = ([x ↦ t₁] t₂) ([x ↦ t₁] t₃)
+  [x ↦ t₁] (λ x₁: T. t₂) = (λ x₁: T. [x ↦ t₁] t₂)
+
+test_equal(term(Ctx, [x ↦ true] (x y)), term(Ctx, true y))
+// capture is avoided, and bound names do not matter to equality
+test_equal(alpha_equivalent(Ctx, term(Ctx, [x ↦ y] (λ y: Bool. x)), term(Ctx, λ z: Bool. y)), #true)
+test_equal(alpha_equivalent(Ctx, term(Ctx, [x ↦ y] (λ y: Bool. x)), term(Ctx, λ y: Bool. y)), #false)
+// a bound name that Redex renamed apart prints under its own name again
+test_equal(surface_string(Ctx, term(Ctx, [x ↦ y] (λ y: Bool. x))), "λ y′: Bool. y")
+
+// ---- a judgment in its own notation, with side premises ----
+
+judgment types(Ctx):
+  ~mode: I I O
+  ~contract: Γ t T
+  ~notation: Γ ⊢ t : T
+  rule "T-Var":
+    (x: T) ∈ Γ
+    ────────────
+    Γ ⊢ x : T
+  rule "T-True":
+    ─────────────────
+    Γ ⊢ true : Bool
+  rule "T-Zero":
+    ----------------
+    Γ ⊢ zero : Nat
+  rule "T-Pair":
+    Γ ⊢ t₁ : T₁
+    Γ ⊢ t₂ : T₂
+    ─────────────────────────────
+    Γ ⊢ pair t₁ t₂ : T₁ × T₂
+  rule "T-Abs":
+    x ∉ [x₁, ...]
+    [x: T₁, x₁: T₃, ...] ⊢ t₂ : T₂
+    ────────────────────────────────────────────
+    [x₁: T₃, ...] ⊢ λ x: T₁. t₂ : T₁ → T₂
+  rule "T-App":
+    Γ ⊢ t₁ : T₁ → T₂
+    Γ ⊢ t₂ : T₁
+    ────────────────────────
+    Γ ⊢ t₁ t₂ : T₂
+
+// a second judgment, written differently, with the first in a premise
+judgment closed(Ctx):
+  ~mode: I O
+  ~contract: t T
+  ~notation: ⊢ t : T
+  rule "closed":
+    [] ⊢ t : T
+    ───────────
+    ⊢ t : T
+
+// a premise on a function with no clause for its arguments: the rule does
+// not apply, and the derivation shows the clauses it went through
+judgment find(Ctx):
+  ~mode: I I O
+  ~contract: Γ x T
+  rule "find":
+    T = lookup(Γ, x)
+    ──────────────────────
+    find(Γ, x, T)
+
+fun surface(t): surface_string(Ctx, t)
+
+test_equal(types.solve([a: Nat, b: Bool], a), [#'Nat])
+test_equal(types.solve([a: Nat, b: Bool], pair a (pair true b)).map(surface), ["Nat × (Bool × Bool)"])
+test_equal(types.solve([f: Nat × Bool → Nat → Bool, a: Nat], f (pair a true) a), [#'Bool])
+test_equal(types.solve([], λ x: Bool. λ y: Nat. pair y x).map(surface), ["Bool → Nat → Nat × Bool"])
+test_equal(types.solve([a: Nat], c), [])
+test_equal(closed.solve(pair zero true).map(surface), ["Nat × Bool"])
+test_equal(closed.solve(a), [])
+
+// the derivation is in the judgment's notation, and shows its side premises
+def proof = types.derive([a: Nat, b: Bool], a)[0].stack_string().split("\n")
+test_equal(proof[0].starts_with("[a: Nat, b: Bool] ⊢ a : Nat "), #true)
+test_equal(proof[0].contains(" T-Var "), #true)
+test_equal(proof[1], "  (a Nat) ∈ [a: Nat, b: Bool]")
+def nested = closed.derive(zero)[0].stack_string().split("\n")
+test_equal(nested[0].starts_with("⊢ zero : Nat "), #true)
+test_equal(nested[0].contains(" closed"), #true)
+test_equal(nested[1].starts_with("  [] ⊢ zero : Nat"), #true)
+def under_abs = types.derive([], λ x: Bool. x)[0].stack_string().split("\n")
+test_equal(under_abs[1], "  x′ ∉ []")
+// a search that fails is in the notation too
+test_equal(types.trace([], true zero).stack_string().split("\n")[0].starts_with("[] ⊢ true zero : _  fails"),
+           #true)
+
+test_equal(find.solve([a: Nat, b: Bool], b), [#'Bool])
+test_equal(find.solve([a: Nat, b: Bool], z), [])
+def found = find.derive([a: Nat, b: Bool], b)[0].stack_string().split("\n")
+test_equal(found[1].starts_with("  lookup([a: Nat, b: Bool], b) = Bool"), #true)
+test_equal(found[2], "    a ≠ b")
+test_equal(found[3].starts_with("    lookup([b: Bool], b) = Bool"), #true)
+
+// inversion: the rules a judgment can have come from
+test_equal(types.by([a: Nat], a, Nat), ["T-Var"])
+test_equal(types.by([a: Nat], a), ["T-Var"])
+test_equal(types.by([], pair zero true, Nat × Bool), ["T-Pair"])
+test_equal(types.by([a: Nat], a, Bool), [])
+
+test_results()

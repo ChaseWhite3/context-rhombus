@@ -262,6 +262,112 @@ The rules:
 - Forms that do not name a language stay flat: plain `term(...)`,
   `test_step`, `test_reduces`, and `judgment_holds`.
 
+## Book notation
+
+A model can be written the way a textbook writes it. This is what
+[the TAPL lessons](../TAPL) use; [tests/book.rhm](tests/book.rhm) pins it down.
+
+```
+language Stlc:
+  ~strict
+  t: x
+     true
+     false
+     if t then t else t
+     t t
+     λ x: T. t
+  T: Bool
+     T → T
+  Γ: [x: T, ...]
+  x: variable_not_otherwise_mentioned
+  ~binding_forms:
+    λ x: T. t ~refers_to x
+  ~operators:
+    ~right: →
+
+judgment types(Stlc):
+  ~mode: I I O
+  ~contract: Γ t T
+  ~notation: Γ ⊢ t : T
+  rule "T-Var":
+    (x: T) ∈ Γ
+    ────────────
+    Γ ⊢ x : T
+  rule "T-App":
+    Γ ⊢ t₁ : T₁₁ → T₁₂
+    Γ ⊢ t₂ : T₁₁
+    ───────────────────
+    Γ ⊢ t₁ t₂ : T₁₂
+
+judgment evaluates(Stlc):
+  ~mode: I O
+  ~notation: t ⟶ t
+  rule "E-AppAbs":
+    ─────────────────────────────────────
+    (λ x: T. t₁₂) v₂ ⟶ [x ↦ v₂] t₁₂
+```
+
+| You write | Meaning |
+| --- | --- |
+| `t₁`, `t′`, `t₁′` | Redex's `t_1`, `t_′`, `t_1′` |
+| `if t then t else t`, `λ x: T. t`, `succ t` | a keyword form: a production that starts with a name which is not a nonterminal. Each part takes a whole term, `if f x then y else z`, and runs to the first place its closing literal appears. The last part runs to the end. |
+| `t t` | where the grammar has a production of two nonterminals, juxtaposition is application and groups to the left: `f x y` is `((f x) y)` |
+| `{a b}` | braces only group; `(a)` is a list of one element |
+| `[x ↦ s] t` | `subst(x, s, t)` if a metafunction named `subst` is in scope, and Redex's `substitute(t, x, s)` if not |
+| `────────` | a rule's bar, as well as `--------` |
+| `~notation: Γ ⊢ t : T` | how the judgment is written. Its operators and colons are literals and everything else is a position, in order. A line of a rule written that way is a use of the judgment, in the rules of this judgment and of those defined after it in the module. Where a literal appears more than once on a line, the last is the judgment's: `Γ ⊢ λ x: T₁. t₂ : T₁ → T₂`. |
+| `x ∈ Y`, `x ∉ Y` | a premise: `x` is somewhere, or nowhere, in the list `Y` |
+| `a ≠ b` | a premise: different terms |
+| `a = b` | a premise: `a` names, or has to match, the term `b` |
+
+These premises are judgments of their own, so a derivation shows them, with
+the terms they held of. Derivations and search traces are printed in the
+judgment's notation:
+
+```
+[] ⊢ λ x: Bool. x : Bool → Bool  T-Abs  ...
+  x′ ∉ []
+  [x′: Bool] ⊢ x′ : Bool         T-Var  ...
+    (x′ Bool) ∈ [x′: Bool]
+```
+
+Redex renames a bound variable apart whenever it opens a binder, to
+`x«35»`. Printing gives it back its own name, with a prime where that would
+clash with a different variable in what is being shown.
+
+### `~strict` languages
+
+`~strict` is for models that proofs are read off. It changes two things.
+
+- **Names are checked.** In the rules of a reduction, metafunction or
+  judgment, a name has to be a metavariable (a nonterminal, with or without a
+  subscript or prime), a literal of the grammar, or something bound, such as
+  a metafunction. Redex reads any other name as a symbol standing for itself,
+  which turns a misspelt metavariable into a rule that means something else;
+  here it is an error. The name in a call such as `f(a, b)` is not checked.
+- **A metafunction's clauses are unordered.** Its value is what the clauses
+  that apply agree on, and it is an error for them to disagree or for none to
+  apply, so a side condition cannot hide in the order of the clauses. A
+  `case:` can carry the premises above as its conditions:
+
+  ```
+  metafunction lookup(Stlc):
+    ~contract: Γ x -> T
+    lookup([x: T, x₁: T₁, ...], x) = T
+    case:
+      lookup([x₂: T₂, x₁: T₁, ...], x) = lookup([x₁: T₁, ...], x)
+      x₂ ≠ x
+  ```
+
+  A premise `T = lookup(Γ, x)` is then a step of `lookup`'s clauses: the
+  derivation shows which clause was used, and where none applies the rule
+  does not apply. A clause whose value is another call follows it the same
+  way.
+
+`j.by(term, ...)` gives the rules the derivations of a judgment end in: what
+an inversion lemma says it can have come from. `alpha_equivalent(Lang, a, b)`
+compares terms up to the names of bound variables.
+
 ## Printing terms back
 
 A `language` remembers how each production was written, so a term can be
@@ -290,6 +396,7 @@ parent's.
 ```
 language Name:
   ~extends: Parent                    // optional: define-extended-language
+  ~strict                             // optional: see "Book notation"
   nt ...: pattern                     // one alternative per line
   ~binding_forms:
     pattern-with-~refers_to ...
@@ -318,9 +425,11 @@ metafunction name(Lang):
 judgment name(Lang):
   ~mode: I I O
   ~contract: pattern ...
+  ~notation: Γ ⊢ t : T                // optional: see "Book notation"
   rule name_or_string:
     (name term ...)                   // premise: judgment use,
-    ~where pattern: term              //   ~where, or ~when
+    ~where pattern: term              //   ~where, ~when,
+    x ∈ Y                             //   or ∈ ∉ ≠ =
     ------------------------
     (name pattern ...)                // conclusion
   rule axiom:
@@ -340,6 +449,8 @@ Expressions and functions:
 | `j(term, ...)`, `j.holds(term, ...)` | does the judgment hold? All positions, or inputs only |
 | `j.solve(input, ...)` | list of outputs (a list of lists if several outputs) |
 | `j.derive(term, ...)` | list of `Derivation`s |
+| `j.by(term, ...)` | the rules those derivations end in |
+| `alpha_equivalent(Lang, expr, expr)` | equal up to the names of bound variables |
 | `j.explain(term, ...)` | print each derivation as a stack, or the failed search |
 | `j.trace(term, ...)` | the search as an `Attempt`, failures included |
 | `j.rules` | rule names |
@@ -394,7 +505,20 @@ Expressions and functions:
 - `surface_string` uses Redex's internal `compile-pattern` / `match-pattern`
   to test nonterminal membership, which is not a documented interface.
 - `:` and `|` are shrubbery punctuation and never appear in a term. To use
-  them as symbols, write `#{:}` / `#{\|}`.
+  them as symbols, write `#{:}` / `#{\|}`. A colon in a production or a
+  judgment's notation is written as itself and only says where a part ends.
+- A keyword form nested in a part of another that is not the last needs
+  parentheses when they share a literal, as in
+  `if (if a then b else c) then d else e`.
+- A judgment's notation is known in the module that defines it. From another
+  module, write `j(term, ...)`.
+- Two judgments whose notations have the same shape cannot be told apart;
+  the one defined last is taken.
+- In a `~strict` language a name used before its definition is refused unless
+  it is called, as in `f(a)`. Define a metafunction before the rules that use
+  it in S-expression style or by a notation.
+- The fresh-name printing gives a renamed variable a prime per clash, so a
+  term with several renamed copies of `x` shows `x′`, `x′′`.
 - A value spliced in with `$` must already be a Redex term: symbols, numbers,
   strings, and `PairList`s. A Rhombus `List` is not converted.
 - Not wrapped yet: `define-relation`, `define-union-language`, `context-closure` / `compatible-closure`,
