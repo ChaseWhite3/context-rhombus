@@ -19,6 +19,8 @@
 ;;   variables under one ellipsis       one list of tuples; each use is a
 ;;                                        map over it
 ;;   a premise followed by `...`        Forall over that list
+;;   a call under an ellipsis           a part of each tuple for its value
+;;   an ellipsis under an ellipsis      a list inside each tuple
 ;;
 ;; A rule that uses something outside this (a Rhombus side condition, an
 ;; ellipsis this does not understand) is left out, with a comment saying
@@ -198,6 +200,7 @@
     (match t
       [`(nt ,n) (type-name n)]
       [`(atom ,s) s]
+      [`(raw ,s) (wrap s)]
       [`(list ,e) (wrap (format "list ~a" (type->string e #t)))]
       [`(shape ,s)
        (match (shape-args s)
@@ -282,9 +285,15 @@
     (define conditions '())           ; premises this translation adds, newest first
     ;; Variables under `...`. Those that stand under the same ellipsis
     ;; anywhere in the rule are one group, and a group is one list, of
-    ;; tuples with a part for each of its variables.
-    (define member-of (make-hasheq))  ; variable -> (cons group index)
-    (define element #f)               ; the group whose element `e` is in scope
+    ;; tuples with a part for each of its members. A member is a variable,
+    ;; the value of a metafunction call made once for each element, or,
+    ;; for variables under a second ellipsis, a group in turn: a list
+    ;; inside each element.
+    (define member-of (make-hasheq))  ; variable or call's value -> (cons group index)
+    (define call-values (make-hash))  ; a call under an ellipsis -> the name for its value
+    (define value-types (make-hasheq)); that name -> its type
+    (define stated (make-hash))       ; calls whose premise has been added
+    (define scope '())                ; the groups whose elements are in scope, innermost first
     (define counter 0)
     (define (declare! name type)
       (define str (type->string type))
@@ -299,83 +308,177 @@
       (declare! name type)
       name)
 
-    (struct group (members var))
+    (struct group ([members #:mutable] parent depth [var #:mutable]))
     (define (vars-in p)
       (remove-duplicates
        (let loop ([p p])
          (cond [(pair? p) (append-map loop p)]
                [(and (symbol? p) (not (ellipsis? p)) (var-prefix p)) (list p)]
                [else '()]))))
-    (define (find-groups! everything)
-      ;; what stands under each ellipsis, and what stands outside all of them
-      (define outside '())
-      (define under '())
-      (let walk ([p everything] [inside? #f])
-        (cond
-          [(pair? p)
-           (let loop ([p p])
-             (match p
-               [(list* x (? ellipsis?) rest)
-                (when inside? (give-up "an ellipsis under an ellipsis"))
-                (set! under (cons (vars-in x) under))
-                (walk x #t)
-                (loop rest)]
-               [(cons x rest) (walk x inside?) (loop rest)]
-               [_ (void)]))]
-          [(and (symbol? p) (not (ellipsis? p)) (var-prefix p) (not inside?))
-           (set! outside (cons p outside))]
-          [else (void)]))
-      ;; a variable seen outside is one thing throughout, not a list
-      (define occurrences
-        (for/list ([vs (in-list (reverse under))])
-          (define ms (filter (lambda (v) (not (memq v outside))) vs))
-          (when (null? ms) (give-up "an ellipsis that repeats no variable of its own"))
-          ms))
-      (define merged
-        (for/fold ([groups '()]) ([ms (in-list occurrences)])
-          (define-values (touching apart)
-            (partition (lambda (g) (ormap (lambda (v) (memq v g)) ms)) groups))
-          (append apart (list (remove-duplicates (append (apply append touching) ms))))))
-      (for ([ms (in-list merged)])
-        (for ([v (in-list ms)])
-          (when (eq? (var-prefix v) 'any)
-            (give-up "~a ... has no type to go by" v)))
-        (define name (string-append (apply string-append (map var-name ms)) "s"))
-        (define g (group ms name))
-        (declare! name `(list (shape ,(map (lambda (v) (main-of (var-prefix v))) ms))))
-        (for ([v (in-list ms)] [i (in-naturals)])
-          (hash-set! member-of v (cons g i))
-          ;; each v is a value: said of the whole list
-          (when (hash-ref refines (var-prefix v) #f)
-            (define pred (hash-ref pred-names (var-prefix v)))
-            (set! conditions
-                  (cons (if (= (length ms) 1)
-                            (format "Forall ~a ~a" pred name)
-                            (format "Forall (fun e => ~a ~a) ~a" pred (part-of "e" i (length ms)) name))
-                        conditions))))))
+    (define (call? p) (and (pair? p) (symbol? (car p)) (hash-ref functions (car p) #f) #t))
+    ;; the name of a group's element where it is in scope
+    (define (element-name g) (if (= (group-depth g) 1) "e" (format "e~a" (sub1 (group-depth g)))))
     ;; part i of n of an element: a tuple (a, b, c) is ((a, b), c)
     (define (part-of e i n)
       (cond [(= n 1) e]
             [(= i (sub1 n)) (format "(snd ~a)" e)]
             [else (part-of (format "(fst ~a)" e) i (sub1 n))]))
-    ;; `body`, a term about one element `e` of the group, for every element
+    (define (member-term m)
+      (match-define (cons g i) (hash-ref member-of m))
+      (part-of (element-name g) i (length (group-members g))))
+    ;; the list a group is: a variable, or a part of its parent's element
+    (define (group-list g)
+      (if (group-parent g) (member-term g) (group-var g)))
+    ;; `body`, about one element of g, said of every element
+    (define (for-all g body)
+      (define e (element-name g))
+      (define said
+        (match (regexp-match #rx"^([A-Za-z_][A-Za-z0-9_']*) (.*)$" body)
+          [(list _ pred (== e)) (format "Forall ~a ~a" pred (group-list g))]
+          [_ (format "Forall (fun ~a => ~a) ~a" e body (group-list g))]))
+      (if (group-parent g) (for-all (group-parent g) said) said))
+    (define (member-type m)
+      (cond [(group? m) `(raw ,(format "list ~a" (element-type m #t)))]
+            [(hash-ref value-types m #f)]
+            [else `(nt ,(main-of (var-prefix m)))]))
+    (define (element-type g [parens? #f])
+      (define parts (map (lambda (m) (type->string (member-type m) #t)) (group-members g)))
+      (cond [(= (length parts) 1) (car parts)]
+            [parens? (format "(~a)" (string-join parts " * "))]
+            [else (string-join parts " * ")]))
+
+    (define (find-groups! everything)
+      ;; how deep under ellipses each variable stands at its shallowest, and
+      ;; what stands under each ellipsis
+      (define depth-of (make-hasheq))
+      (define under '()) ; (cons depth variables), outermost first
+      (let walk ([p everything] [depth 0])
+        (cond
+          [(pair? p)
+           (let loop ([p p])
+             (match p
+               [(cons x (and rest (cons (? ellipsis?) _)))
+                (define-values (dots after) (splitf-at rest ellipsis?))
+                (define inner (+ depth (length dots)))
+                (when (> inner 2) (give-up "more than two ellipses deep"))
+                (for ([d (in-range (add1 depth) (add1 inner))])
+                  (set! under (cons (cons d (vars-in x)) under)))
+                (walk x inner)
+                (loop after)]
+               [(cons x rest) (walk x depth) (loop rest)]
+               [_ (void)]))]
+          [(and (symbol? p) (not (ellipsis? p)) (var-prefix p))
+           (hash-update! depth-of p (lambda (d) (min d depth)) depth)]
+          [else (void)]))
+      (define (depth v) (hash-ref depth-of v))
+      ;; variables that stand under one ellipsis together are one group
+      (define (grouped level)
+        (for/fold ([groups '()])
+                  ([o (in-list (reverse under))] #:when (= (car o) level))
+          (define ms (filter (lambda (v) (>= (depth v) level)) (cdr o)))
+          (when (null? ms)
+            (give-up "an ellipsis that repeats no variable of its own"))
+          (define-values (touching apart)
+            (partition (lambda (g) (ormap (lambda (v) (memq v g)) ms)) groups))
+          (append apart (list (remove-duplicates (append (apply append touching) ms))))))
+      (define tops (grouped 1))
+      (define inners (grouped 2))
+      (define groups
+        (for/list ([vs (in-list tops)])
+          (define g (group (filter (lambda (v) (= (depth v) 1)) vs) #f 1 #f))
+          (set-group-members!
+           g
+           (append (group-members g)
+                   (for/list ([ws (in-list inners)] #:when (memq (car ws) vs))
+                     (group (filter (lambda (v) (= (depth v) 2)) ws) g 2 #f))))
+          g))
+      (define (index! g)
+        (for ([m (in-list (group-members g))] [i (in-naturals)])
+          (hash-set! member-of m (cons g i))
+          (when (group? m) (index! m))))
+      (for-each index! groups)
+      ;; a call under an ellipsis has a value for each element: of the
+      ;; deepest group one of its arguments belongs to
+      (let walk ([p everything])
+        (when (pair? p)
+          (for-each walk p)
+          (when (and (call? p) (not (hash-ref call-values p #f)))
+            (define among
+              (filter values
+                      (for/list ([a (in-list (cdr p))])
+                        (define inside
+                          (append (vars-in a)
+                                  (let loop ([a a])
+                                    (cond [(hash-ref call-values a #f) => list]
+                                          [(pair? a) (append-map loop a)]
+                                          [else '()]))))
+                        (for/fold ([best #f]) ([v (in-list inside)])
+                          (define g (and (hash-ref member-of v #f) (car (hash-ref member-of v))))
+                          (if (and g (or (not best) (> (group-depth g) (group-depth best)))) g best)))))
+            (unless (null? among)
+              (define g (argmax group-depth among))
+              (define f (hash-ref functions (car p)))
+              (unless (caddr f)
+                (give-up "~a has no ~~contract, so the type of its value is not known" (car p)))
+              (define name (string->uninterned-symbol (format "~a" (car p))))
+              (hash-set! call-values p name)
+              (hash-set! value-types name (caddr f))
+              (set-group-members! g (append (group-members g) (list name)))
+              (index! g)))))
+      (for ([g (in-list groups)])
+        (for ([v (in-list (vars-in (let names ([g g])
+                                     (for/list ([m (in-list (group-members g))])
+                                       (if (group? m) (names m) m)))))])
+          (when (eq? (var-prefix v) 'any)
+            (give-up "~a ... has no type to go by" v)))
+        (define (names-of g)
+          (apply string-append
+                 (for/list ([m (in-list (group-members g))])
+                   (cond [(group? m) (names-of m)]
+                         [(hash-ref value-types m #f) ""]
+                         [else (var-name m)]))))
+        (set-group-var! g (string-append (names-of g) "s"))
+        (declare! (group-var g) `(raw ,(format "list ~a" (element-type g #t))))
+        ;; each v is a value: said of the whole list
+        (let conditions-of ([g g])
+          (for ([m (in-list (group-members g))])
+            (cond
+              [(group? m) (conditions-of m)]
+              [(hash-ref value-types m #f) (void)]
+              [(hash-ref refines (var-prefix m) #f)
+               (set! conditions
+                     (cons (for-all g (format "~a ~a" (hash-ref pred-names (var-prefix m))
+                                              (member-term m)))
+                           conditions))]
+              [else (void)])))))
+    ;; `body`, a term about one element of g, for every element
     (define (over g body)
       (define n (length (group-members g)))
-      (define whole (tuple (for/list ([i (in-range n)]) (part-of "e" i n))))
-      (cond [(equal? body whole) (group-var g)]
-            [(equal? body "(fst e)") (format "(map fst ~a)" (group-var g))]
-            [(equal? body "(snd e)") (format "(map snd ~a)" (group-var g))]
-            [else (format "(map (fun e => ~a) ~a)" body (group-var g))]))
+      (define e (element-name g))
+      (define whole (tuple (for/list ([i (in-range n)]) (part-of e i n))))
+      (cond [(equal? body whole) (group-list g)]
+            [(equal? body (format "(fst ~a)" e)) (format "(map fst ~a)" (group-list g))]
+            [(equal? body (format "(snd ~a)" e)) (format "(map snd ~a)" (group-list g))]
+            [else (format "(map (fun ~a => ~a) ~a)" e body (group-list g))]))
     ;; run `thunk` with an element of the group that `x` repeats in scope
     (define (with-element x thunk)
-      (define ms (filter (lambda (v) (hash-ref member-of v #f)) (vars-in x)))
-      (when (null? ms) (give-up "~a ... repeats no variable" x))
-      (when element (give-up "an ellipsis under an ellipsis"))
-      (define g (car (hash-ref member-of (car ms))))
+      (define level (add1 (length scope)))
+      (define g
+        (or (for/or ([v (in-list (vars-in x))])
+              (define m (hash-ref member-of v #f))
+              (and m
+                   (let climb ([g (car m)])
+                     (cond [(not g) #f]
+                           [(= (group-depth g) level) g]
+                           [else (climb (group-parent g))]))))
+            (give-up "~a ... repeats no variable" x)))
+      (unless (or (not (group-parent g)) (memq (group-parent g) scope))
+        (give-up "~a ... is used outside the ellipsis it belongs under" x))
+      (define saved scope)
       (dynamic-wind
-       (lambda () (set! element g))
+       (lambda () (set! scope (cons g scope)))
        (lambda () (values g (thunk)))
-       (lambda () (set! element #f))))
+       (lambda () (set! scope saved))))
 
     ;; a pattern as a Rocq term of the given type
     (define (tr p type)
@@ -410,12 +513,9 @@
         [else
          ;; a variable under an ellipsis is a part of the element in scope
          (define member (hash-ref member-of p #f))
-         (when (and member (not (eq? element (car member))))
+         (when (and member (not (memq (car member) scope)))
            (give-up "~a is used both under an ellipsis and on its own" p))
-         (define name
-           (if member
-               (part-of "e" (cdr member) (length (group-members (car member))))
-               (var-name p)))
+         (define name (if member (member-term p) (var-name p)))
          (define (declare! n t) (unless member (declare-variable! n t)))
          (define own `(nt ,prefix))
          (define wanted (match type [`(nt ,n) n] [_ #f]))
@@ -443,10 +543,24 @@
     (define (tr-call p f)
       (match-define (list rel arg-types result-type) f)
       (unless arg-types (give-up "~a has no ~~contract, so the type of its value is not known" (car p)))
-      (when element (give-up "a call of ~a under an ellipsis" (car p)))
       (unless (= (length (cdr p)) (length arg-types))
         (give-up "~a is given ~a arguments" (car p) (length (cdr p))))
       (define args (map tr (cdr p) arg-types))
+      (define per-element (hash-ref call-values p #f))
+      (cond
+        [per-element
+         ;; a value for each element: a part of the element, and the
+         ;; premise said of every element
+         (define g (car (hash-ref member-of per-element)))
+         (unless (memq g scope) (give-up "a call of ~a outside its ellipsis" (car p)))
+         (define r (member-term per-element))
+         (unless (hash-ref stated p #f)
+           (hash-set! stated p #t)
+           (set! conditions
+                 (cons (for-all g (string-join (append (list rel) args (list r)) " ")) conditions)))
+         r]
+        [else (tr-call-once rel args result-type)]))
+    (define (tr-call-once rel args result-type)
       (define r (new-var result-type))
       (set! conditions (cons (string-join (append (list rel) args (list r)) " ") conditions))
       r)
@@ -504,6 +618,15 @@
         (let loop ([p p])
           (match p
             ['() '()]
+            ;; `x ... ...`: the lists for each element, end to end
+            [(list* x (? ellipsis?) (? ellipsis?) rest)
+             (define-values (g inner) (with-element x (lambda () (tr-repeated x elem))))
+             (define e (element-name g))
+             (cons (cons 'many
+                         (if (equal? inner e)
+                             (format "(concat ~a)" (group-list g))
+                             (format "(flat_map (fun ~a => ~a) ~a)" e inner (group-list g))))
+                   (loop rest))]
             [(list* x (? ellipsis?) rest) (cons (cons 'many (tr-repeated x elem)) (loop rest))]
             [(cons x rest) (cons (cons 'one (tr x elem)) (loop rest))])))
       (let build ([segs segments])
@@ -561,7 +684,7 @@
           ['() '()]
           [(list* p (? ellipsis?) rest)
            (define-values (g body) (with-element p (lambda () (tr-premise p))))
-           (cons (format "Forall (fun e => ~a) ~a" body (group-var g)) (loop rest))]
+           (cons (for-all g body) (loop rest))]
           [(cons p rest) (cons (tr-premise p) (loop rest))])))
     (define binders
       (let group ([vs (reverse vars)])

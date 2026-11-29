@@ -439,6 +439,8 @@ What each thing becomes:
 | `[x, ..., y, ...]`, `[x: T, ...]` beside `[x, ...]` | `xs ++ ys`, `xTs` beside `map fst xTs` |
 | a premise followed by `...`, `types(Γ, t, T) ...` | `Forall (fun e => types Γ ...) ltTs`: it holds of every element |
 | a variable named for `v` under an ellipsis, `(l v) ...` | the list, with `Forall (fun e => is_v ...)`: every element is a value |
+| a metafunction call under an ellipsis, `(l [x ↦ s] t) ...` | one more part of each tuple for the call's value, with `Forall (fun e => subst_rel ...)` |
+| an ellipsis under an ellipsis, `[[t, ...], ...]`; `[t, ..., ...]` | a list inside each element: `list (list t)`; `concat` or `flat_map` |
 
 Variables that stand under the same ellipsis anywhere in a rule are one
 list in Rocq, of tuples with a part for each variable. In TAPL's T-Rcd the
@@ -459,8 +461,7 @@ where the types of its positions come from. Anything the export does not
 understand is left out with a comment in its place saying why, and a count
 at the end of the file: a rule with a `~when` Rhombus condition, a
 metafunction of a language that is not `~strict` (its clauses are tried in
-order, which a relation does not say), an ellipsis under an ellipsis, or a
-metafunction call under an ellipsis.
+order, which a relation does not say), or ellipses more than two deep.
 
 **Binding.** Names are strings and a term is the term as written; nothing
 is renamed. What Redex does by renaming a bound name apart whenever it opens

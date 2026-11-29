@@ -149,6 +149,47 @@ judgment advance(Rcd):
     ─────────────────
     advance((record (l₁ v₁) ... (l t) (l₂ t₂) ...), (record (l₁ v₁) ... (l t′) (l₂ t₂) ...))
 
+// A call under an ellipsis, and an ellipsis under an ellipsis.
+language Nest:
+  ~strict
+  t: true
+     (pair t t)
+     (record (l t) ...)
+  v: true
+     (pair v v)
+  rows: [[t, ...], ...]
+  ts: [t, ...]
+  l: variable_not_otherwise_mentioned
+
+metafunction flatten(Nest):
+  ~contract: rows -> ts
+  flatten([[t, ...], ...]) = [t, ..., ...]
+
+metafunction swap_pairs(Nest):
+  ~contract: t -> t
+  swap_pairs(true) = true
+  swap_pairs((pair t₁ t₂)) = (pair swap_pairs(t₂) swap_pairs(t₁))
+  swap_pairs((record (l t) ...)) = (record (l swap_pairs(t)) ...)
+
+// every term a record's fields hold, by a premise that gives a list for each
+metafunction leaves(Nest):
+  ~contract: t -> ts
+  leaves(true) = [true]
+  case:
+    leaves((pair t₁ t₂)) = [t₃, ..., t₄, ...]
+    [t₃, ...] = leaves(t₁)
+    [t₄, ...] = leaves(t₂)
+  case:
+    leaves((record (l t) ...)) = [t₁, ..., ...]
+    [t₁, ...] = leaves(t)
+    ...
+
+judgment all_values(Nest):
+  ~mode: I
+  ~contract: rows
+  rule "values":
+    all_values([[v, ...], ...])
+
 module test:
   def arith = rocq(Arith)
   fun has(text :: String, part :: String): text.contains(part)
@@ -256,3 +297,20 @@ module test:
   check has(rcd, "  | E_Rcd : forall (l_1v_1s l_2t_2s : list (Rcd_l * Rcd_t)) (l : Rcd_l) (t t_' : Rcd_t),\n      Forall (fun e => is_v (snd e)) l_1v_1s ->\n      advance t t_' ->") ~is #true
   check has(rcd, "  | v_record : forall (l_1v_2s : list (Rcd_l * Rcd_t)),\n      Forall (fun e => is_v (snd e)) l_1v_2s ->\n      is_v (t_record l_1v_2s)") ~is #true
   check has(rcd, "not exported") ~is #false
+
+  // An ellipsis under an ellipsis is a list in each element: flattening is
+  // `concat`, and a condition on the innermost variables is said twice over.
+  def nest = rocq(Nest)
+  check term(Nest, flatten([[true], [], [true, true]])).length() ~is 3
+  check has(nest, "  | flatten_1 : forall (ts : list (list Nest_t)),\n      flatten_rel ts (concat ts)") ~is #true
+  check has(nest, "      Forall (fun e => Forall is_v e) vs ->\n      all_values vs") ~is #true
+  // A call under an ellipsis has a value for each element: one more part
+  // of the tuple, with the premise said of every element.
+  check term(Nest, swap_pairs((record (a (pair true (pair true true)))))) ~is term(Nest, (record (a (pair (pair true true) true))))
+  check has(nest, "  | swap_pairs_3 : forall (lts : list (Nest_l * Nest_t * Nest_t)),\n      Forall (fun e => swap_pairs_rel (snd (fst e)) (snd e)) lts ->") ~is #true
+  check has(nest, "      swap_pairs_rel (t_record (map (fun e => ((fst (fst e)), (snd (fst e)))) lts)) (t_record (map (fun e => ((fst (fst e)), (snd e))) lts))") ~is #true
+  // both together: a premise that gives a list for each field
+  check term(Nest, leaves((record (a true) (b (pair true true))))).length() ~is 3
+  check has(nest, "  | leaves_3 : forall (ltt_1s : list (Nest_l * Nest_t * (list Nest_t))),\n      Forall (fun e => leaves_rel (snd (fst e)) (snd e)) ltt_1s ->") ~is #true
+  check has(nest, "(flat_map (fun e => (snd e)) ltt_1s)") ~is #true
+  check has(nest, "not exported") ~is #false
