@@ -650,6 +650,12 @@ the record and its type are each a `map` over it:
 
 To use such a rule, give it the list: `apply (T_Rcd [("a", t_true, T_Bool)])`.
 
+A judgment with such a premise also gets an induction principle,
+`types_ind'`, stated and proved in the file. The one Rocq derives for it has
+no hypothesis about the elements of the list, so an induction over typing
+derivations could say nothing about a record's fields; `induction H using
+types_ind'` gives one for each field.
+
 A judgment or metafunction needs a `~contract` to be exported: that is
 where the types of its positions come from. Anything the export does not
 understand is left out with a comment in its place saying why, and a count

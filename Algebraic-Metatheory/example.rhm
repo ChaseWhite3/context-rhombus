@@ -315,6 +315,9 @@ module test:
     DependentRelation.from_judgment(types.handle, ~index: 0, ~source: 1, ~target: 2,
                                     ~source_domain: closed, ~target_domain: types_of).at(term(Stlc, []))
   check phi_t.converse().compose(phi_t).leq(Relation.identity(types_of)) ~is #true
+  // uniqueness needs the context to give each name one type: with x at
+  // two types, x has both
+  check Set(& phi.at(term(Stlc, [x: Nat, x: Bool])).solve(x)) ~is Set(Nat, Bool)
   // progress: a typed term is a value or steps. As coreflexives: typed ≤ value ∨ steps
   def typed = Relation.coreflexive(closed, "has a type", fun (t): phi_c.solve(t) != [])
   def value = Relation.coreflexive(closed, "is a value", is_value)
@@ -322,6 +325,30 @@ module test:
   check typed.leq(value.join(steps)) ~is #true
   // and the terms without a type show it is not vacuous
   check Relation.identity(closed).leq(value.join(steps)) ~is #false
+
+  // RECORDS. A record's fields are in order, and a projection takes the
+  // first with its label, in typing and in evaluation alike.
+  def rec = term(Stlc, (record (a zero) (b true) (a true)))
+  check phi.at(g1).solve(rec) ~is [term(Stlc, (Fields (a Nat) (b Bool) (a Bool)))]
+  check phi.at(g1).solve(term(Stlc, $rec . a)) ~is [Nat]
+  check phi.at(g1).solve(term(Stlc, $rec . b)) ~is [Bool]
+  check phi.at(g1).solve(term(Stlc, $rec . c)) ~is []
+  check reduces.solve(term(Stlc, $rec . a)) ~is [term(Stlc, zero)]
+  // a field steps only once the fields before it are values
+  def stepping = term(Stlc, (record (a ((λ z: Nat. z) zero)) (b ((λ z: Nat. z) zero))))
+  check reduces.solve(stepping) ~is [term(Stlc, (record (a zero) (b ((λ z: Nat. z) zero))))]
+  // preservation and progress on a few records
+  def with_records:
+    [rec, stepping, term(Stlc, $rec . a), term(Stlc, $stepping . b),
+     term(Stlc, (record (f (λ z: Nat. succ z))) . f), term(Stlc, ((record (f (λ z: Nat. succ z))) . f) zero)]
+  check (for all (t in with_records):
+           def now = phi.at(term(Stlc, [])).solve(t)
+           now.length() == 1
+             && (for all (next in reduces.solve(t)): phi.at(term(Stlc, [])).solve(next) == now)
+             && (redex_match(Stlc, v, t) || reduces.solve(t) != [])) ~is #true
+  // substitution goes into each field
+  check alpha_equivalent(Stlc, term(Stlc, subst(x, zero, (record (p x) (q (λ x: Nat. x))))),
+                         term(Stlc, (record (p zero) (q (λ x: Nat. x))))) ~is #true
 
   // CLOSURES of the homogeneous relation
   def program = term(Stlc, succ ((λ z: Nat. succ z) ((λ z: Nat. z) zero)))

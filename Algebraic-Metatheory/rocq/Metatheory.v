@@ -1,10 +1,10 @@
 (* The metatheory of the calculus, stated in the algebra of relations.
 
-   Each statement below is a `Definition` of a proposition: what would
-   have to be proved, in the form the algebra gives it. They are stated,
-   not proved; the Rhombus checks in "../example.rhm" test them on finite
-   sets of terms. What is proved here is that the different ways of
-   writing a statement agree, and some facts about particular terms. *)
+   Each statement below is a `Definition` of a proposition, in the form
+   the algebra gives it. What is proved in this file is what follows in
+   the algebra alone: that the different ways of writing a statement
+   agree, and some facts about particular terms. Preservation and progress
+   themselves, uniqueness of types and weakening are proved in Soundness.v. *)
 From Stdlib Require Import String List.
 Import ListNotations.
 From AM Require Import Relations Stlc Families.
@@ -25,8 +25,17 @@ Definition progress : Prop :=
   corefl (fun t => exists T, phi [] t T)
     ⊆ corefl is_v ⊔ corefl (fun t => exists t', reduces t t').
 
-(* uniqueness of types: φ(Γ)° ; φ(Γ) ≤ Δ *)
+(* A context is a list of assumptions, and a list can give one name two
+   types. One that does not is a function from names to types. *)
+Definition functional (Γ : Stlc_Γ) : Prop :=
+  forall x A B, In (x, A) Γ -> In (x, B) Γ -> A = B.
+
+(* uniqueness of types: φ(Γ)° ; φ(Γ) ≤ Δ, where Γ is a function. Without
+   that it is false: see `unique_types_everywhere_fails` in Soundness.v. *)
 Definition unique_types : Prop :=
+  forall Γ, functional Γ -> (phi Γ)° ;; phi Γ ⊆ id.
+(* the same asked of every context *)
+Definition unique_types_everywhere : Prop :=
   forall Γ, (phi Γ)° ;; phi Γ ⊆ id.
 
 (* weakening, as φ respecting a change of context that leaves terms and

@@ -10,7 +10,8 @@ Three levels, and every claim is at exactly one of them.
   [../rhombus-redex/tests/relations.rhm](../rhombus-redex/tests/relations.rhm).
   This says the implementation agrees with the law on those relations.
 - **Checked on listed terms.** Run on the terms written out in
-  [example.rhm](example.rhm). Evidence about the calculus, no more.
+  [example.rhm](example.rhm). Evidence about the calculus, no more. Where a
+  statement about the calculus is also proved, the table says so.
 
 ## The laws of the algebra
 
@@ -47,27 +48,80 @@ not a proof, and the proofs do not depend on it.
 
 ## The calculus
 
-Nothing about the simply typed lambda calculus is proved here. Each of
-these is checked on terms listed in the example, and stated as a
-proposition, unproved, in [rocq/Metatheory.v](rocq/Metatheory.v).
+The calculus is the simply typed lambda calculus with `Nat`, `Bool` and
+records (TAPL chapters 9 and 11).
 
-| statement | as a relation | checked on |
-|---|---|---|
-| preservation | ⟶°;φ(Γ) ≤ φ(Γ) | 11 closed terms |
-| progress | typed ≤ value ∨ steps, as coreflexives | 11 closed terms |
-| uniqueness of types | φ(Γ)°;φ(Γ) ≤ Δ | 11 closed terms, 4 types |
-| weakening | φ respects extending the context | 7 typed pairs |
-| renaming | φ respects renaming, binding and term together | 7 typed pairs, two renamings |
-| substitution | φ respects discharging an assumption | 7 typed pairs |
-| evaluation by sets of names respects renaming | ψ respects f : {x} → {w} | one pair |
+Preservation, progress, uniqueness of types and weakening are **proved**, in
+[rocq/Soundness.v](rocq/Soundness.v), for the calculus as it is exported:
+terms with names, every judgment closed under equality up to bound names by
+a rule of its own, and substitution as a relation with the book's side
+conditions. The proofs assume nothing (`Print Assumptions` reports them
+closed).
 
-Two things about them are proved, in the algebra alone, without looking
-inside the calculus:
+| statement | as a relation | proved | also checked on |
+|---|---|---|---|
+| preservation | ⟶°;φ(Γ) ≤ φ(Γ) | `preservation_proved`, for every Γ | 11 closed terms |
+| the same with a residual | φ(Γ) ≤ ⟶° → φ(Γ) | `preservation_residual_proved` | |
+| preservation along ⟶* | (⟶*)°;φ(Γ) ≤ φ(Γ) | `preservation_star_proved` | one term |
+| progress | typed ≤ value ∨ steps, as coreflexives | `progress_proved` | 11 closed terms |
+| safety | a closed typed term, evaluated any distance, is a value or steps | `type_safety` | |
+| uniqueness of types | φ(Γ)°;φ(Γ) ≤ Δ, where Γ gives each name one type | `unique_types_proved` | 11 closed terms, 4 types |
+| ... and not for every Γ | with x at two types, x has both | `unique_types_everywhere_fails` | one context |
+| weakening | φ respects extending the context | `weakening_proved`, from `typing_context` | 7 typed pairs |
+| renaming | φ respects renaming, binding and term together | `renaming_proved`, for an exchange of two names | 7 typed pairs, two renamings |
+| substitution | φ respects discharging an assumption | `subst_typing` | 7 typed pairs |
+| evaluation by sets of names respects renaming | ψ respects f : {x} → {w} | no | one pair |
 
-- `preservation_forms`: the statement with a converse and the statement
-  with a residual are equivalent.
-- `preservation_many`: preservation for one step gives preservation for
-  any number of steps.
+What the proofs needed beyond the argument in the book is the bookkeeping
+of names, and each piece is a lemma in the file:
+
+- **Free names** (`fvs`) and that terms equal up to bound names have the
+  same ones (`aeq_fvs`); that the exported free-names metafunction computes
+  them (`fv_rel_fvs`).
+- **Renaming a bound name** to any name not free in the term
+  (`aeq_rename_bound_fv`), and that exchanging a name that is not free for
+  one that does not occur changes only bound names (`aeq_swap_notfree`).
+- **Typing under a change of names and context** (`typing_perm`): one
+  lemma that is weakening, strengthening and renaming at once. It is stated
+  for a sequence of exchanges of names because of the binder: going under
+  `λ x` into a context that already uses `x`, the bound name has to be
+  exchanged for a fresh one, and the induction has to allow for it.
+- **Inversion up to bound names.** A derivation need not end in the rule
+  for the term's form; it can end in the rule for bound names. So what a
+  typing or a substitution says about a term of a given form
+  (`inv_app`, `inv_lam`, `sinv_lam`, ...) is each proved through the whole
+  derivation.
+- **Substitution is total** (`subst_total`), which progress needs to take
+  the β step, and **commutes with an exchange of names** (`subst_swap`).
+- **Uniqueness of types needs a condition** that the statement first
+  written here did not have. A context is a list, and a list can give one
+  name two types; then that name has both. `unique_types` is for contexts
+  that give each name one type (`functional`), and
+  `unique_types_everywhere_fails` proves that the condition cannot be
+  dropped. Contexts reached from the empty one by T-Abs always meet it,
+  since T-Abs only adds a name the context does not have.
+- **Records are lists of fields**, so every lemma has a case that goes
+  field by field. Three things made that workable. The export gives each
+  judgment with a premise over a list an induction principle that has a
+  hypothesis for the elements (`types_ind'`, `subst_rel_ind'`,
+  `fv_rel_ind'`), which Rocq's own do not. A rule about a record speaks of
+  one list of triples, label, term and type together, and the record and
+  its type are each a `map` over it; so the lemmas that take a derivation
+  apart say how the triples of two derivations line up (`rcd_transfer`,
+  `srcd_transfer`, `subst_fields`). And a projection takes the *first*
+  field with its label, in typing and in evaluation alike, which is what
+  makes preservation and uniqueness true of records that repeat a label
+  (`first_field`, `first_unique`).
+- **The substitution lemma** (`subst_typing`), by induction on the size of
+  the term, with the context of the body described as "Γ with x at type A,
+  hiding any x Γ already had" (`extends`).
+
+Two things are proved in the algebra alone, without looking inside the
+calculus, in [rocq/Metatheory.v](rocq/Metatheory.v): `preservation_forms`,
+that the statement with a converse and the statement with a residual are
+equivalent, and `preservation_many`, that preservation for one step gives
+it for any number of steps. `type_safety` is those two and progress put
+together.
 
 ## Not established, or not supported
 

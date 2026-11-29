@@ -371,3 +371,11 @@ module test:
   check has(f, "Lemma F_t_aeq_swap_x") && has(f, "Lemma F_t_aeq_swap_X") ~is #true
   check has(f, "Lemma F_t_aeq_trans") && has(f, "Lemma F_T_aeq_trans") ~is #true
   check has(f, "not exported") || has(f, "«") ~is #false
+
+  // A judgment with a premise for every element of a list gets an induction
+  // principle that has a hypothesis for the elements; Rocq's own has none.
+  check has(rcd, "Lemma has_type_ind' : forall (P : Rcd_t -> Rcd_T -> Prop),") ~is #true
+  check has(rcd, "Forall (fun e => has_type (snd (fst e)) (snd e)) ltTs -> Forall (fun e => P (snd (fst e)) (snd e)) ltTs -> P (t_record") ~is #true
+  check has(rcd, "  forall i1 i2, has_type i1 i2 -> P i1 i2.") ~is #true
+  // one without such a premise does not
+  check has(rcd, "advance_ind'") ~is #false

@@ -2,13 +2,18 @@
 From Stdlib Require Import String Ascii List PeanoNat Lia RelationClasses.
 Import ListNotations.
 
+Definition Stlc_x : Type := string.
+
+Definition Stlc_xs : Type := list Stlc_x.
+
+Definition Stlc_l : Type := string.
+
 Inductive Stlc_T : Type :=
   | T_Bool : Stlc_T
   | T_Nat : Stlc_T
   | T_arrow : Stlc_T -> Stlc_T -> Stlc_T
+  | T_Fields : (list (Stlc_l * Stlc_T)) -> Stlc_T
 .
-
-Definition Stlc_x : Type := string.
 
 Inductive Stlc_t : Type :=
   | t_x : Stlc_x -> Stlc_t
@@ -19,11 +24,13 @@ Inductive Stlc_t : Type :=
   | t_if : Stlc_t -> Stlc_t -> Stlc_t -> Stlc_t
   | t_app : Stlc_t -> Stlc_t -> Stlc_t
   | t_lam : Stlc_x -> Stlc_T -> Stlc_t -> Stlc_t
+  | t_record : (list (Stlc_l * Stlc_t)) -> Stlc_t
+  | t_dot : Stlc_t -> Stlc_l -> Stlc_t
 .
 
 Definition Stlc_Γ : Type := list (Stlc_x * Stlc_T).
 
-Definition Stlc_xs : Type := list Stlc_x.
+Definition Stlc_ls : Type := list Stlc_l.
 
 Create HintDb redex.
 Lemma redex_map_fresh : forall {A B : Type} (f : A -> A) (g : A -> list B) (a b : B) (l : list A),
@@ -88,6 +95,8 @@ Fixpoint Stlc_t_swap (a b : Stlc_x) (u : Stlc_t) : Stlc_t :=
   | t_if p1 p2 p3 => t_if (Stlc_t_swap a b p1) (Stlc_t_swap a b p2) (Stlc_t_swap a b p3)
   | t_app p1 p2 => t_app (Stlc_t_swap a b p1) (Stlc_t_swap a b p2)
   | t_lam p1 p2 p3 => t_lam (Stlc_x_swap a b p1) p2 (Stlc_t_swap a b p3)
+  | t_record p1 => t_record (map (fun e => ((fst e), Stlc_t_swap a b (snd e))) p1)
+  | t_dot p1 p2 => t_dot (Stlc_t_swap a b p1) p2
   end.
 
 Fixpoint Stlc_t_names (u : Stlc_t) : list Stlc_x :=
@@ -100,7 +109,35 @@ Fixpoint Stlc_t_names (u : Stlc_t) : list Stlc_x :=
   | t_if p1 p2 p3 => Stlc_t_names p1 ++ Stlc_t_names p2 ++ Stlc_t_names p3
   | t_app p1 p2 => Stlc_t_names p1 ++ Stlc_t_names p2
   | t_lam p1 p2 p3 => [p1] ++ Stlc_t_names p3
+  | t_record p1 => flat_map (fun e => Stlc_t_names (snd e)) p1
+  | t_dot p1 p2 => Stlc_t_names p1
   end.
+
+Lemma Stlc_t_ind' : forall (P : Stlc_t -> Prop),
+  (forall (p1 : Stlc_x), P (t_x p1)) ->
+  (P t_true) ->
+  (P t_false) ->
+  (P t_zero) ->
+  (forall (p1 : Stlc_t), P p1 -> P (t_succ p1)) ->
+  (forall (p1 : Stlc_t) (p2 : Stlc_t) (p3 : Stlc_t), P p1 -> P p2 -> P p3 -> P (t_if p1 p2 p3)) ->
+  (forall (p1 : Stlc_t) (p2 : Stlc_t), P p1 -> P p2 -> P (t_app p1 p2)) ->
+  (forall (p1 : Stlc_x) (p2 : Stlc_T) (p3 : Stlc_t), P p3 -> P (t_lam p1 p2 p3)) ->
+  (forall (p1 : list (Stlc_l * Stlc_t)), Forall (fun e => P (snd e)) p1 -> P (t_record p1)) ->
+  (forall (p1 : Stlc_t) (p2 : Stlc_l), P p1 -> P (t_dot p1 p2)) ->
+  forall u, P u.
+Proof.
+  intros P H1 H2 H3 H4 H5 H6 H7 H8 H9 H10. fix IH 1. intros u. destruct u.
+  all: [> apply H1; first [ match goal with |- Forall _ ?l => induction l; constructor; [ repeat split; apply IH | assumption ] end | apply IH ]
+        | apply H2; first [ match goal with |- Forall _ ?l => induction l; constructor; [ repeat split; apply IH | assumption ] end | apply IH ]
+        | apply H3; first [ match goal with |- Forall _ ?l => induction l; constructor; [ repeat split; apply IH | assumption ] end | apply IH ]
+        | apply H4; first [ match goal with |- Forall _ ?l => induction l; constructor; [ repeat split; apply IH | assumption ] end | apply IH ]
+        | apply H5; first [ match goal with |- Forall _ ?l => induction l; constructor; [ repeat split; apply IH | assumption ] end | apply IH ]
+        | apply H6; first [ match goal with |- Forall _ ?l => induction l; constructor; [ repeat split; apply IH | assumption ] end | apply IH ]
+        | apply H7; first [ match goal with |- Forall _ ?l => induction l; constructor; [ repeat split; apply IH | assumption ] end | apply IH ]
+        | apply H8; first [ match goal with |- Forall _ ?l => induction l; constructor; [ repeat split; apply IH | assumption ] end | apply IH ]
+        | apply H9; first [ match goal with |- Forall _ ?l => induction l; constructor; [ repeat split; apply IH | assumption ] end | apply IH ]
+        | apply H10; first [ match goal with |- Forall _ ?l => induction l; constructor; [ repeat split; apply IH | assumption ] end | apply IH ] ].
+Qed.
 
 (* For a constructor that holds a list: the fact about the list from the
    fact about each of its elements. An element is a term, or a tuple with
@@ -158,25 +195,25 @@ Ltac Stlc_t_swap_list_fresh a b :=
       | intuition congruence ]
   end.
 Lemma Stlc_t_swap_invol : forall a b u, Stlc_t_swap a b (Stlc_t_swap a b u) = u.
-Proof. intros a b u. induction u; simpl; f_equal; first [ Stlc_t_list_eq | auto with redex ]. Qed.
+Proof. intros a b u. induction u using Stlc_t_ind'; simpl; f_equal; first [ Stlc_t_list_eq | auto with redex ]. Qed.
 #[export] Hint Resolve Stlc_t_swap_invol : redex.
 Lemma Stlc_t_swap_comm : forall a b u, Stlc_t_swap a b u = Stlc_t_swap b a u.
-Proof. intros a b u. induction u; simpl; f_equal; first [ Stlc_t_list_eq | auto with redex ]. Qed.
+Proof. intros a b u. induction u using Stlc_t_ind'; simpl; f_equal; first [ Stlc_t_list_eq | auto with redex ]. Qed.
 #[export] Hint Resolve Stlc_t_swap_comm : redex.
 Lemma Stlc_t_swap_swap : forall a b c d u,
   Stlc_t_swap a b (Stlc_t_swap c d u) = Stlc_t_swap (Stlc_x_swap a b c) (Stlc_x_swap a b d) (Stlc_t_swap a b u).
-Proof. intros a b c d u. induction u; simpl; f_equal; first [ Stlc_t_list_eq | auto with redex ]. Qed.
+Proof. intros a b c d u. induction u using Stlc_t_ind'; simpl; f_equal; first [ Stlc_t_list_eq | auto with redex ]. Qed.
 #[export] Hint Resolve Stlc_t_swap_swap : redex.
 Lemma Stlc_t_swap_fresh : forall a b u,
   ~ In a (Stlc_t_names u) -> ~ In b (Stlc_t_names u) -> Stlc_t_swap a b u = u.
 Proof.
-  intros a b u. induction u; simpl; intros Ha Hb; rewrite ?in_app_iff in Ha, Hb; simpl in Ha, Hb;
+  intros a b u. induction u using Stlc_t_ind'; simpl; intros Ha Hb; rewrite ?in_app_iff in Ha, Hb; simpl in Ha, Hb;
     f_equal; first [ Stlc_t_swap_list_fresh a b | apply Stlc_x_swap_fresh | auto ]; intuition congruence.
 Qed.
 Lemma Stlc_t_names_swap : forall a b u,
   Stlc_t_names (Stlc_t_swap a b u) = map (Stlc_x_swap a b) (Stlc_t_names u).
 Proof.
-  intros a b u. induction u; simpl; rewrite ?map_app; simpl;
+  intros a b u. induction u using Stlc_t_ind'; simpl; rewrite ?map_app; simpl;
     first [ congruence
           | repeat match goal with
                    | |- _ ++ _ = _ ++ _ => f_equal
@@ -223,14 +260,46 @@ Inductive Stlc_t_aeq : Stlc_t -> Stlc_t -> Prop :=
       ~ In z (Stlc_t_names (t_lam q1 p2 q3)) ->
       Stlc_t_aeq (Stlc_t_swap p1 z p3) (Stlc_t_swap q1 z q3) ->
       Stlc_t_aeq (t_lam p1 p2 p3) (t_lam q1 p2 q3)
+  | aeq_t_record : forall (p1 q1 : list (Stlc_l * Stlc_t)),
+      Forall2 (fun e f => (fst e) = (fst f) /\ Stlc_t_aeq (snd e) (snd f)) p1 q1 ->
+      Stlc_t_aeq (t_record p1) (t_record q1)
+  | aeq_t_dot : forall (p1 q1 : Stlc_t) (p2 : Stlc_l),
+      Stlc_t_aeq p1 q1 ->
+      Stlc_t_aeq (t_dot p1 p2) (t_dot q1 p2)
 .
+
+Lemma Stlc_t_aeq_ind' : forall (P : Stlc_t -> Stlc_t -> Prop),
+  (forall (p1 : Stlc_x), P (t_x p1) (t_x p1)) ->
+  (P t_true t_true) ->
+  (P t_false t_false) ->
+  (P t_zero t_zero) ->
+  (forall (p1 q1 : Stlc_t), Stlc_t_aeq p1 q1 -> P p1 q1 -> P (t_succ p1) (t_succ q1)) ->
+  (forall (p1 q1 : Stlc_t) (p2 q2 : Stlc_t) (p3 q3 : Stlc_t), Stlc_t_aeq p1 q1 -> P p1 q1 -> Stlc_t_aeq p2 q2 -> P p2 q2 -> Stlc_t_aeq p3 q3 -> P p3 q3 -> P (t_if p1 p2 p3) (t_if q1 q2 q3)) ->
+  (forall (p1 q1 : Stlc_t) (p2 q2 : Stlc_t), Stlc_t_aeq p1 q1 -> P p1 q1 -> Stlc_t_aeq p2 q2 -> P p2 q2 -> P (t_app p1 p2) (t_app q1 q2)) ->
+  (forall (z : Stlc_x) (p1 q1 : Stlc_x) (p2 : Stlc_T) (p3 q3 : Stlc_t), ~ In z (Stlc_t_names (t_lam p1 p2 p3)) -> ~ In z (Stlc_t_names (t_lam q1 p2 q3)) -> Stlc_t_aeq (Stlc_t_swap p1 z p3) (Stlc_t_swap q1 z q3) -> P (Stlc_t_swap p1 z p3) (Stlc_t_swap q1 z q3) -> P (t_lam p1 p2 p3) (t_lam q1 p2 q3)) ->
+  (forall (p1 q1 : list (Stlc_l * Stlc_t)), Forall2 (fun e f => (fst e) = (fst f) /\ Stlc_t_aeq (snd e) (snd f)) p1 q1 -> Forall2 (fun e f => (fst e) = (fst f) /\ P (snd e) (snd f)) p1 q1 -> P (t_record p1) (t_record q1)) ->
+  (forall (p1 q1 : Stlc_t) (p2 : Stlc_l), Stlc_t_aeq p1 q1 -> P p1 q1 -> P (t_dot p1 p2) (t_dot q1 p2)) ->
+  forall t u, Stlc_t_aeq t u -> P t u.
+Proof.
+  intros P H1 H2 H3 H4 H5 H6 H7 H8 H9 H10. fix IH 3. intros t u H. destruct H.
+  all: [> eapply H1; first [ eassumption | match goal with HF : Forall2 _ ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ repeat match goal with Hc : _ /\ _ |- _ => destruct Hc end; repeat split; first [ assumption | apply IH; assumption ] | assumption ] end | apply IH; assumption ]
+        | eapply H2; first [ eassumption | match goal with HF : Forall2 _ ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ repeat match goal with Hc : _ /\ _ |- _ => destruct Hc end; repeat split; first [ assumption | apply IH; assumption ] | assumption ] end | apply IH; assumption ]
+        | eapply H3; first [ eassumption | match goal with HF : Forall2 _ ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ repeat match goal with Hc : _ /\ _ |- _ => destruct Hc end; repeat split; first [ assumption | apply IH; assumption ] | assumption ] end | apply IH; assumption ]
+        | eapply H4; first [ eassumption | match goal with HF : Forall2 _ ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ repeat match goal with Hc : _ /\ _ |- _ => destruct Hc end; repeat split; first [ assumption | apply IH; assumption ] | assumption ] end | apply IH; assumption ]
+        | eapply H5; first [ eassumption | match goal with HF : Forall2 _ ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ repeat match goal with Hc : _ /\ _ |- _ => destruct Hc end; repeat split; first [ assumption | apply IH; assumption ] | assumption ] end | apply IH; assumption ]
+        | eapply H6; first [ eassumption | match goal with HF : Forall2 _ ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ repeat match goal with Hc : _ /\ _ |- _ => destruct Hc end; repeat split; first [ assumption | apply IH; assumption ] | assumption ] end | apply IH; assumption ]
+        | eapply H7; first [ eassumption | match goal with HF : Forall2 _ ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ repeat match goal with Hc : _ /\ _ |- _ => destruct Hc end; repeat split; first [ assumption | apply IH; assumption ] | assumption ] end | apply IH; assumption ]
+        | eapply H8; first [ eassumption | match goal with HF : Forall2 _ ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ repeat match goal with Hc : _ /\ _ |- _ => destruct Hc end; repeat split; first [ assumption | apply IH; assumption ] | assumption ] end | apply IH; assumption ]
+        | eapply H9; first [ eassumption | match goal with HF : Forall2 _ ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ repeat match goal with Hc : _ /\ _ |- _ => destruct Hc end; repeat split; first [ assumption | apply IH; assumption ] | assumption ] end | apply IH; assumption ]
+        | eapply H10; first [ eassumption | match goal with HF : Forall2 _ ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ repeat match goal with Hc : _ /\ _ |- _ => destruct Hc end; repeat split; first [ assumption | apply IH; assumption ] | assumption ] end | apply IH; assumption ] ].
+Qed.
 
 Ltac Stlc_t_aeq_binder zexp :=
   first [ apply aeq_t_lam with (z := zexp) ].
 Lemma Stlc_t_aeq_swap : forall a b t u,
   Stlc_t_aeq t u -> Stlc_t_aeq (Stlc_t_swap a b t) (Stlc_t_swap a b u).
 Proof.
-  intros a b t u H. induction H; simpl; try (constructor; first [ Stlc_t_lists | auto with redex ]; fail).
+  intros a b t u H. induction H using Stlc_t_aeq_ind'; simpl; try (constructor; first [ Stlc_t_lists | auto with redex ]; fail).
   all: match goal with
        | Hz : ~ In ?z _ |- _ =>
            (Stlc_t_aeq_binder (Stlc_x_swap a b z) + Stlc_t_aeq_binder z);
@@ -246,7 +315,7 @@ Qed.
 #[export] Hint Resolve Stlc_t_aeq_swap : redex.
 Lemma Stlc_t_aeq_refl : forall t, Stlc_t_aeq t t.
 Proof.
-  intros t. induction t; try (constructor; first [ Stlc_t_lists | auto with redex ]; fail).
+  intros t. induction t using Stlc_t_ind'; try (constructor; first [ Stlc_t_lists | auto with redex ]; fail).
   all: match goal with
        | |- Stlc_t_aeq ?t ?t =>
            first [ solve [ let zz := fresh "zz" in
@@ -257,7 +326,7 @@ Qed.
 #[export] Hint Resolve Stlc_t_aeq_refl : redex.
 Lemma Stlc_t_aeq_sym : forall t u, Stlc_t_aeq t u -> Stlc_t_aeq u t.
 Proof.
-  intros t u H. induction H; try (constructor; first [ Stlc_t_lists | auto with redex ]; fail).
+  intros t u H. induction H using Stlc_t_aeq_ind'; try (constructor; first [ Stlc_t_lists | auto with redex ]; fail).
   all: match goal with
        | Hz : ~ In ?z _ |- _ => Stlc_t_aeq_binder z; solve [ auto with redex ]
        end.
@@ -306,7 +375,7 @@ Ltac Stlc_t_aeq_trans_step :=
   end.
 Lemma Stlc_t_aeq_trans : forall t u, Stlc_t_aeq t u -> forall v, Stlc_t_aeq u v -> Stlc_t_aeq t v.
 Proof.
-  intros t u H. induction H; intros v Hv; inversion Hv; subst;
+  intros t u H. induction H using Stlc_t_aeq_ind'; intros v Hv; inversion Hv; subst;
     try (constructor; first [ Stlc_t_lists | eauto with redex ]; fail).
   all: first [ Stlc_t_aeq_trans_step ].
 Qed.
@@ -328,6 +397,9 @@ Inductive is_v : Stlc_t -> Prop :=
       is_v nv_1
   | v_lam : forall (x_1 : Stlc_x) (T_2 : Stlc_T) (t_3 : Stlc_t),
       is_v (t_lam x_1 T_2 t_3)
+  | v_record : forall (l_1v_2s : list (Stlc_l * Stlc_t)),
+      Forall (fun e => is_v (snd e)) l_1v_2s ->
+      is_v (t_record l_1v_2s)
 with is_nv : Stlc_t -> Prop :=
   | nv_zero : is_nv t_zero
   | nv_succ : forall (nv_1 : Stlc_t),
@@ -379,11 +451,45 @@ Inductive fv_rel : Stlc_t -> Stlc_xs -> Prop :=
       fv_rel t_1 r1 ->
       without_rel r1 x any_value ->
       fv_rel (t_lam x T t_1) any_value
+  | fv_9 : forall (t : Stlc_t) (l : Stlc_l) (any_value : Stlc_xs),
+      fv_rel t any_value ->
+      fv_rel (t_dot t l) any_value
+  | fv_10 : forall (ltxs : list (Stlc_l * Stlc_t * (list Stlc_x))),
+      Forall (fun e => fv_rel (snd (fst e)) (snd e)) ltxs ->
+      fv_rel (t_record (map (fun e => ((fst (fst e)), (snd (fst e)))) ltxs)) (flat_map (fun e => (snd e)) ltxs)
   | fv_rel_alpha : forall (a1 a1' : Stlc_t) (a2 : Stlc_xs),
       Stlc_t_aeq a1 a1' ->
       fv_rel a1' a2 ->
       fv_rel a1 a2
 .
+
+Lemma fv_rel_ind' : forall (P : Stlc_t -> Stlc_xs -> Prop),
+  (forall (x : Stlc_x), P (t_x x) [x]) ->
+  (P t_true []) ->
+  (P t_false []) ->
+  (P t_zero []) ->
+  (forall (t : Stlc_t) (any_value : Stlc_xs), fv_rel t any_value -> P t any_value -> P (t_succ t) any_value) ->
+  (forall (x_1s x_2s : list Stlc_x) (t_1 t_2 : Stlc_t), fv_rel t_1 x_1s -> P t_1 x_1s -> fv_rel t_2 x_2s -> P t_2 x_2s -> P (t_app t_1 t_2) (x_1s ++ x_2s)) ->
+  (forall (x_1s x_2s x_3s : list Stlc_x) (t_1 t_2 t_3 : Stlc_t), fv_rel t_1 x_1s -> P t_1 x_1s -> fv_rel t_2 x_2s -> P t_2 x_2s -> fv_rel t_3 x_3s -> P t_3 x_3s -> P (t_if t_1 t_2 t_3) (x_1s ++ (x_2s ++ x_3s))) ->
+  (forall (x : Stlc_x) (T : Stlc_T) (t_1 : Stlc_t) (any_value r1 : Stlc_xs), fv_rel t_1 r1 -> P t_1 r1 -> without_rel r1 x any_value -> P (t_lam x T t_1) any_value) ->
+  (forall (t : Stlc_t) (l : Stlc_l) (any_value : Stlc_xs), fv_rel t any_value -> P t any_value -> P (t_dot t l) any_value) ->
+  (forall (ltxs : list (Stlc_l * Stlc_t * (list Stlc_x))), Forall (fun e => fv_rel (snd (fst e)) (snd e)) ltxs -> Forall (fun e => P (snd (fst e)) (snd e)) ltxs -> P (t_record (map (fun e => ((fst (fst e)), (snd (fst e)))) ltxs)) (flat_map (fun e => (snd e)) ltxs)) ->
+  (forall (a1 a1' : Stlc_t) (a2 : Stlc_xs), Stlc_t_aeq a1 a1' -> fv_rel a1' a2 -> P a1' a2 -> P a1 a2) ->
+  forall i1 i2, fv_rel i1 i2 -> P i1 i2.
+Proof.
+  intros P H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11. fix IH 3. intros i1 i2 H. destruct H.
+  all: [> eapply H1; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H2; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H3; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H4; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H5; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H6; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H7; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H8; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H9; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H10; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H11; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ] ].
+Qed.
 
 Inductive subst_rel : Stlc_x -> Stlc_t -> Stlc_t -> Stlc_t -> Prop :=
   | subst_1 : forall (x : Stlc_x) (t_1 : Stlc_t),
@@ -415,6 +521,12 @@ Inductive subst_rel : Stlc_x -> Stlc_t -> Stlc_t -> Stlc_t -> Prop :=
       x_1 <> x ->
       ~ In x_1 r2 ->
       subst_rel x t_1 (t_lam x_1 T t_2) (t_lam x_1 T r1)
+  | subst_10 : forall (x : Stlc_x) (t_1 t_2 : Stlc_t) (l : Stlc_l) (r1 : Stlc_t),
+      subst_rel x t_1 t_2 r1 ->
+      subst_rel x t_1 (t_dot t_2 l) (t_dot r1 l)
+  | subst_11 : forall (lts : list (Stlc_l * Stlc_t * Stlc_t)) (x : Stlc_x) (t_1 : Stlc_t),
+      Forall (fun e => subst_rel x t_1 (snd (fst e)) (snd e)) lts ->
+      subst_rel x t_1 (t_record (map (fun e => ((fst (fst e)), (snd (fst e)))) lts)) (t_record (map (fun e => ((fst (fst e)), (snd e))) lts))
   | subst_rel_alpha : forall (a1 : Stlc_x) (a2 a2' : Stlc_t) (a3 a3' : Stlc_t) (a4 a4' : Stlc_t),
       Stlc_t_aeq a2 a2' ->
       Stlc_t_aeq a3 a3' ->
@@ -422,6 +534,36 @@ Inductive subst_rel : Stlc_x -> Stlc_t -> Stlc_t -> Stlc_t -> Prop :=
       subst_rel a1 a2' a3' a4' ->
       subst_rel a1 a2 a3 a4
 .
+
+Lemma subst_rel_ind' : forall (P : Stlc_x -> Stlc_t -> Stlc_t -> Stlc_t -> Prop),
+  (forall (x : Stlc_x) (t_1 : Stlc_t), P x t_1 (t_x x) t_1) ->
+  (forall (x : Stlc_x) (t_1 : Stlc_t) (x_1 : Stlc_x), x_1 <> x -> P x t_1 (t_x x_1) (t_x x_1)) ->
+  (forall (x : Stlc_x) (t_1 : Stlc_t), P x t_1 t_true t_true) ->
+  (forall (x : Stlc_x) (t_1 : Stlc_t), P x t_1 t_false t_false) ->
+  (forall (x : Stlc_x) (t_1 : Stlc_t), P x t_1 t_zero t_zero) ->
+  (forall (x : Stlc_x) (t_1 t_2 r1 : Stlc_t), subst_rel x t_1 t_2 r1 -> P x t_1 t_2 r1 -> P x t_1 (t_succ t_2) (t_succ r1)) ->
+  (forall (x : Stlc_x) (t_1 t_2 t_3 t_4 r1 r2 r3 : Stlc_t), subst_rel x t_1 t_2 r1 -> P x t_1 t_2 r1 -> subst_rel x t_1 t_3 r2 -> P x t_1 t_3 r2 -> subst_rel x t_1 t_4 r3 -> P x t_1 t_4 r3 -> P x t_1 (t_if t_2 t_3 t_4) (t_if r1 r2 r3)) ->
+  (forall (x : Stlc_x) (t_1 t_2 t_3 r1 r2 : Stlc_t), subst_rel x t_1 t_2 r1 -> P x t_1 t_2 r1 -> subst_rel x t_1 t_3 r2 -> P x t_1 t_3 r2 -> P x t_1 (t_app t_2 t_3) (t_app r1 r2)) ->
+  (forall (x : Stlc_x) (t_1 : Stlc_t) (x_1 : Stlc_x) (T : Stlc_T) (t_2 r1 : Stlc_t) (r2 : Stlc_xs), subst_rel x t_1 t_2 r1 -> P x t_1 t_2 r1 -> fv_rel t_1 r2 -> x_1 <> x -> ~ In x_1 r2 -> P x t_1 (t_lam x_1 T t_2) (t_lam x_1 T r1)) ->
+  (forall (x : Stlc_x) (t_1 t_2 : Stlc_t) (l : Stlc_l) (r1 : Stlc_t), subst_rel x t_1 t_2 r1 -> P x t_1 t_2 r1 -> P x t_1 (t_dot t_2 l) (t_dot r1 l)) ->
+  (forall (lts : list (Stlc_l * Stlc_t * Stlc_t)) (x : Stlc_x) (t_1 : Stlc_t), Forall (fun e => subst_rel x t_1 (snd (fst e)) (snd e)) lts -> Forall (fun e => P x t_1 (snd (fst e)) (snd e)) lts -> P x t_1 (t_record (map (fun e => ((fst (fst e)), (snd (fst e)))) lts)) (t_record (map (fun e => ((fst (fst e)), (snd e))) lts))) ->
+  (forall (a1 : Stlc_x) (a2 a2' : Stlc_t) (a3 a3' : Stlc_t) (a4 a4' : Stlc_t), Stlc_t_aeq a2 a2' -> Stlc_t_aeq a3 a3' -> Stlc_t_aeq a4 a4' -> subst_rel a1 a2' a3' a4' -> P a1 a2' a3' a4' -> P a1 a2 a3 a4) ->
+  forall i1 i2 i3 i4, subst_rel i1 i2 i3 i4 -> P i1 i2 i3 i4.
+Proof.
+  intros P H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11 H12. fix IH 5. intros i1 i2 i3 i4 H. destruct H.
+  all: [> eapply H1; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H2; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H3; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H4; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H5; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H6; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H7; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H8; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H9; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H10; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H11; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H12; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ] ].
+Qed.
 
 Inductive evaluates : Stlc_t -> Stlc_t -> Prop :=
   | E_App1 : forall (t_1 t_2 t_1' : Stlc_t),
@@ -445,6 +587,19 @@ Inductive evaluates : Stlc_t -> Stlc_t -> Prop :=
   | E_If : forall (t_1 t_2 t_3 t_1' : Stlc_t),
       evaluates t_1 t_1' ->
       evaluates (t_if t_1 t_2 t_3) (t_if t_1' t_2 t_3)
+  | E_ProjRcd : forall (l_2v_2s l_1v_1s : list (Stlc_l * Stlc_t)) (l : Stlc_l) (v : Stlc_t),
+      Forall (fun e => is_v (snd e)) l_2v_2s ->
+      Forall (fun e => is_v (snd e)) l_1v_1s ->
+      is_v v ->
+      ~ In l (map fst l_1v_1s) ->
+      evaluates (t_dot (t_record (l_1v_1s ++ ((l, v) :: l_2v_2s))) l) v
+  | E_Proj : forall (t_1 : Stlc_t) (l : Stlc_l) (t_1' : Stlc_t),
+      evaluates t_1 t_1' ->
+      evaluates (t_dot t_1 l) (t_dot t_1' l)
+  | E_Rcd : forall (l_1v_1s l_2t_2s : list (Stlc_l * Stlc_t)) (l : Stlc_l) (t t_' : Stlc_t),
+      Forall (fun e => is_v (snd e)) l_1v_1s ->
+      evaluates t t_' ->
+      evaluates (t_record (l_1v_1s ++ ((l, t) :: l_2t_2s))) (t_record (l_1v_1s ++ ((l, t_') :: l_2t_2s)))
   | evaluates_alpha : forall (a1 a1' : Stlc_t) (a2 a2' : Stlc_t),
       Stlc_t_aeq a1 a1' ->
       Stlc_t_aeq a2 a2' ->
@@ -480,9 +635,44 @@ Inductive types : Stlc_Γ -> Stlc_t -> Stlc_T -> Prop :=
       types Γ t_2 T ->
       types Γ t_3 T ->
       types Γ (t_if t_1 t_2 t_3) T
+  | T_Rcd : forall (ltTs : list (Stlc_l * Stlc_t * Stlc_T)) (Γ : Stlc_Γ),
+      Forall (fun e => types Γ (snd (fst e)) (snd e)) ltTs ->
+      types Γ (t_record (map (fun e => ((fst (fst e)), (snd (fst e)))) ltTs)) (T_Fields (map (fun e => ((fst (fst e)), (snd e))) ltTs))
+  | T_Proj : forall (l_2T_2s l_1T_1s : list (Stlc_l * Stlc_T)) (Γ : Stlc_Γ) (t : Stlc_t) (l : Stlc_l) (T : Stlc_T),
+      types Γ t (T_Fields (l_1T_1s ++ ((l, T) :: l_2T_2s))) ->
+      ~ In l (map fst l_1T_1s) ->
+      types Γ (t_dot t l) T
   | types_alpha : forall (a1 : Stlc_Γ) (a2 a2' : Stlc_t) (a3 : Stlc_T),
       Stlc_t_aeq a2 a2' ->
       types a1 a2' a3 ->
       types a1 a2 a3
 .
+
+Lemma types_ind' : forall (P : Stlc_Γ -> Stlc_t -> Stlc_T -> Prop),
+  (forall (Γ : Stlc_Γ) (x : Stlc_x) (T : Stlc_T), In (x, T) Γ -> P Γ (t_x x) T) ->
+  (forall (Γ : Stlc_Γ) (x : Stlc_x) (T_1 : Stlc_T) (t_2 : Stlc_t) (T_2 : Stlc_T) (r1 : Stlc_xs) (r2 : Stlc_Γ), dom_rel Γ r1 -> extend_rel Γ x T_1 r2 -> ~ In x r1 -> types r2 t_2 T_2 -> P r2 t_2 T_2 -> P Γ (t_lam x T_1 t_2) (T_arrow T_1 T_2)) ->
+  (forall (Γ : Stlc_Γ) (t_1 t_2 : Stlc_t) (T_12 T_11 : Stlc_T), types Γ t_1 (T_arrow T_11 T_12) -> P Γ t_1 (T_arrow T_11 T_12) -> types Γ t_2 T_11 -> P Γ t_2 T_11 -> P Γ (t_app t_1 t_2) T_12) ->
+  (forall (Γ : Stlc_Γ), P Γ t_true T_Bool) ->
+  (forall (Γ : Stlc_Γ), P Γ t_false T_Bool) ->
+  (forall (Γ : Stlc_Γ), P Γ t_zero T_Nat) ->
+  (forall (Γ : Stlc_Γ) (t_1 : Stlc_t), types Γ t_1 T_Nat -> P Γ t_1 T_Nat -> P Γ (t_succ t_1) T_Nat) ->
+  (forall (Γ : Stlc_Γ) (t_1 t_2 t_3 : Stlc_t) (T : Stlc_T), types Γ t_1 T_Bool -> P Γ t_1 T_Bool -> types Γ t_2 T -> P Γ t_2 T -> types Γ t_3 T -> P Γ t_3 T -> P Γ (t_if t_1 t_2 t_3) T) ->
+  (forall (ltTs : list (Stlc_l * Stlc_t * Stlc_T)) (Γ : Stlc_Γ), Forall (fun e => types Γ (snd (fst e)) (snd e)) ltTs -> Forall (fun e => P Γ (snd (fst e)) (snd e)) ltTs -> P Γ (t_record (map (fun e => ((fst (fst e)), (snd (fst e)))) ltTs)) (T_Fields (map (fun e => ((fst (fst e)), (snd e))) ltTs))) ->
+  (forall (l_2T_2s l_1T_1s : list (Stlc_l * Stlc_T)) (Γ : Stlc_Γ) (t : Stlc_t) (l : Stlc_l) (T : Stlc_T), types Γ t (T_Fields (l_1T_1s ++ ((l, T) :: l_2T_2s))) -> P Γ t (T_Fields (l_1T_1s ++ ((l, T) :: l_2T_2s))) -> ~ In l (map fst l_1T_1s) -> P Γ (t_dot t l) T) ->
+  (forall (a1 : Stlc_Γ) (a2 a2' : Stlc_t) (a3 : Stlc_T), Stlc_t_aeq a2 a2' -> types a1 a2' a3 -> P a1 a2' a3 -> P a1 a2 a3) ->
+  forall i1 i2 i3, types i1 i2 i3 -> P i1 i2 i3.
+Proof.
+  intros P H1 H2 H3 H4 H5 H6 H7 H8 H9 H10 H11. fix IH 4. intros i1 i2 i3 H. destruct H.
+  all: [> eapply H1; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H2; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H3; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H4; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H5; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H6; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H7; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H8; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H9; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H10; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]
+        | eapply H11; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ] ].
+Qed.
 

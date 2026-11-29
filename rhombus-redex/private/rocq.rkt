@@ -651,18 +651,22 @@
       (cond [(and (symbol? p) (var-prefix p) (not (eq? (var-prefix p) 'any))) `(nt ,(var-prefix p))]
             [(and (pair? p) (symbol? (car p)) (hash-ref functions (car p) #f)) => caddr]
             [else #f]))
-    (define (list-and-element l)
-      (define lt (or (infer l) (give-up "the type of ~a is not known" l)))
+    ;; a list that is written out, `[x₁, ...]`, has the type of what is
+    ;; looked for in it
+    (define (list-and-element l [x #f])
+      (define lt (or (infer l)
+                     (let ([xt (and x (infer x))]) (and xt `(list ,xt)))
+                     (give-up "the type of ~a is not known" l)))
       (define elem (match (unfold lt) [`(list ,e) e] [_ (give-up "~a is not a list" l)]))
       (values (tr l lt) elem))
 
     (define (tr-premise p)
       (match p
         [(list 'side:∈ l x)
-         (define-values (l* elem) (list-and-element l))
+         (define-values (l* elem) (list-and-element l x))
          (format "In ~a ~a" (tr x elem) l*)]
         [(list 'side:∉ l x)
-         (define-values (l* elem) (list-and-element l))
+         (define-values (l* elem) (list-and-element l x))
          (format "~~ In ~a ~a" (tr x elem) l*)]
         [(list 'side:≠ a b)
          (define t (or (infer a) (infer b) (give-up "the type of ~a is not known" a)))
@@ -1304,6 +1308,50 @@
     (when end?
       (emit ".")
       (emit "")))
+  ;; A relation with a premise said of every element of a list, `Forall
+  ;; (fun e => rel ...) l`, gets an induction principle of its own: the one
+  ;; Rocq derives has no hypothesis for the elements.
+  (define (emit-induction rel type arity rules)
+    (define each (format "Forall (fun e => ~a " rel))
+    (define direct (string-append rel " "))
+    (define kept (filter (lambda (r) (not (eq? (car r) 'skip))) rules))
+    (define (premise l) (and (string-suffix? l " ->") (substring l 0 (- (string-length l) 3))))
+    (when (for*/or ([r (in-list kept)] [l (in-list (cdr r))])
+            (let ([h (premise l)]) (and h (string-prefix? h each))))
+      (define name (fresh-name (format "~a_ind'" rel)))
+      (define (with-P h)
+        (cond [(string-prefix? h each)
+               (string-append "Forall (fun e => P " (substring h (string-length each)))]
+              [(string-prefix? h direct) (string-append "P " (substring h (string-length direct)))]
+              [else #f]))
+      (emit "Lemma ~a : forall (P : ~a)," name type)
+      (for ([r (in-list kept)])
+        (define ls (cdr r))
+        (define binders (if (string-prefix? (car ls) "forall ") (car ls) #f))
+        (define body (if binders (cdr ls) ls))
+        (define conclusion (last body))
+        (emit "  (~a~a~a) ->"
+              (if binders (string-append binders " ") "")
+              (apply string-append
+                     (for/list ([l (in-list (drop-right body 1))])
+                       (define h (premise l))
+                       (if (with-P h) (format "~a -> ~a -> " h (with-P h)) (format "~a -> " h))))
+              (string-append "P " (substring conclusion (string-length direct)))))
+      (define args (for/list ([i (in-range 1 (add1 arity))]) (format "i~a" i)))
+      (emit "  forall ~a, ~a ~a -> P ~a."
+            (string-join args " ") rel (string-join args " ") (string-join args " "))
+      (define hs (for/list ([i (in-range 1 (add1 (length kept)))]) (format "H~a" i)))
+      (emit "Proof.")
+      (emit "  intros P ~a. fix IH ~a. intros ~a H. destruct H."
+            (string-join hs " ") (add1 arity) (string-join args " "))
+      (emit "  all: [> ~a ]."
+            (string-join
+             (for/list ([h (in-list hs)])
+               (format "eapply ~a; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]" h))
+             "\n        | "))
+      (emit "Qed.")
+      (emit "")))
+
   (define (attempt label c thunk)
     (with-handlers ([unsupported?
                      (lambda (e)
@@ -1397,7 +1445,8 @@
               (list (format "~a ->" (string-join (cons rel bs) " "))
                     (string-join (cons rel as) " "))))]
            [else '()]))
-       (emit-rules rel type (append lines alpha))]))
+       (emit-rules rel type (append lines alpha))
+       (emit-induction rel type (length types) (append lines alpha))]))
   (when (> skipped 0)
     (emit "(* ~a part~a of the model ~a not exported; see the comments above. *)"
           skipped (if (= skipped 1) "" "s") (if (= skipped 1) "is" "are")))

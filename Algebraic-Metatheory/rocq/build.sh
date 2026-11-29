@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")"
 racket export.rhm
-for f in Relations Stlc Families Metatheory; do
+for f in Relations Stlc Families Metatheory Soundness; do
   rocq compile -Q . AM "$f.v"
 done
-echo "all four files check"
+echo "all five files check"

@@ -6,7 +6,8 @@
 //
 //   racket export.rhm
 //
-// Relations.v and Metatheory.v are written by hand; see README.md.
+// Relations.v, Metatheory.v and Soundness.v are written by hand; see
+// README.md.
 import:
   "../../rhombus-redex/redex.rhm" open
   "../../rhombus-redex/relations.rhm" open

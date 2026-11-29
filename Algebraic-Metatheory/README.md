@@ -13,9 +13,9 @@ still has the derivations that put it there.
 
 | | |
 |---|---|
-| [stlc.rhm](stlc.rhm) | the model: the simply typed lambda calculus with `Nat` and `Bool` |
+| [stlc.rhm](stlc.rhm) | the model: the simply typed lambda calculus with `Nat`, `Bool` and records |
 | [example.rhm](example.rhm) | the walk through, with its checks |
-| [rocq/](rocq/) | the same in Rocq: the algebra with its laws proved, and the model exported |
+| [rocq/](rocq/) | the same in Rocq: the algebra with its laws proved, the model exported, and preservation and progress proved for it |
 | [REPORT.md](REPORT.md) | which laws are proved, which are tested, which are not supported |
 | [../rhombus-redex/relations.rhm](../rhombus-redex/relations.rhm) | the implementation |
 | [../rhombus-redex/tests/relations.rhm](../rhombus-redex/tests/relations.rhm) | the laws on finite relations |
@@ -150,5 +150,6 @@ the equality of the domain of terms.
 - **The judgment's own search is not bounded.** A judgment that does not
   terminate does not terminate here either.
 - **A check is not a proof.** Preservation on eleven terms is a check on
-  eleven terms. The proofs that exist are in `rocq/Relations.v`, and are of
-  the algebra, not of the calculus.
+  eleven terms. The proofs are in `rocq/`: of the algebra in `Relations.v`,
+  and of preservation, progress, safety, uniqueness of types and
+  weakening for this calculus in `Soundness.v`.
