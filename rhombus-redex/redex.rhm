@@ -961,10 +961,35 @@ meta:
   // Run-time information about one rule: see `redex-rule-matcher` in
   // "private/shim.rkt". The judgment's name in the conclusion is replaced
   // by `_`, and so are the outputs in the inputs-only pattern.
+  fun is_dots(t) :: Boolean:
+    t is_a Syntax && (match (t :~ Syntax)
+                      | '$(id :: Identifier)': to_string(id) == "..."
+                      | ~else: #false)
+
+  // An output is a template, and a template can say `x ... ...`, the lists
+  // for each element end to end, which a pattern cannot. For the matcher
+  // that part is any sequence: `_ ...`.
+  fun as_pattern(t):
+    match t
+    | elems :: List:
+        recur loop(es :~ List = elems) :~ List:
+          match es
+          | []: []
+          | [_, d1, d2, & rest] when is_dots(d1) && is_dots(d2):
+              let after :~ List:
+                recur skip(r :~ List = rest) :~ List:
+                  match r
+                  | [d, & more] when is_dots(d): skip(more)
+                  | ~else: r
+              [bare("_"), d1, & loop(after)]
+          | [e, & rest]: [as_pattern(e), & loop(rest)]
+    | ~else: t
+
   fun rule_matcher(lang :: Syntax, parts :: List, modes :: List) :: List:
     match parts
-    | [_, n :: List, [_, & args]]:
-        if args.length() == modes.length()
+    | [_, n :: List, [_, & args0 :: List]]:
+        let args = (for List (a in args0, m in modes): if m == #'I | a | as_pattern(a))
+        if args0.length() == modes.length()
         | let name:
             match n
             | [str]: str

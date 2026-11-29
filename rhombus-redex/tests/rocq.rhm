@@ -190,6 +190,13 @@ judgment all_values(Nest):
   rule "values":
     all_values([[v, ...], ...])
 
+// a judgment whose output says `t ... ...`
+judgment flat(Nest):
+  ~mode: I O
+  ~contract: rows ts
+  rule "flat":
+    flat([[t, ...], ...], [t, ..., ...])
+
 module test:
   def arith = rocq(Arith)
   fun has(text :: String, part :: String): text.contains(part)
@@ -314,3 +321,13 @@ module test:
   check has(nest, "  | leaves_3 : forall (ltt_1s : list (Nest_l * Nest_t * (list Nest_t))),\n      Forall (fun e => leaves_rel (snd (fst e)) (snd e)) ltt_1s ->") ~is #true
   check has(nest, "(flat_map (fun e => (snd e)) ltt_1s)") ~is #true
   check has(nest, "not exported") ~is #false
+
+  // A judgment's output can say `t ... ...` as a metafunction's can. The
+  // output is a template; where the rule's matcher needs a pattern, that
+  // part is any sequence.
+  check flat.solve([[true], [], [true, true]]) ~is [term(Nest, [true, true, true])]
+  check flat([[true], [true]], [true, true]) ~is #true
+  check flat([[true], [true]], [true]) ~is #false
+  check flat.by([[true], [true]], [true, true]) ~is ["flat"]
+  check flat.derive([[true], [true]], [true, true])[0].stack_string() ~is "flat([[true], [true]], [true, true])  flat  t = [[true], [true]]"
+  check has(nest, "      flat ts (concat ts)") ~is #true
