@@ -1,0 +1,36 @@
+#lang rhombus
+
+import:
+  "../ccg/ccg-space.rhm" open
+  "../allegory/allegory-space.rhm" open
+  "ccg-allegory-model.rkt" as bridge
+
+// Commas separate lexical items. Each item is parsed in CCG phrase space.
+// follow: (Rel / Rel) / Rel; R: Rel; S: Rel.
+def example = ccg(follow, R, S)
+def reversed = ccg(follow, S, R)
+
+// report: S / Rel. Its meaning waits for a computed relation.
+def command_example = ccg(report, follow, R, S)
+
+// The same names R and S are relation macros inside allegory(...).
+def direct = allegory(R then S)
+
+// CCG constructs the same unreduced term as `direct`: (compose R S).
+def meaning = bridge.extract_relation(example)
+
+export:
+  example
+  reversed
+  direct
+  meaning
+  command_example
+
+// Run in DrRacket. Keep clicking the right arrow:
+//   CCG: follow R S builds a Rel phrase whose meaning is (compose R S).
+//   Relation: reduce inside that phrase, keeping report waiting to its left.
+//   CCG: report consumes the finished relation and builds (command report ...).
+// The command is data; no external action is executed.
+// Use bridge.show_steps(example) for the earlier separate-stage handoff.
+module main:
+  bridge.show_embedded_steps(command_example)

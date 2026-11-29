@@ -1,0 +1,23 @@
+#lang rhombus
+import:
+  "../ccg/ccg-space.rhm":
+    except: on_simulator
+    open
+  "../events/event-space.rhm" open
+  "../events/redex-events.rkt" as model
+  "bridge-space.rhm" open
+  "bridge-model.rkt" as bridge
+
+// Snapshot of Closer's seven public exchange records. Start with case 0.
+def records = bridge.read_records()
+def record = bridge.record_at(records, 0)
+def simulator = model.simulator_1
+def example = ccg(silence_each,
+                  bridge_objects(record, simulator),
+                  host(bridge.on_phrase(simulator)))
+def initial_world = bridge.world_for(record)
+export: example initial_world record
+
+module main:
+  bridge.show_comparison(record)
+  model.show_steps(example, initial_world)

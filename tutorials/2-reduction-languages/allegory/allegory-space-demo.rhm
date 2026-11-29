@@ -1,0 +1,43 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "allegory-space.rhm" open
+  "allegory-model.rkt" as model
+
+// R = {(a,b), (a,c)}; S = {(b,d), (c,d), (c,e)}.
+// This builds (compose R S) as data; Redex will reduce it later.
+def example = allegory(R then S)
+def reversed = allegory(S then R)
+
+// Define new notation in the imported space.
+relation.macro 'routes':
+  'R'
+
+// The same spelling can also name an ordinary expression-space variable.
+def routes = 42
+def host_value = routes
+def with_alias = allegory(routes then S)
+
+// host(...) switches back to expression space and finds this lexical binding.
+def chosen_relation = model.R
+def with_host = allegory(host(chosen_relation) then S)
+
+// Chaining groups to the left; parentheses can select a different tree.
+def chained = allegory(R then S then R)
+def grouped = allegory(R then (S then R))
+
+export:
+  example
+  reversed
+  host_value
+  with_alias
+  with_host
+  chained
+  grouped
+
+// Run in DrRacket: inspect the input, then step to (rel (a d) (a e)).
+// Change `example` to `reversed` below to see an empty result.
+module main:
+  println(example)
+  model.show_steps(example)

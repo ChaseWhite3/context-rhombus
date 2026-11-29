@@ -1,0 +1,26 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "../ccg/ccg-space.rhm" open
+  "redex-events.rkt" as model
+
+export:
+  event
+  silence_each
+  objects_from
+  on_simulator
+
+// Role labels are syntax; their fillers are ordinary expressions whose
+// bindings survive expansion. The result is data describing an event.
+expr.macro 'event $(verb :: Identifier)[$(role :: Identifier): $(target :: expr_meta.Parsed), on: $(place :: expr_meta.Parsed)]':
+  def v = to_string(verb)
+  def r = to_string(role)
+  'model.event($v, $r, $target, $place)'
+
+phrase.macro 'silence_each':
+  'host(model.silence_each)'
+phrase.macro 'objects_from($(records :: expr_meta.Parsed), $(place :: expr_meta.Parsed))':
+  'host(model.objects_from($records, $place))'
+phrase.macro 'on_simulator':
+  'host(model.on_simulator)'

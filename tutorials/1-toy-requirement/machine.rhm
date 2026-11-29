@@ -1,0 +1,29 @@
+#lang rhombus
+
+// Always makes a new list, The FIRST list element is the top of the stack.
+fun step(instruction, stack):
+  match instruction
+  | [#'PUSH, n]:
+      [n, & stack] //construct an n-list first, followed by the existing stack's elements
+  | [#'ADD]:
+      match stack
+      | [right, left, & rest]: //bind the top two values and the remaining stack (the "remaining stack" is technically spread inside the program)
+          [left + right, & rest]
+  | [#'SUBTRACT]:
+      match stack
+      | [right, left, & rest]: //stack position and
+          [left - right, & rest] //operand role are different things
+  | [#'MULTIPLY]:
+      match stack
+      | [right, left, & rest]:
+          [left * right, & rest]
+
+fun execute(instructions, stack):
+  match instructions
+  | []:
+      stack
+  | [instruction, & remaining]:
+      execute(remaining, step(instruction, stack))
+
+execute([[#'PUSH, 2], [#'PUSH, 3], [#'PUSH, 4], [#'ADD], [#'MULTIPLY]], [])
+execute([[#'PUSH, 2], [#'PUSH, 3], [#'PUSH, 4], [#'SUBTRACT], [#'MULTIPLY]], [])

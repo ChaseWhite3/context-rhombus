@@ -1,0 +1,6 @@
+#lang rhombus
+ 
+import:
+  "cake.rhm" open
+ 
+print_cake(math.random(30))

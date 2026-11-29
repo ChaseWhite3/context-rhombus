@@ -1,0 +1,74 @@
+#lang rhombus
+
+import:
+  "translate.rhm" open
+
+export:
+  compile_tree
+  step
+
+// Each instruction is a list; the compiled program is a list of instructions.
+fun compile_tree(tree):
+  match tree
+  | n :: Number: //a number produces an instruction to push it onto the stack
+      [[#'PUSH, n]]
+  | [#'add, left, right]:
+      compile_tree(left) ++ compile_tree(right) ++ [[#'ADD]]
+  | [#'subtract, left, right]:
+      compile_tree(left) ++ compile_tree(right) ++ [[#'SUBTRACT]]
+  | [#'multiply, left, right]:
+      compile_tree(left) ++ compile_tree(right) ++ [[#'MULTIPLY]]
+
+// This INSTRUCTION is a LIST BUT IT IS NOT THE STACK! 
+//     The stack is the second argument to "step" fun.
+// Always makes a new list, The FIRST list element is the top of the stack.
+fun step(instruction, stack):
+  match instruction
+  | [#'PUSH, n]:
+      [n, & stack] //construct an n-list first, followed by the existing stack's elements
+  | [#'ADD]:
+      match stack
+      | [right, left, & rest]: //bind the top two values and the remaining stack (the "remaining stack" is technically spread inside the program)
+          [left + right, & rest]
+  | [#'SUBTRACT]:
+      match stack
+      | [right, left, & rest]: //stack position and
+          [left - right, & rest] //operand role are different things
+  | [#'MULTIPLY]:
+      match stack
+      | [right, left, & rest]:
+          [left * right, & rest]
+
+fun execute(instructions, stack):
+  match instructions
+  | []:
+      stack
+  | [instruction, & remaining]:
+      println("Instruction:")
+      println(instruction)
+      println("Before:")
+      println(stack)
+
+      def next_stack = step(instruction, stack)
+
+      println("After:")
+      println(next_stack)
+
+      execute(remaining, next_stack) //Execution build a separate stack, with its top on the left!
+
+compile_tree([#'multiply, 2, [#'add, 3, 4]])
+compile_tree([#'multiply, 2, [#'subtract, 3, 4]])
+compile_tree([#'subtract, 10, 3])
+execute(
+  compile_tree([#'subtract, 10, 3]),
+  []
+)
+// expected: [7]
+
+// Source notation -> tree -> instructions -> stack.
+def subtraction_tree = translate(10 - (2 + 3))
+println("Direct interpretation:")
+run(subtraction_tree)
+println("Compiled execution:")
+execute(compile_tree(subtraction_tree), [])
+

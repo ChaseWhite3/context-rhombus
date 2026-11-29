@@ -1,0 +1,34 @@
+#lang rhombus
+
+import:
+  "../ccg/ccg-space.rhm":
+    except: on_simulator
+    open
+  "event-space.rhm" open
+  "redex-events.rkt" as model
+
+def alarm_1 = model.alarm_1
+def alarm_2 = model.alarm_2
+def simulator_1 = model.simulator_1
+
+// These describe events; constructing them does not change the world.
+def first = event silence[Acc: alarm_1, on: simulator_1]
+def unrelated = event inspect[Acc: alarm_2, on: simulator_1]
+def source = model.descriptions(first, unrelated)
+
+// Inside this NP: reverse Acc, filter to silence events, then follow on.
+// CCG waits for the resulting objects before building a new command event.
+def example = ccg(silence_each, objects_from(source, simulator_1), on_simulator)
+
+// Two silence descriptions select two objects. `each` explicitly distributes.
+def both = model.descriptions(first, event silence[Acc: alarm_2, on: simulator_1])
+def plural = ccg(silence_each, objects_from(both, simulator_1), on_simulator)
+def initial_world = model.initial_world
+
+export:
+  first unrelated source example plural initial_world
+
+// Run in DrRacket. Use Single Step, or stop at "converse: reverse the edges".
+// Change example to plural to watch both alarms become silent.
+module main:
+  model.show_steps(example, initial_world)

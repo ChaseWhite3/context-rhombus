@@ -1,0 +1,100 @@
+#lang rhombus/static
+
+import:
+  "world-mlir.rhm" open
+  "redex-mlir.rkt" as model
+  "toggle-model.rkt" as toggle_model
+  "toggle-mlir.rhm" open
+  "../events/event-demo.rhm" as events
+  "../world/world-demo.rhm" as worlds
+  "../world/redex-world.rkt" as world_model
+  "../ccg/ccg-space.rhm" open
+  lib("racket/base.rkt") as rkt
+
+// The Redex models decide what a sentence does. MLIR's verifier and the
+// solver are held to that, never the other way round. Needs mlir-opt
+// (PILLE_MLIR_PREFIX) and z3.
+
+// The numbers are the World language's own enumeration of `status`.
+check model.statuses ~is ["sounding", "silent"]
+
+// The command's meaning is not written anywhere in this lesson. It is what
+// the World model's rules do, one row per status, each naming its rule.
+check:
+  model.operations
+  ~is [{"name": "stop-alarm",
+        "roles": ["alarm-id", "simulator-id"],
+        "rows": [["sounding", "silent", "execute: sounding -> silent"],
+                 ["silent", "silent", "execute: already silent"]],
+        "needs": ["sounding", "silent"],
+        "leaves": ["silent"]}]
+// The dialect made from that table declares exactly those operations.
+check world.operation_name("stop_alarm") ~is "world.stop_alarm"
+
+// A model whose rules leave different statuses gets the table itself as its
+// meaning, and the solver reproduces every row from that meaning alone.
+def toggle_rules :: Map = toggle_model.rules
+check toggle_rules["statuses"] ~is ["sounding", "silent", "acknowledged"]
+check:
+  for List (operation :: Map in (toggle_rules["operations"] :~ List)):
+    [operation["name"], operation["needs"], rows_held(toggles, toggle_rules, operation)]
+  ~is [["toggle-alarm", ["sounding", "silent", "acknowledged"],
+        [["sounding", "silent", #true], ["silent", "sounding", #true],
+         ["acknowledged", "acknowledged", #true]]],
+       // No rule accepts a silent or acknowledged alarm: the model does not speak there.
+       ["acknowledge", ["sounding"],
+        [["sounding", "acknowledged", #true],
+         ["silent", "refused", #true], ["acknowledged", "refused", #true]]]]
+check:
+  for List (operation :: Map in (model.operations :~ List)):
+    rows_held(world, model.rules, operation)
+  ~is [[["sounding", "silent", #true], ["silent", "silent", #true]]]
+
+fun agrees(said :: Map) :: List:
+  for List (entry :: List in held_to_redex(said)):
+    let fact :: Fact = entry[0]
+    [fact.alarm, fact.simulator, fact.before, fact.after, entry[1], entry[2]]
+
+// One description selects one alarm: it is silenced, the other keeps sounding.
+check:
+  agrees(model.run_events(events.example, events.initial_world))
+  ~is [["alarm-1", "simulator-1", "sounding", "silent", #true, #true],
+       ["alarm-2", "simulator-1", "sounding", "sounding", #true, #true]]
+
+// Two descriptions select both.
+check:
+  agrees(model.run_events(events.plural, events.initial_world))
+  ~is [["alarm-1", "simulator-1", "sounding", "silent", #true, #true],
+       ["alarm-2", "simulator-1", "sounding", "silent", #true, #true]]
+
+// The world lesson's sentences, by relation and directly.
+check:
+  agrees(model.run_world(worlds.example, worlds.initial_world))
+  ~is [["alarm-1", "simulator-1", "sounding", "silent", #true, #true],
+       ["alarm-2", "simulator-2", "sounding", "sounding", #true, #true]]
+check:
+  agrees(model.run_world(worlds.direct, worlds.initial_world))
+  ~is agrees(model.run_world(worlds.example, worlds.initial_world))
+
+// The program is ordinary MLIR in the declared dialect: one operation per command.
+check:
+  program_of(model.run_events(events.plural, events.initial_world))
+  ~is "module {\n"
+        ++ "  func.func @fact_0(%s0: i8) -> i8 {\n"
+        ++ "    %s1 = \"world.stop_alarm\"(%s0) : (i8) -> i8\n"
+        ++ "    return %s1 : i8\n  }\n"
+        ++ "  func.func @fact_1(%s0: i8) -> i8 {\n"
+        ++ "    %s1 = \"world.stop_alarm\"(%s0) : (i8) -> i8\n"
+        ++ "    return %s1 : i8\n  }\n"
+        ++ "}\n"
+// The dialect refuses a command written with the wrong shape.
+check:
+  world.module("module { func.func @f(%s: i8) -> i8 { %t = \"world.stop_alarm\"(%s, %s) : (i8, i8) -> i8 return %t : i8 } }")
+  ~throws "mlir-opt failed"
+
+// A target the world does not have: the Redex model fails, and no program is made.
+def nowhere = rkt.#{list}(#'world, rkt.#{list}(#'sounding, #'#{alarm-2}, #'#{simulator-2}))
+def missing :: Map = model.run_world(worlds.direct, nowhere)
+check missing["outcome"] ~is "failed"
+check missing["missing"] ~is ["alarm-1", "simulator-1"]
+check program_of(missing) ~throws "is no fact of this world"

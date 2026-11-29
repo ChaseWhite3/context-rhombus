@@ -1,0 +1,25 @@
+#lang rhombus
+
+import:
+  "../ccg/ccg-space.rhm" open
+  "world-space.rhm" open
+  "redex-world.rkt" as model
+
+// The relation path is alarm-1 -> event-1 -> simulator-1.
+// CCG constructs a command from the resulting (alarm-1, simulator-1) pair.
+def example = ccg(silence_related, follow, alarm_events, event_simulators)
+
+// The original alarm sentence reaches the same final simulated world.
+def direct = ccg(silence, alarm, on_simulator)
+def initial_world = model.initial_world
+
+export:
+  example
+  direct
+  initial_world
+
+// Run in DrRacket. Watch the world remain unchanged through parsing,
+// then alarm-1 become silent while alarm-2 keeps sounding.
+// Change `example` to `direct` below to try the original alarm sentence.
+module main:
+  model.show_steps(example, initial_world)

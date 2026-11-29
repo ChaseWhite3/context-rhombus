@@ -1,0 +1,42 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "binding.rhm" open
+  meta:
+    "trace.rkt" open
+
+export:
+  translate
+  run
+
+// Tiny grammar: numbers, or binary operations with parenthesized operands.
+expr.macro
+| 'translate($left + $right)':
+    record_expansion("add", 'translate($left + $right)',
+                     '[#'add, translate($left), translate($right)]')
+| 'translate($left - $right)':
+    record_expansion("subtract", 'translate($left - $right)',
+                     '[#'subtract, translate($left), translate($right)]')
+| 'translate($left * $right)':
+    record_expansion("multiply", 'translate($left * $right)',
+                     '[#'multiply, translate($left), translate($right)]')
+| 'translate(($inner ...))':
+    record_expansion("parentheses", 'translate(($inner ...))',
+                     'translate($inner ...)')
+| 'translate($number)':
+    record_expansion("leaf", 'translate($number)', '$number')
+
+fun run(tree):
+  match tree
+  | n :: Number:
+      n
+  | AddNode(left, right):
+      run(left) + run(right)
+  | [#'subtract, left, right]:
+      run(left) - run(right)
+  | [#'multiply, left, right]:
+      run(left) * run(right)
+
+translate(10 - (2 + 3))
+run(translate(10 - (2 + 3)))

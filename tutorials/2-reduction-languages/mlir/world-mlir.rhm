@@ -1,0 +1,174 @@
+#lang rhombus/static/and_meta
+
+import:
+  pille/mlir
+  pille/mlir/dialect open
+  pille/mlir/smt
+  "redex-mlir.rkt" as model
+  meta:
+    "redex-mlir.rkt" as model
+
+export:
+  world
+  rows_held
+  meta:
+    dialect_from
+  program_of
+  held_to_redex
+  Fact
+
+// The world model's one command, as an MLIR operation whose meaning is
+// declared beside it. The Redex model stays the source: a status is written
+// by its Redex name and looked up in the World language while this module
+// expands, so a word that is no status of the model is a syntax error here,
+// and the numbers MLIR and the solver see are the model's own order.
+
+export semantic.macro 'status($(name :: Identifier))':
+  ~all_stx: stx
+  match model.status_number(to_string(name))
+  | number :: Int: 'bv.const($number, ~width: 8)'
+  | ~else: syntax_meta.error("not a status of the World model", stx, name)
+
+// A model's commands, as MLIR operations whose meaning is recovered from the
+// reduction rules as they stand. Nothing about a command is written here: its
+// word, and the status each rule leaves for each status it accepts, are read
+// from the model while this module expands (derive.rkt). A status is its
+// number in the language's own order. For (command stop-alarm alarm simulator)
+// the World model's two rules, "sounding -> silent" and "already silent",
+// come out as one constant:
+//
+//   operation stop_alarm(before: i8) -> (after: i8):
+//     smt:
+//       requires before == bv.const(0, ~width: 8) || before == bv.const(1, ~width: 8)
+//       after = bv.const(1, ~width: 8)
+//
+// When the rules leave different statuses, the meaning is the table itself,
+// one `bv.if` per row. The rules may not accept every status, so each
+// operation also requires what the rules need: a status some rule accepts.
+// A query proves that of every use, so a program that reaches a command where
+// the model does not speak is refuted, never given a made-up meaning.
+meta fun status_in(model :: Map, name :: String) :: Syntax:
+  let statuses :: List = model["statuses"]
+  'bv.const($(statuses.find_index(fun (other): other == name)), ~width: 8)'
+
+meta fun needs_of(model :: Map, operation :: Map) :: Syntax:
+  let [first, rest, ...]:
+    for List (status :: String in (operation["needs"] :~ List)):
+      'before == $(status_in(model, status))'
+  for values(all :: Syntax = first) (next in [rest, ...]):
+    '$all || $next'
+
+meta fun meaning_of(model :: Map, operation :: Map) :: Syntax:
+  fun status(name :: String) :: Syntax:
+    status_in(model, name)
+  let rows :: List.of(List) = operation["rows"]
+  if (operation["leaves"] :~ List).length() == 1
+  | status(rows[0][1])
+  | for values(rest :: Syntax = status(rows.last[1])) (row in rows.drop_last(1).reverse()):
+      'bv.if(before == $(status(row[0])), $(status(row[1])), $rest)'
+
+// The dialect a model's rules mean: `dialect name(namespace)` with one
+// operation per command. A model's lesson wraps this in a one-line macro.
+meta fun dialect_from(name :: Identifier, namespace :: Syntax, model :: Map) :: Syntax:
+  let [operation, ...]:
+    for List (operation :: Map in (model["operations"] :~ List)):
+      let word :: String = operation["name"]
+      let name = Syntax.make(Symbol.from_string(word.replace("-", "_", ~all: #true)))
+      'operation $name(before: i8) -> (after: i8):
+         smt:
+           requires $(needs_of(model, operation))
+           after = $(meaning_of(model, operation))'
+  'dialect $name($namespace):
+     $operation
+     ...'
+
+defn.macro 'dialect_of_rules $(name :: Identifier)($namespace)':
+  dialect_from(name, namespace, model.rules)
+
+dialect_of_rules world("world")
+
+// Does the solver, from an operation's generated declaration alone, reproduce
+// the rules? One [before, after, proved] per row of the table, then one
+// [before, "refused", refuted] per status no rule accepts.
+fun rows_held(dialect :: Dialect, model :: Map, operation :: Map) :: List:
+  let statuses :: List = model["statuses"]
+  fun number(status :: String) :: smt.Term:
+    smt.const(statuses.find_index(fun (other): other == status), ~width: 8)
+  let word :: String = operation["name"]
+  let program:
+    dialect.module("module {\n  func.func @once(%s0: i8) -> i8 {\n    %s1 = \""
+                     ++ dialect.operation_name(word.replace("-", "_", ~all: #true))
+                     ++ "\"(%s0) : (i8) -> i8\n    return %s1 : i8\n  }\n}\n")
+  let start = smt.input("start", ~width: 8)
+  let end = smt.result(~width: 8)
+  fun claim(before :: String, property :: smt.Formula) :: smt.Outcome:
+    dialect.smt_query(program,
+                      ~function: "once",
+                      ~inputs: [start],
+                      ~property: property,
+                      ~preconditions: [smt.eq(start, number(before))])
+      .check()
+  (for List (row :: List in (operation["rows"] :~ List)):
+     [row[0], row[1], claim(row[0], smt.eq(end, number(row[1]))) is_a smt.Proved])
+    // A status no rule accepts: even a claim that says nothing is refuted,
+    // because the operation's own requirement does not hold there.
+    ++ (for List (status :: String in statuses):
+          skip_when status in (operation["needs"] :~ List)
+          [status, "refused", claim(status, smt.eq(end, end)) is_a smt.Counterexample])
+
+// One fact of a world: an alarm on a simulator, where its status starts, and
+// where the Redex model leaves it.
+class Fact(alarm :: String, simulator :: String, before :: String, after :: String)
+
+fun facts_of(said :: Map) :: List.of(Fact):
+  for List (before :: List in (said["before"] :~ List), after :: List in (said["after"] :~ List)):
+    Fact(before[0], before[1], before[2], after[2])
+
+// The commands of a run as a program: each fact's status is a value, and each
+// stop-alarm naming the fact is one operation on it, in the run's order.
+// A command naming no fact of the world has no value to act on; the Redex
+// model fails there (missing-target), and so no program is made.
+fun program_of(said :: Map) :: String:
+  let facts = facts_of(said)
+  for (command :: List in (said["commands"] :~ List)):
+    unless (for any (fact in facts): fact.alarm == command[0] && fact.simulator == command[1])
+    | error(~who: #'program_of,
+            "refused: the command's target " ++ to_string(command[0]) ++ " on " ++ to_string(command[1])
+              ++ " is no fact of this world")
+  let functions :: List.of(String):
+    for List (fact in facts, index in 0 ..):
+      let stops:
+        for values(count = 0) (command :: List in (said["commands"] :~ List)):
+          if fact.alarm == command[0] && fact.simulator == command[1] | count + 1 | count
+      let body :: String:
+        for values(text :: String = "") (step in 0 .. stops):
+          text ++ "    %s" ++ to_string(step + 1) ++ " = \"" ++ world.operation_name("stop_alarm")
+            ++ "\"(%s" ++ to_string(step) ++ ") : (i8) -> i8\n"
+      "  func.func @fact_" ++ to_string(index) ++ "(%s0: i8) -> i8 {\n" ++ body
+        ++ "    return %s" ++ to_string(stops) ++ " : i8\n  }\n"
+  "module {\n" ++ String.append(& functions) ++ "}\n"
+
+fun number(status :: String) :: Int:
+  model.status_number(status)
+    || error(~who: #'held_to_redex, status ++ " is not a status of the World model")
+
+// For each fact: does the solver, from the operation's declared meaning,
+// reach the status the Redex model reached? Each fact gives
+//   [fact, the claim proved, the other statuses each refuted]
+// The start is assumed (the fact's own status); the claim is about the end.
+fun held_to_redex(said :: Map) :: List:
+  let program = world.module(program_of(said))
+  let start = smt.input("start", ~width: 8)
+  let end = smt.result(~width: 8)
+  for List (fact in facts_of(said), index in 0 ..):
+    fun claim(status :: String) :: smt.Outcome:
+      world.smt_query(program,
+                      ~function: "fact_" ++ to_string(index),
+                      ~inputs: [start],
+                      ~property: smt.eq(end, smt.const(number(status), ~width: 8)),
+                      ~preconditions: [smt.eq(start, smt.const(number(fact.before), ~width: 8))])
+        .check()
+    [fact,
+     claim(fact.after) is_a smt.Proved,
+     for all (other :: String in (model.statuses :~ List)):
+       other == fact.after || claim(other) is_a smt.Counterexample]

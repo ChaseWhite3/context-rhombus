@@ -1,0 +1,99 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+
+//fun with a signature :
+// fun acceptable(reading, limit):
+//     // compare the inputs
+//     // reading below, uses reading above (where it is the first binding position) to obtain its value.
+//     reading < limit
+
+//call the function, when we call acceptable(7,10), those names refer to 7 and 10 while the body runs.
+// acceptable(7, 10)
+
+// acceptable(3 + 4, 10)
+
+def reading = 100
+
+// fun acceptable(reading, limit):
+//   reading < limit
+
+fun acceptable(amount, limit):
+  reading < limit
+
+acceptable(7, 10)
+//The body’s reading now refers to the outer binding, so it evaluates 100 < 10 → false. The parameter amount receives 7 but is unused.
+//You’ve reached an important idea for macros: the same spelling can refer to different bindings depending on scope.
+
+[#'less_than, 7, 10]
+//In Rhombus, #'less_than creates a symbol; square brackets construct a list.
+
+fun make_check(reading, limit):
+  [#'less_than, reading, limit]
+
+[7 < 10, 42]          // performs a comparison, stores its result
+[#'less_than, 7, 10]  // stores a description of a comparison
+//Which would we send to a compiler if we wanted it to generate the comparison instruction later?
+// Answer: the second or rather [#'less_than, 7, 10]
+// Exactly. The second preserves the operation so a compiler can translate it later. The first has already performed the comparison.
+
+// Now let’s write the function that executes the description. We’ll assume it always has our three-item format.
+// fun run_check(description):
+//   description[1] < description[2]
+
+// run_check([#'less_than, 12, 10])
+// #false
+
+// fun run_check(description):
+//   match description
+//   | [#'less_than, left, right]:
+//       left < right
+
+// immediately checks and unpacks the argument.
+//     The first item is a literal in the list not a name to bind
+//                  |
+//                  v
+// fun run_check([#'less_than, left, right]):
+//   left < right
+
+// Oh it's an identifier so a symbol and an identifier are related in that an identifier can point to a symbol?
+// For the second pattern operation would be defined in the closure it is in, but I don't don't think you defined operation anywhere as an identifier?
+
+
+fun run_check([#'less_than, left :: Int, right :: Int]):
+  left < right
+
+run_check([#'less_than, 12, 10])
+
+(3 + 4) :: Int
+
+expr.macro 'ignore_code($expression)':
+  '42'
+
+ignore_code(1 / 0)
+// expands to 42
+
+expr.macro 'twice_once($expression)':
+  'block:
+     def result = $expression
+     result + result'
+
+expr.macro 'describe_below($left, $right)':
+  '[#'less_than, $left, $right]'
+
+describe_below(3 + 4, 10)
+
+fun describe_belowf(left, right):
+  [#'less_than, left, right]
+
+describe_below(3 + 4, 10)
+
+expr.macro 'describe_add($left + $right)':
+  '[#'add, $left, $right]'
+
+// The input pattern recognizes +; the output constructs a list instead of performing addition.
+describe_add(3 + 4)
+// [#'add, 3, 4]
+
+describe_add(3 + (4 * 5))

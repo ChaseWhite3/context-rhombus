@@ -1,0 +1,2961 @@
+[
+ {
+  "schema": "closer.event-bridge",
+  "version": 1,
+  "case": "the fixture selects only alarm-1 at simulator-1",
+  "source": {
+   "revision": "event-bridge/1",
+   "fixture": "mojo/language/fixtures/event-bridge/cases.json",
+   "locations": {
+    "event-1": "cases[0].events[0]",
+    "event-1.Verb": "cases[0].events[0].verb",
+    "event-1.Acc": "cases[0].events[0].roles.Acc",
+    "event-1.On": "cases[0].events[0].roles.On",
+    "event-2": "cases[0].events[1]",
+    "event-2.Verb": "cases[0].events[1].verb",
+    "event-2.Acc": "cases[0].events[1].roles.Acc",
+    "event-2.On": "cases[0].events[1].roles.On",
+    "said.silence": "said[0]",
+    "said.inspect": "said[1]"
+   }
+  },
+  "input": {
+   "domain": {
+    "kinds": [
+     {
+      "name": "Alarm",
+      "states": []
+     },
+     {
+      "name": "Simulator",
+      "states": []
+     },
+     {
+      "name": "Event",
+      "states": []
+     },
+     {
+      "name": "Verb",
+      "states": []
+     }
+    ],
+    "things": {
+     "alarm-1": "Alarm",
+     "alarm-2": "Alarm",
+     "simulator-1": "Simulator",
+     "event-1": "Event",
+     "event-2": "Event",
+     "silence": "Verb",
+     "inspect": "Verb"
+    }
+   },
+   "facts": [
+    [
+     "event-1",
+     "Verb",
+     "silence"
+    ],
+    [
+     "event-1",
+     "Acc",
+     "alarm-1"
+    ],
+    [
+     "event-1",
+     "On",
+     "simulator-1"
+    ],
+    [
+     "event-2",
+     "Verb",
+     "inspect"
+    ],
+    [
+     "event-2",
+     "Acc",
+     "alarm-2"
+    ],
+    [
+     "event-2",
+     "On",
+     "simulator-1"
+    ]
+   ],
+   "said": [
+    {
+     "verb": "silence",
+     "template": "silence {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    },
+    {
+     "verb": "inspect",
+     "template": "inspect {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    }
+   ],
+   "events": [
+    {
+     "id": "event-1",
+     "verb": "silence",
+     "roles": {
+      "Acc": "alarm-1",
+      "On": "simulator-1"
+     }
+    },
+    {
+     "id": "event-2",
+     "verb": "inspect",
+     "roles": {
+      "Acc": "alarm-2",
+      "On": "simulator-1"
+     }
+    }
+   ],
+   "encoding": "a verb is the binary relation Verb from the event to a named verb entity of kind Verb; a role is a binary relation named by the role (Acc, On, Subj) from the event to its filler; a said declaration is a template and asserts no event; only the instantiated events of the case assert facts"
+  },
+  "query": {
+   "formula": "SilenceTarget",
+   "canonical": "event-bridge.SilenceTarget",
+   "params": [
+    [
+     "a",
+     "Alarm"
+    ],
+    [
+     "s",
+     "Simulator"
+    ]
+   ],
+   "events": [
+    "event-1",
+    "event-2"
+   ],
+   "pairs": [
+    [
+     "alarm-1",
+     "simulator-1"
+    ],
+    [
+     "alarm-2",
+     "simulator-1"
+    ]
+   ]
+  },
+  "definitions": {
+   "event-bridge.SilenceTarget": {
+    "name": "SilenceTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": [
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Verb",
+         "value": "silence"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      },
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Verb",
+         "value": "silence"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "event-bridge.AnyEventTarget": {
+    "name": "AnyEventTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": [
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      },
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "expanded": {
+   "SilenceTarget": {
+    "node": "or",
+    "parts": [
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Verb",
+        "value": "silence"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Verb",
+        "value": "silence"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   },
+   "AnyEventTarget": {
+    "node": "or",
+    "parts": [
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "occurrences": [
+   {
+    "path": "root.parts[0].parts[0]",
+    "event": "event-1",
+    "relation": "Acc",
+    "value": "a",
+    "location": "cases[0].events[0].roles.Acc"
+   },
+   {
+    "path": "root.parts[0].parts[1]",
+    "event": "event-1",
+    "relation": "Verb",
+    "value": "silence",
+    "location": "cases[0].events[0].verb"
+   },
+   {
+    "path": "root.parts[0].parts[2]",
+    "event": "event-1",
+    "relation": "On",
+    "value": "s",
+    "location": "cases[0].events[0].roles.On"
+   },
+   {
+    "path": "root.parts[1].parts[0]",
+    "event": "event-2",
+    "relation": "Acc",
+    "value": "a",
+    "location": "cases[0].events[1].roles.Acc"
+   },
+   {
+    "path": "root.parts[1].parts[1]",
+    "event": "event-2",
+    "relation": "Verb",
+    "value": "silence",
+    "location": "cases[0].events[1].verb"
+   },
+   {
+    "path": "root.parts[1].parts[2]",
+    "event": "event-2",
+    "relation": "On",
+    "value": "s",
+    "location": "cases[0].events[1].roles.On"
+   }
+  ],
+  "truth": {
+   "pairs": [
+    {
+     "alarm": "alarm-1",
+     "simulator": "simulator-1",
+     "result": "holds"
+    },
+    {
+     "alarm": "alarm-2",
+     "simulator": "simulator-1",
+     "result": "does not hold"
+    }
+   ],
+   "selected": [
+    [
+     "alarm-1",
+     "simulator-1"
+    ]
+   ],
+   "status": "complete"
+  },
+  "refinement": {
+   "bound": 65536,
+   "domain": {
+    "things": {
+     "a": "Alarm",
+     "s": "Simulator",
+     "event-1": "Event",
+     "silence": "Verb",
+     "event-2": "Event"
+    },
+    "relations": [
+     "Acc",
+     "On",
+     "Verb"
+    ]
+   },
+   "forward": {
+    "child": "SilenceTarget(a, s)",
+    "parent": "AnyEventTarget(a, s)",
+    "result": "implied",
+    "searched": 64,
+    "holding": 15
+   },
+   "reverse": {
+    "child": "AnyEventTarget(a, s)",
+    "parent": "SilenceTarget(a, s)",
+    "result": "not implied",
+    "searched": 64,
+    "world": {
+     "states": {},
+     "given": [
+      [
+       "event-1",
+       "Acc",
+       "a"
+      ],
+      [
+       "event-1",
+       "On",
+       "s"
+      ]
+     ],
+     "derived": []
+    }
+   }
+  }
+ },
+ {
+  "schema": "closer.event-bridge",
+  "version": 1,
+  "case": "matching role and location facts from different events do not combine",
+  "source": {
+   "revision": "event-bridge/1",
+   "fixture": "mojo/language/fixtures/event-bridge/cases.json",
+   "locations": {
+    "event-1": "cases[1].events[0]",
+    "event-1.Verb": "cases[1].events[0].verb",
+    "event-1.Acc": "cases[1].events[0].roles.Acc",
+    "event-1.On": "cases[1].events[0].roles.On",
+    "event-2": "cases[1].events[1]",
+    "event-2.Verb": "cases[1].events[1].verb",
+    "event-2.Acc": "cases[1].events[1].roles.Acc",
+    "event-2.On": "cases[1].events[1].roles.On",
+    "said.silence": "said[0]",
+    "said.inspect": "said[1]"
+   }
+  },
+  "input": {
+   "domain": {
+    "kinds": [
+     {
+      "name": "Alarm",
+      "states": []
+     },
+     {
+      "name": "Simulator",
+      "states": []
+     },
+     {
+      "name": "Event",
+      "states": []
+     },
+     {
+      "name": "Verb",
+      "states": []
+     }
+    ],
+    "things": {
+     "alarm-1": "Alarm",
+     "alarm-2": "Alarm",
+     "simulator-1": "Simulator",
+     "simulator-2": "Simulator",
+     "event-1": "Event",
+     "event-2": "Event",
+     "silence": "Verb"
+    }
+   },
+   "facts": [
+    [
+     "event-1",
+     "Verb",
+     "silence"
+    ],
+    [
+     "event-1",
+     "Acc",
+     "alarm-1"
+    ],
+    [
+     "event-1",
+     "On",
+     "simulator-2"
+    ],
+    [
+     "event-2",
+     "Verb",
+     "silence"
+    ],
+    [
+     "event-2",
+     "Acc",
+     "alarm-2"
+    ],
+    [
+     "event-2",
+     "On",
+     "simulator-1"
+    ]
+   ],
+   "said": [
+    {
+     "verb": "silence",
+     "template": "silence {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    },
+    {
+     "verb": "inspect",
+     "template": "inspect {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    }
+   ],
+   "events": [
+    {
+     "id": "event-1",
+     "verb": "silence",
+     "roles": {
+      "Acc": "alarm-1",
+      "On": "simulator-2"
+     }
+    },
+    {
+     "id": "event-2",
+     "verb": "silence",
+     "roles": {
+      "Acc": "alarm-2",
+      "On": "simulator-1"
+     }
+    }
+   ],
+   "encoding": "a verb is the binary relation Verb from the event to a named verb entity of kind Verb; a role is a binary relation named by the role (Acc, On, Subj) from the event to its filler; a said declaration is a template and asserts no event; only the instantiated events of the case assert facts"
+  },
+  "query": {
+   "formula": "SilenceTarget",
+   "canonical": "event-bridge.SilenceTarget",
+   "params": [
+    [
+     "a",
+     "Alarm"
+    ],
+    [
+     "s",
+     "Simulator"
+    ]
+   ],
+   "events": [
+    "event-1",
+    "event-2"
+   ],
+   "pairs": [
+    [
+     "alarm-1",
+     "simulator-1"
+    ],
+    [
+     "alarm-1",
+     "simulator-2"
+    ],
+    [
+     "alarm-2",
+     "simulator-1"
+    ],
+    [
+     "alarm-2",
+     "simulator-2"
+    ]
+   ]
+  },
+  "definitions": {
+   "event-bridge.SilenceTarget": {
+    "name": "SilenceTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": [
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Verb",
+         "value": "silence"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      },
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Verb",
+         "value": "silence"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "event-bridge.AnyEventTarget": {
+    "name": "AnyEventTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": [
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      },
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "expanded": {
+   "SilenceTarget": {
+    "node": "or",
+    "parts": [
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Verb",
+        "value": "silence"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Verb",
+        "value": "silence"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   },
+   "AnyEventTarget": {
+    "node": "or",
+    "parts": [
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "occurrences": [
+   {
+    "path": "root.parts[0].parts[0]",
+    "event": "event-1",
+    "relation": "Acc",
+    "value": "a",
+    "location": "cases[1].events[0].roles.Acc"
+   },
+   {
+    "path": "root.parts[0].parts[1]",
+    "event": "event-1",
+    "relation": "Verb",
+    "value": "silence",
+    "location": "cases[1].events[0].verb"
+   },
+   {
+    "path": "root.parts[0].parts[2]",
+    "event": "event-1",
+    "relation": "On",
+    "value": "s",
+    "location": "cases[1].events[0].roles.On"
+   },
+   {
+    "path": "root.parts[1].parts[0]",
+    "event": "event-2",
+    "relation": "Acc",
+    "value": "a",
+    "location": "cases[1].events[1].roles.Acc"
+   },
+   {
+    "path": "root.parts[1].parts[1]",
+    "event": "event-2",
+    "relation": "Verb",
+    "value": "silence",
+    "location": "cases[1].events[1].verb"
+   },
+   {
+    "path": "root.parts[1].parts[2]",
+    "event": "event-2",
+    "relation": "On",
+    "value": "s",
+    "location": "cases[1].events[1].roles.On"
+   }
+  ],
+  "truth": {
+   "pairs": [
+    {
+     "alarm": "alarm-1",
+     "simulator": "simulator-1",
+     "result": "does not hold"
+    },
+    {
+     "alarm": "alarm-1",
+     "simulator": "simulator-2",
+     "result": "holds"
+    },
+    {
+     "alarm": "alarm-2",
+     "simulator": "simulator-1",
+     "result": "holds"
+    },
+    {
+     "alarm": "alarm-2",
+     "simulator": "simulator-2",
+     "result": "does not hold"
+    }
+   ],
+   "selected": [
+    [
+     "alarm-1",
+     "simulator-2"
+    ],
+    [
+     "alarm-2",
+     "simulator-1"
+    ]
+   ],
+   "status": "complete"
+  },
+  "refinement": {
+   "bound": 65536,
+   "domain": {
+    "things": {
+     "a": "Alarm",
+     "s": "Simulator",
+     "event-1": "Event",
+     "silence": "Verb",
+     "event-2": "Event"
+    },
+    "relations": [
+     "Acc",
+     "On",
+     "Verb"
+    ]
+   },
+   "forward": {
+    "child": "SilenceTarget(a, s)",
+    "parent": "AnyEventTarget(a, s)",
+    "result": "implied",
+    "searched": 64,
+    "holding": 15
+   },
+   "reverse": {
+    "child": "AnyEventTarget(a, s)",
+    "parent": "SilenceTarget(a, s)",
+    "result": "not implied",
+    "searched": 64,
+    "world": {
+     "states": {},
+     "given": [
+      [
+       "event-1",
+       "Acc",
+       "a"
+      ],
+      [
+       "event-1",
+       "On",
+       "s"
+      ]
+     ],
+     "derived": []
+    }
+   }
+  }
+ },
+ {
+  "schema": "closer.event-bridge",
+  "version": 1,
+  "case": "Subj does not satisfy Acc",
+  "source": {
+   "revision": "event-bridge/1",
+   "fixture": "mojo/language/fixtures/event-bridge/cases.json",
+   "locations": {
+    "event-1": "cases[2].events[0]",
+    "event-1.Verb": "cases[2].events[0].verb",
+    "event-1.Subj": "cases[2].events[0].roles.Subj",
+    "event-1.On": "cases[2].events[0].roles.On",
+    "said.silence": "said[0]",
+    "said.inspect": "said[1]"
+   }
+  },
+  "input": {
+   "domain": {
+    "kinds": [
+     {
+      "name": "Alarm",
+      "states": []
+     },
+     {
+      "name": "Simulator",
+      "states": []
+     },
+     {
+      "name": "Event",
+      "states": []
+     },
+     {
+      "name": "Verb",
+      "states": []
+     }
+    ],
+    "things": {
+     "alarm-1": "Alarm",
+     "simulator-1": "Simulator",
+     "event-1": "Event",
+     "silence": "Verb"
+    }
+   },
+   "facts": [
+    [
+     "event-1",
+     "Verb",
+     "silence"
+    ],
+    [
+     "event-1",
+     "Subj",
+     "alarm-1"
+    ],
+    [
+     "event-1",
+     "On",
+     "simulator-1"
+    ]
+   ],
+   "said": [
+    {
+     "verb": "silence",
+     "template": "silence {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    },
+    {
+     "verb": "inspect",
+     "template": "inspect {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    }
+   ],
+   "events": [
+    {
+     "id": "event-1",
+     "verb": "silence",
+     "roles": {
+      "Subj": "alarm-1",
+      "On": "simulator-1"
+     }
+    }
+   ],
+   "encoding": "a verb is the binary relation Verb from the event to a named verb entity of kind Verb; a role is a binary relation named by the role (Acc, On, Subj) from the event to its filler; a said declaration is a template and asserts no event; only the instantiated events of the case assert facts"
+  },
+  "query": {
+   "formula": "SilenceTarget",
+   "canonical": "event-bridge.SilenceTarget",
+   "params": [
+    [
+     "a",
+     "Alarm"
+    ],
+    [
+     "s",
+     "Simulator"
+    ]
+   ],
+   "events": [
+    "event-1"
+   ],
+   "pairs": [
+    [
+     "alarm-1",
+     "simulator-1"
+    ]
+   ]
+  },
+  "definitions": {
+   "event-bridge.SilenceTarget": {
+    "name": "SilenceTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": [
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Verb",
+         "value": "silence"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "event-bridge.AnyEventTarget": {
+    "name": "AnyEventTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": [
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "expanded": {
+   "SilenceTarget": {
+    "node": "or",
+    "parts": [
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Verb",
+        "value": "silence"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   },
+   "AnyEventTarget": {
+    "node": "or",
+    "parts": [
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "occurrences": [
+   {
+    "path": "root.parts[0].parts[0]",
+    "event": "event-1",
+    "relation": "Acc",
+    "value": "a",
+    "location": ""
+   },
+   {
+    "path": "root.parts[0].parts[1]",
+    "event": "event-1",
+    "relation": "Verb",
+    "value": "silence",
+    "location": "cases[2].events[0].verb"
+   },
+   {
+    "path": "root.parts[0].parts[2]",
+    "event": "event-1",
+    "relation": "On",
+    "value": "s",
+    "location": "cases[2].events[0].roles.On"
+   }
+  ],
+  "truth": {
+   "pairs": [
+    {
+     "alarm": "alarm-1",
+     "simulator": "simulator-1",
+     "result": "does not hold"
+    }
+   ],
+   "selected": [],
+   "status": "complete"
+  },
+  "refinement": {
+   "bound": 65536,
+   "domain": {
+    "things": {
+     "a": "Alarm",
+     "s": "Simulator",
+     "event-1": "Event",
+     "silence": "Verb"
+    },
+    "relations": [
+     "Acc",
+     "On",
+     "Verb"
+    ]
+   },
+   "forward": {
+    "child": "SilenceTarget(a, s)",
+    "parent": "AnyEventTarget(a, s)",
+    "result": "implied",
+    "searched": 8,
+    "holding": 1
+   },
+   "reverse": {
+    "child": "AnyEventTarget(a, s)",
+    "parent": "SilenceTarget(a, s)",
+    "result": "not implied",
+    "searched": 8,
+    "world": {
+     "states": {},
+     "given": [
+      [
+       "event-1",
+       "Acc",
+       "a"
+      ],
+      [
+       "event-1",
+       "On",
+       "s"
+      ]
+     ],
+     "derived": []
+    }
+   }
+  }
+ },
+ {
+  "schema": "closer.event-bridge",
+  "version": 1,
+  "case": "no events produce no targets",
+  "source": {
+   "revision": "event-bridge/1",
+   "fixture": "mojo/language/fixtures/event-bridge/cases.json",
+   "locations": {
+    "said.silence": "said[0]",
+    "said.inspect": "said[1]"
+   }
+  },
+  "input": {
+   "domain": {
+    "kinds": [
+     {
+      "name": "Alarm",
+      "states": []
+     },
+     {
+      "name": "Simulator",
+      "states": []
+     },
+     {
+      "name": "Event",
+      "states": []
+     },
+     {
+      "name": "Verb",
+      "states": []
+     }
+    ],
+    "things": {
+     "alarm-1": "Alarm",
+     "simulator-1": "Simulator"
+    }
+   },
+   "facts": [],
+   "said": [
+    {
+     "verb": "silence",
+     "template": "silence {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    },
+    {
+     "verb": "inspect",
+     "template": "inspect {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    }
+   ],
+   "events": [],
+   "encoding": "a verb is the binary relation Verb from the event to a named verb entity of kind Verb; a role is a binary relation named by the role (Acc, On, Subj) from the event to its filler; a said declaration is a template and asserts no event; only the instantiated events of the case assert facts"
+  },
+  "query": {
+   "formula": "SilenceTarget",
+   "canonical": "event-bridge.SilenceTarget",
+   "params": [
+    [
+     "a",
+     "Alarm"
+    ],
+    [
+     "s",
+     "Simulator"
+    ]
+   ],
+   "events": [],
+   "pairs": [
+    [
+     "alarm-1",
+     "simulator-1"
+    ]
+   ]
+  },
+  "definitions": {
+   "event-bridge.SilenceTarget": {
+    "name": "SilenceTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": []
+    }
+   },
+   "event-bridge.AnyEventTarget": {
+    "name": "AnyEventTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": []
+    }
+   }
+  },
+  "expanded": {
+   "SilenceTarget": {
+    "node": "or",
+    "parts": []
+   },
+   "AnyEventTarget": {
+    "node": "or",
+    "parts": []
+   }
+  },
+  "occurrences": [],
+  "truth": {
+   "pairs": [
+    {
+     "alarm": "alarm-1",
+     "simulator": "simulator-1",
+     "result": "does not hold"
+    }
+   ],
+   "selected": [],
+   "status": "complete"
+  },
+  "refinement": {
+   "bound": 65536,
+   "domain": {
+    "things": {
+     "a": "Alarm",
+     "s": "Simulator"
+    },
+    "relations": []
+   },
+   "forward": {
+    "child": "SilenceTarget(a, s)",
+    "parent": "AnyEventTarget(a, s)",
+    "result": "implied, vacuously",
+    "searched": 1,
+    "holding": 0
+   },
+   "reverse": {
+    "child": "AnyEventTarget(a, s)",
+    "parent": "SilenceTarget(a, s)",
+    "result": "implied, vacuously",
+    "searched": 1,
+    "holding": 0
+   }
+  }
+ },
+ {
+  "schema": "closer.event-bridge",
+  "version": 1,
+  "case": "two qualifying events for the same pair produce one selected pair",
+  "source": {
+   "revision": "event-bridge/1",
+   "fixture": "mojo/language/fixtures/event-bridge/cases.json",
+   "locations": {
+    "event-1": "cases[4].events[0]",
+    "event-1.Verb": "cases[4].events[0].verb",
+    "event-1.Acc": "cases[4].events[0].roles.Acc",
+    "event-1.On": "cases[4].events[0].roles.On",
+    "event-2": "cases[4].events[1]",
+    "event-2.Verb": "cases[4].events[1].verb",
+    "event-2.Acc": "cases[4].events[1].roles.Acc",
+    "event-2.On": "cases[4].events[1].roles.On",
+    "said.silence": "said[0]",
+    "said.inspect": "said[1]"
+   }
+  },
+  "input": {
+   "domain": {
+    "kinds": [
+     {
+      "name": "Alarm",
+      "states": []
+     },
+     {
+      "name": "Simulator",
+      "states": []
+     },
+     {
+      "name": "Event",
+      "states": []
+     },
+     {
+      "name": "Verb",
+      "states": []
+     }
+    ],
+    "things": {
+     "alarm-1": "Alarm",
+     "simulator-1": "Simulator",
+     "event-1": "Event",
+     "event-2": "Event",
+     "silence": "Verb"
+    }
+   },
+   "facts": [
+    [
+     "event-1",
+     "Verb",
+     "silence"
+    ],
+    [
+     "event-1",
+     "Acc",
+     "alarm-1"
+    ],
+    [
+     "event-1",
+     "On",
+     "simulator-1"
+    ],
+    [
+     "event-2",
+     "Verb",
+     "silence"
+    ],
+    [
+     "event-2",
+     "Acc",
+     "alarm-1"
+    ],
+    [
+     "event-2",
+     "On",
+     "simulator-1"
+    ]
+   ],
+   "said": [
+    {
+     "verb": "silence",
+     "template": "silence {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    },
+    {
+     "verb": "inspect",
+     "template": "inspect {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    }
+   ],
+   "events": [
+    {
+     "id": "event-1",
+     "verb": "silence",
+     "roles": {
+      "Acc": "alarm-1",
+      "On": "simulator-1"
+     }
+    },
+    {
+     "id": "event-2",
+     "verb": "silence",
+     "roles": {
+      "Acc": "alarm-1",
+      "On": "simulator-1"
+     }
+    }
+   ],
+   "encoding": "a verb is the binary relation Verb from the event to a named verb entity of kind Verb; a role is a binary relation named by the role (Acc, On, Subj) from the event to its filler; a said declaration is a template and asserts no event; only the instantiated events of the case assert facts"
+  },
+  "query": {
+   "formula": "SilenceTarget",
+   "canonical": "event-bridge.SilenceTarget",
+   "params": [
+    [
+     "a",
+     "Alarm"
+    ],
+    [
+     "s",
+     "Simulator"
+    ]
+   ],
+   "events": [
+    "event-1",
+    "event-2"
+   ],
+   "pairs": [
+    [
+     "alarm-1",
+     "simulator-1"
+    ]
+   ]
+  },
+  "definitions": {
+   "event-bridge.SilenceTarget": {
+    "name": "SilenceTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": [
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Verb",
+         "value": "silence"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      },
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Verb",
+         "value": "silence"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "event-bridge.AnyEventTarget": {
+    "name": "AnyEventTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": [
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      },
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "expanded": {
+   "SilenceTarget": {
+    "node": "or",
+    "parts": [
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Verb",
+        "value": "silence"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Verb",
+        "value": "silence"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   },
+   "AnyEventTarget": {
+    "node": "or",
+    "parts": [
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "occurrences": [
+   {
+    "path": "root.parts[0].parts[0]",
+    "event": "event-1",
+    "relation": "Acc",
+    "value": "a",
+    "location": "cases[4].events[0].roles.Acc"
+   },
+   {
+    "path": "root.parts[0].parts[1]",
+    "event": "event-1",
+    "relation": "Verb",
+    "value": "silence",
+    "location": "cases[4].events[0].verb"
+   },
+   {
+    "path": "root.parts[0].parts[2]",
+    "event": "event-1",
+    "relation": "On",
+    "value": "s",
+    "location": "cases[4].events[0].roles.On"
+   },
+   {
+    "path": "root.parts[1].parts[0]",
+    "event": "event-2",
+    "relation": "Acc",
+    "value": "a",
+    "location": "cases[4].events[1].roles.Acc"
+   },
+   {
+    "path": "root.parts[1].parts[1]",
+    "event": "event-2",
+    "relation": "Verb",
+    "value": "silence",
+    "location": "cases[4].events[1].verb"
+   },
+   {
+    "path": "root.parts[1].parts[2]",
+    "event": "event-2",
+    "relation": "On",
+    "value": "s",
+    "location": "cases[4].events[1].roles.On"
+   }
+  ],
+  "truth": {
+   "pairs": [
+    {
+     "alarm": "alarm-1",
+     "simulator": "simulator-1",
+     "result": "holds"
+    }
+   ],
+   "selected": [
+    [
+     "alarm-1",
+     "simulator-1"
+    ]
+   ],
+   "status": "complete"
+  },
+  "refinement": {
+   "bound": 65536,
+   "domain": {
+    "things": {
+     "a": "Alarm",
+     "s": "Simulator",
+     "event-1": "Event",
+     "silence": "Verb",
+     "event-2": "Event"
+    },
+    "relations": [
+     "Acc",
+     "On",
+     "Verb"
+    ]
+   },
+   "forward": {
+    "child": "SilenceTarget(a, s)",
+    "parent": "AnyEventTarget(a, s)",
+    "result": "implied",
+    "searched": 64,
+    "holding": 15
+   },
+   "reverse": {
+    "child": "AnyEventTarget(a, s)",
+    "parent": "SilenceTarget(a, s)",
+    "result": "not implied",
+    "searched": 64,
+    "world": {
+     "states": {},
+     "given": [
+      [
+       "event-1",
+       "Acc",
+       "a"
+      ],
+      [
+       "event-1",
+       "On",
+       "s"
+      ]
+     ],
+     "derived": []
+    }
+   }
+  }
+ },
+ {
+  "schema": "closer.event-bridge",
+  "version": 1,
+  "case": "an exhausted bound stays not shown",
+  "source": {
+   "revision": "event-bridge/1",
+   "fixture": "mojo/language/fixtures/event-bridge/cases.json",
+   "locations": {
+    "event-1": "cases[5].events[0]",
+    "event-1.Verb": "cases[5].events[0].verb",
+    "event-1.Acc": "cases[5].events[0].roles.Acc",
+    "event-1.On": "cases[5].events[0].roles.On",
+    "event-2": "cases[5].events[1]",
+    "event-2.Verb": "cases[5].events[1].verb",
+    "event-2.Acc": "cases[5].events[1].roles.Acc",
+    "event-2.On": "cases[5].events[1].roles.On",
+    "said.silence": "said[0]",
+    "said.inspect": "said[1]"
+   }
+  },
+  "input": {
+   "domain": {
+    "kinds": [
+     {
+      "name": "Alarm",
+      "states": []
+     },
+     {
+      "name": "Simulator",
+      "states": []
+     },
+     {
+      "name": "Event",
+      "states": []
+     },
+     {
+      "name": "Verb",
+      "states": []
+     }
+    ],
+    "things": {
+     "alarm-1": "Alarm",
+     "alarm-2": "Alarm",
+     "simulator-1": "Simulator",
+     "event-1": "Event",
+     "event-2": "Event",
+     "silence": "Verb",
+     "inspect": "Verb"
+    }
+   },
+   "facts": [
+    [
+     "event-1",
+     "Verb",
+     "silence"
+    ],
+    [
+     "event-1",
+     "Acc",
+     "alarm-1"
+    ],
+    [
+     "event-1",
+     "On",
+     "simulator-1"
+    ],
+    [
+     "event-2",
+     "Verb",
+     "inspect"
+    ],
+    [
+     "event-2",
+     "Acc",
+     "alarm-2"
+    ],
+    [
+     "event-2",
+     "On",
+     "simulator-1"
+    ]
+   ],
+   "said": [
+    {
+     "verb": "silence",
+     "template": "silence {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    },
+    {
+     "verb": "inspect",
+     "template": "inspect {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    }
+   ],
+   "events": [
+    {
+     "id": "event-1",
+     "verb": "silence",
+     "roles": {
+      "Acc": "alarm-1",
+      "On": "simulator-1"
+     }
+    },
+    {
+     "id": "event-2",
+     "verb": "inspect",
+     "roles": {
+      "Acc": "alarm-2",
+      "On": "simulator-1"
+     }
+    }
+   ],
+   "encoding": "a verb is the binary relation Verb from the event to a named verb entity of kind Verb; a role is a binary relation named by the role (Acc, On, Subj) from the event to its filler; a said declaration is a template and asserts no event; only the instantiated events of the case assert facts"
+  },
+  "query": {
+   "formula": "SilenceTarget",
+   "canonical": "event-bridge.SilenceTarget",
+   "params": [
+    [
+     "a",
+     "Alarm"
+    ],
+    [
+     "s",
+     "Simulator"
+    ]
+   ],
+   "events": [
+    "event-1",
+    "event-2"
+   ],
+   "pairs": [
+    [
+     "alarm-1",
+     "simulator-1"
+    ],
+    [
+     "alarm-2",
+     "simulator-1"
+    ]
+   ]
+  },
+  "definitions": {
+   "event-bridge.SilenceTarget": {
+    "name": "SilenceTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": [
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Verb",
+         "value": "silence"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      },
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Verb",
+         "value": "silence"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "event-bridge.AnyEventTarget": {
+    "name": "AnyEventTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": [
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      },
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "expanded": {
+   "SilenceTarget": {
+    "node": "or",
+    "parts": [
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Verb",
+        "value": "silence"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Verb",
+        "value": "silence"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   },
+   "AnyEventTarget": {
+    "node": "or",
+    "parts": [
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "occurrences": [
+   {
+    "path": "root.parts[0].parts[0]",
+    "event": "event-1",
+    "relation": "Acc",
+    "value": "a",
+    "location": "cases[5].events[0].roles.Acc"
+   },
+   {
+    "path": "root.parts[0].parts[1]",
+    "event": "event-1",
+    "relation": "Verb",
+    "value": "silence",
+    "location": "cases[5].events[0].verb"
+   },
+   {
+    "path": "root.parts[0].parts[2]",
+    "event": "event-1",
+    "relation": "On",
+    "value": "s",
+    "location": "cases[5].events[0].roles.On"
+   },
+   {
+    "path": "root.parts[1].parts[0]",
+    "event": "event-2",
+    "relation": "Acc",
+    "value": "a",
+    "location": "cases[5].events[1].roles.Acc"
+   },
+   {
+    "path": "root.parts[1].parts[1]",
+    "event": "event-2",
+    "relation": "Verb",
+    "value": "silence",
+    "location": "cases[5].events[1].verb"
+   },
+   {
+    "path": "root.parts[1].parts[2]",
+    "event": "event-2",
+    "relation": "On",
+    "value": "s",
+    "location": "cases[5].events[1].roles.On"
+   }
+  ],
+  "truth": {
+   "pairs": [
+    {
+     "alarm": "alarm-1",
+     "simulator": "simulator-1",
+     "result": "holds"
+    },
+    {
+     "alarm": "alarm-2",
+     "simulator": "simulator-1",
+     "result": "does not hold"
+    }
+   ],
+   "selected": [
+    [
+     "alarm-1",
+     "simulator-1"
+    ]
+   ],
+   "status": "complete"
+  },
+  "refinement": {
+   "bound": 8,
+   "domain": {
+    "things": {
+     "a": "Alarm",
+     "s": "Simulator",
+     "event-1": "Event",
+     "silence": "Verb",
+     "event-2": "Event"
+    },
+    "relations": [
+     "Acc",
+     "On",
+     "Verb"
+    ]
+   },
+   "forward": {
+    "child": "SilenceTarget(a, s)",
+    "parent": "AnyEventTarget(a, s)",
+    "result": "not shown",
+    "why": "64 worlds over the things the two requirements name, over the bound 8 (CLOSER_ENTAILMENT_BOUND)"
+   },
+   "reverse": {
+    "child": "AnyEventTarget(a, s)",
+    "parent": "SilenceTarget(a, s)",
+    "result": "not shown",
+    "why": "64 worlds over the things the two requirements name, over the bound 8 (CLOSER_ENTAILMENT_BOUND)"
+   }
+  }
+ },
+ {
+  "schema": "closer.event-bridge",
+  "version": 1,
+  "case": "an unsupported restriction stays not shown where it is reached",
+  "source": {
+   "revision": "event-bridge/1",
+   "fixture": "mojo/language/fixtures/event-bridge/cases.json",
+   "locations": {
+    "event-1": "cases[6].events[0]",
+    "event-1.Verb": "cases[6].events[0].verb",
+    "event-1.Acc": "cases[6].events[0].roles.Acc",
+    "event-1.On": "cases[6].events[0].roles.On",
+    "event-2": "cases[6].events[1]",
+    "event-2.Verb": "cases[6].events[1].verb",
+    "event-2.Acc": "cases[6].events[1].roles.Acc",
+    "event-2.On": "cases[6].events[1].roles.On",
+    "said.silence": "said[0]",
+    "said.inspect": "said[1]"
+   }
+  },
+  "input": {
+   "domain": {
+    "kinds": [
+     {
+      "name": "Alarm",
+      "states": []
+     },
+     {
+      "name": "Simulator",
+      "states": []
+     },
+     {
+      "name": "Event",
+      "states": []
+     },
+     {
+      "name": "Verb",
+      "states": []
+     }
+    ],
+    "things": {
+     "alarm-1": "Alarm",
+     "alarm-2": "Alarm",
+     "simulator-1": "Simulator",
+     "event-1": "Event",
+     "event-2": "Event",
+     "silence": "Verb",
+     "inspect": "Verb"
+    }
+   },
+   "facts": [
+    [
+     "event-1",
+     "Verb",
+     "silence"
+    ],
+    [
+     "event-1",
+     "Acc",
+     "alarm-1"
+    ],
+    [
+     "event-1",
+     "On",
+     "simulator-1"
+    ],
+    [
+     "event-2",
+     "Verb",
+     "inspect"
+    ],
+    [
+     "event-2",
+     "Acc",
+     "alarm-2"
+    ],
+    [
+     "event-2",
+     "On",
+     "simulator-1"
+    ]
+   ],
+   "said": [
+    {
+     "verb": "silence",
+     "template": "silence {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    },
+    {
+     "verb": "inspect",
+     "template": "inspect {alarm} on {sim}",
+     "roles": {
+      "alarm": "Acc",
+      "sim": "On"
+     }
+    }
+   ],
+   "events": [
+    {
+     "id": "event-1",
+     "verb": "silence",
+     "roles": {
+      "Acc": "alarm-1",
+      "On": "simulator-1"
+     }
+    },
+    {
+     "id": "event-2",
+     "verb": "inspect",
+     "roles": {
+      "Acc": "alarm-2",
+      "On": "simulator-1"
+     }
+    }
+   ],
+   "encoding": "a verb is the binary relation Verb from the event to a named verb entity of kind Verb; a role is a binary relation named by the role (Acc, On, Subj) from the event to its filler; a said declaration is a template and asserts no event; only the instantiated events of the case assert facts"
+  },
+  "query": {
+   "formula": "SilenceTarget",
+   "canonical": "event-bridge.SilenceTarget",
+   "params": [
+    [
+     "a",
+     "Alarm"
+    ],
+    [
+     "s",
+     "Simulator"
+    ]
+   ],
+   "events": [
+    "event-1",
+    "event-2"
+   ],
+   "pairs": [
+    [
+     "alarm-1",
+     "simulator-1"
+    ],
+    [
+     "alarm-2",
+     "simulator-1"
+    ]
+   ]
+  },
+  "definitions": {
+   "event-bridge.SilenceTarget": {
+    "name": "SilenceTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "and",
+     "parts": [
+      {
+       "node": "or",
+       "parts": [
+        {
+         "node": "and",
+         "parts": [
+          {
+           "node": "atom",
+           "kind": "rel",
+           "subject": "event-1",
+           "words": "Acc",
+           "value": "a"
+          },
+          {
+           "node": "atom",
+           "kind": "rel",
+           "subject": "event-1",
+           "words": "Verb",
+           "value": "silence"
+          },
+          {
+           "node": "atom",
+           "kind": "rel",
+           "subject": "event-1",
+           "words": "On",
+           "value": "s"
+          }
+         ]
+        },
+        {
+         "node": "and",
+         "parts": [
+          {
+           "node": "atom",
+           "kind": "rel",
+           "subject": "event-2",
+           "words": "Acc",
+           "value": "a"
+          },
+          {
+           "node": "atom",
+           "kind": "rel",
+           "subject": "event-2",
+           "words": "Verb",
+           "value": "silence"
+          },
+          {
+           "node": "atom",
+           "kind": "rel",
+           "subject": "event-2",
+           "words": "On",
+           "value": "s"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "node": "atom",
+       "kind": "prop",
+       "subject": "a",
+       "words": "volume",
+       "value": "loud"
+      }
+     ]
+    }
+   },
+   "event-bridge.AnyEventTarget": {
+    "name": "AnyEventTarget",
+    "params": [
+     [
+      "a",
+      "Alarm"
+     ],
+     [
+      "s",
+      "Simulator"
+     ]
+    ],
+    "tree": {
+     "node": "or",
+     "parts": [
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-1",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      },
+      {
+       "node": "and",
+       "parts": [
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "Acc",
+         "value": "a"
+        },
+        {
+         "node": "atom",
+         "kind": "rel",
+         "subject": "event-2",
+         "words": "On",
+         "value": "s"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "expanded": {
+   "SilenceTarget": {
+    "node": "and",
+    "parts": [
+     {
+      "node": "or",
+      "parts": [
+       {
+        "node": "and",
+        "parts": [
+         {
+          "node": "atom",
+          "kind": "rel",
+          "subject": "event-1",
+          "words": "Acc",
+          "value": "a"
+         },
+         {
+          "node": "atom",
+          "kind": "rel",
+          "subject": "event-1",
+          "words": "Verb",
+          "value": "silence"
+         },
+         {
+          "node": "atom",
+          "kind": "rel",
+          "subject": "event-1",
+          "words": "On",
+          "value": "s"
+         }
+        ]
+       },
+       {
+        "node": "and",
+        "parts": [
+         {
+          "node": "atom",
+          "kind": "rel",
+          "subject": "event-2",
+          "words": "Acc",
+          "value": "a"
+         },
+         {
+          "node": "atom",
+          "kind": "rel",
+          "subject": "event-2",
+          "words": "Verb",
+          "value": "silence"
+         },
+         {
+          "node": "atom",
+          "kind": "rel",
+          "subject": "event-2",
+          "words": "On",
+          "value": "s"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "node": "atom",
+      "kind": "prop",
+      "subject": "a",
+      "words": "volume",
+      "value": "loud"
+     }
+    ]
+   },
+   "AnyEventTarget": {
+    "node": "or",
+    "parts": [
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-1",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     },
+     {
+      "node": "and",
+      "parts": [
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "Acc",
+        "value": "a"
+       },
+       {
+        "node": "atom",
+        "kind": "rel",
+        "subject": "event-2",
+        "words": "On",
+        "value": "s"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "occurrences": [
+   {
+    "path": "root.parts[0].parts[0].parts[0]",
+    "event": "event-1",
+    "relation": "Acc",
+    "value": "a",
+    "location": "cases[6].events[0].roles.Acc"
+   },
+   {
+    "path": "root.parts[0].parts[0].parts[1]",
+    "event": "event-1",
+    "relation": "Verb",
+    "value": "silence",
+    "location": "cases[6].events[0].verb"
+   },
+   {
+    "path": "root.parts[0].parts[0].parts[2]",
+    "event": "event-1",
+    "relation": "On",
+    "value": "s",
+    "location": "cases[6].events[0].roles.On"
+   },
+   {
+    "path": "root.parts[0].parts[1].parts[0]",
+    "event": "event-2",
+    "relation": "Acc",
+    "value": "a",
+    "location": "cases[6].events[1].roles.Acc"
+   },
+   {
+    "path": "root.parts[0].parts[1].parts[1]",
+    "event": "event-2",
+    "relation": "Verb",
+    "value": "silence",
+    "location": "cases[6].events[1].verb"
+   },
+   {
+    "path": "root.parts[0].parts[1].parts[2]",
+    "event": "event-2",
+    "relation": "On",
+    "value": "s",
+    "location": "cases[6].events[1].roles.On"
+   }
+  ],
+  "truth": {
+   "pairs": [
+    {
+     "alarm": "alarm-1",
+     "simulator": "simulator-1",
+     "result": "not shown",
+     "why": "a premise of kind prop (a property's value) has no reading here"
+    },
+    {
+     "alarm": "alarm-2",
+     "simulator": "simulator-1",
+     "result": "does not hold"
+    }
+   ],
+   "selected": [],
+   "status": "not shown"
+  },
+  "refinement": {
+   "bound": 65536,
+   "domain": {
+    "things": {
+     "a": "Alarm",
+     "s": "Simulator",
+     "event-1": "Event",
+     "silence": "Verb",
+     "event-2": "Event"
+    },
+    "relations": [
+     "Acc",
+     "On",
+     "Verb"
+    ]
+   },
+   "forward": {
+    "child": "SilenceTarget(a, s)",
+    "parent": "AnyEventTarget(a, s)",
+    "result": "not shown",
+    "why": "a premise of kind prop (a property's value) has no reading here"
+   },
+   "reverse": {
+    "child": "AnyEventTarget(a, s)",
+    "parent": "SilenceTarget(a, s)",
+    "result": "not implied",
+    "searched": 64,
+    "world": {
+     "states": {},
+     "given": [
+      [
+       "event-1",
+       "Acc",
+       "a"
+      ],
+      [
+       "event-1",
+       "On",
+       "s"
+      ]
+     ],
+     "derived": []
+    }
+   }
+  }
+ }
+]

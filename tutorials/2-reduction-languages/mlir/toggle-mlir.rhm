@@ -1,0 +1,16 @@
+#lang rhombus/static/and_meta
+
+import:
+  "world-mlir.rhm" open
+  meta:
+    "toggle-model.rkt" as model
+
+export:
+  toggles
+
+// The toggle model's commands as a dialect. The whole declaration is this
+// line: the operations and their meanings come from the model's rules.
+defn.macro 'dialect_of_rules $(name :: Identifier)($namespace)':
+  dialect_from(name, namespace, model.rules)
+
+dialect_of_rules toggles("toggles")

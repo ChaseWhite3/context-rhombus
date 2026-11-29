@@ -1,0 +1,37 @@
+#lang rhombus
+
+import:
+  "freyd-space.rhm" open
+  "freyd-model.rkt" as model
+
+// The example categories from categories.rkt, each declared as a SCOPE.
+// `arrows` lists the names you may write inside that scope. Identities are
+// left out on purpose: Freyd never names them, he writes □ x and x □.
+
+// A --x--> B --y--> C
+category ABC:
+  model: model.K_ABC
+  arrows: x y
+
+// The same, with the composite xy missing from its table.
+category Broken:
+  model: model.K_broken
+  arrows: x y
+
+// The monoid {1M, a, aa} with a·a·a = 1M.
+category Z3:
+  model: model.K_Z3
+  arrows: a aa
+
+// The set {p, q, r} as a discrete category.
+category Pqr:
+  model: model.K_pqr
+  arrows: p q r
+
+// {1M, a, aa} + {1N, s}: two monoids side by side.
+category Z3_N:
+  model: model.K_Z3_N
+  arrows: a aa s
+
+export:
+  ABC Broken Z3 Pqr Z3_N

@@ -1,0 +1,186 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "freyd-model.rkt" as model
+
+// A space for writing Freyd's terms and claims the way the book does:
+//
+//   □ x        source of x                 x □        target of x
+//   x y        composition, first x then y (also x(y z) with parentheses)
+//   t ↓        t is defined
+//   s = t      ordinary equality (1.11): both undefined, or both defined and equal
+//   s ⇝ t      directed equality (1.12): if s is defined, so is t and they are equal
+//   c ⇔ d      both claims hold or both fail
+//   forall x y: c      c holds for every choice of morphisms x and y
+//
+// Names are SCOPED. A bare name is only allowed where it is in scope:
+//
+//   freyd: claim            no arrows in scope; every name is bound by forall
+//   category ABC: ...       declares a category and the names of its arrows
+//   ABC.holds: claim        the arrows of ABC are in scope, and only those
+//
+// These bindings live in the morphism space, so an ordinary variable called x
+// and the morphism x never collide.
+//
+// Expansion only BUILDS data. freyd-model.rkt and Redex decide what holds.
+
+// From tightest to loosest: □, then composition, then ↓, then = and ⇝, then ⇔.
+operator_order.def square_order
+operator_order.def compose_order:
+  ~weaker_than: square_order
+operator_order.def defined_order:
+  ~weaker_than: square_order compose_order
+operator_order.def equation_order:
+  ~weaker_than: square_order compose_order defined_order
+operator_order.def iff_order:
+  ~weaker_than: square_order compose_order defined_order equation_order
+
+space.enforest morphism:
+  space_path context/tutorial/freyd_morphism
+  macro_definer macro
+  meta_namespace morphism_meta:
+    description "morphism term or claim"
+    parse_syntax_class Parsed
+    parsed_packer pack
+    parsed_unpacker unpack
+    // A bare name means nothing by itself. It must be IN SCOPE: an arrow of
+    // the category you are working in, or a variable bound by `forall`.
+    identifier_parser: fun (id):
+                         syntax_meta.error("not a morphism in scope here "
+                                             ++ "(not an arrow of this category, and not bound by forall)",
+                                           id)
+
+// --- terms ------------------------------------------------------------------
+
+// One name, two uses: prefix □ is the source, postfix □ is the target.
+morphism.macro
+| '□ $right':
+    ~order: square_order
+    morphism_meta.pack('(model.source($(morphism_meta.unpack(right))))')
+| '$left □ $tail ...':
+    ~order: square_order
+    // Postfix: hand back whatever follows the square, untouched.
+    values(morphism_meta.pack('(model.target($(morphism_meta.unpack(left))))'),
+           '$tail ...')
+
+// Writing two terms side by side composes them.
+morphism.macro '$left #%juxtapose $right':
+  ~order: compose_order
+  ~associativity: ~left
+  morphism_meta.pack('(model.compose($(morphism_meta.unpack(left)),
+                                     $(morphism_meta.unpack(right))))')
+
+// x(y z) is also composition, not a function call.
+morphism.macro '$left #%call ($(right :: morphism_meta.Parsed))':
+  ~order: compose_order
+  ~associativity: ~left
+  morphism_meta.pack('(model.compose($(morphism_meta.unpack(left)),
+                                     $(morphism_meta.unpack(right))))')
+
+morphism.macro '#%parens ($(body :: morphism_meta.Parsed))':
+  body
+
+// Re-enter expression space: the value must be term or claim data.
+morphism.macro 'host($(value :: expr_meta.Parsed))':
+  morphism_meta.pack(value)
+
+// --- claims -----------------------------------------------------------------
+
+morphism.macro '$left ↓ $tail ...':
+  ~order: defined_order
+  values(morphism_meta.pack('(model.defined($(morphism_meta.unpack(left))))'),
+         '$tail ...')
+
+morphism.macro '$left = $right':
+  ~order: equation_order
+  morphism_meta.pack('(model.equal($(morphism_meta.unpack(left)),
+                                   $(morphism_meta.unpack(right))))')
+
+morphism.macro '$left ⇝ $right':
+  ~order: equation_order
+  morphism_meta.pack('(model.directed($(morphism_meta.unpack(left)),
+                                      $(morphism_meta.unpack(right))))')
+
+morphism.macro '$left ⇔ $right':
+  ~order: iff_order
+  morphism_meta.pack('(model.iff($(morphism_meta.unpack(left)),
+                                 $(morphism_meta.unpack(right))))')
+
+// forall x y: c   brings x and y into scope as morphisms, for c only.
+// The body is left unparsed here and parsed inside that scope.
+morphism.macro 'forall $(x :: Identifier) ...: $body ...':
+  morphism_meta.pack('(model.forall([#'$x, ...],
+                                    with_morphisms ($x ...): $body ...))')
+
+// --- scope ------------------------------------------------------------------
+
+// A name in scope stands for the morphism with that name.
+morphism.macro 'morphism_named($(str :: String))':
+  morphism_meta.pack('(model.name(Symbol.from_string($str)))')
+
+// with_morphisms (x y): body
+// Parse body in morphism space, with x and y bound THERE (and only for body).
+// Expression-space bindings of x and y are untouched.
+expr.macro 'with_morphisms ($(x :: Identifier) ...): $body ...':
+  let [str, ...] = [to_string(x), ...]
+  '«block:
+      morphism.macro '$x': 'morphism_named($str)'
+      ...
+      parse_morphism: $body ...»'
+
+expr.macro 'parse_morphism: $(body :: morphism_meta.Parsed)':
+  morphism_meta.unpack(body)
+
+// --- entering the space -----------------------------------------------------
+
+// freyd: claim
+// A claim about categories in general. No arrows are in scope, so every name
+// must be bound by forall.
+expr.macro 'freyd: $body ...':
+  'with_morphisms (): $body ...'
+
+// category ABC:
+//   model: <the category's tables, as Redex data>
+//   arrows: x y
+//
+// Makes ABC a SCOPE. Inside one of the forms below, the names x and y are the
+// arrows of ABC, and the claim is about ABC:
+//
+//   ABC.holds: claim       #true or #false
+//   ABC.explain: claim     a sentence saying why
+//   ABC.value: term        the morphism a term denotes, or ⊥
+//   ABC.term: term         just the data, unevaluated
+//   ABC.model              the tables themselves
+defn.macro '«category $(name :: Identifier):
+               model: $model ...
+               arrows: $(arrow :: Identifier) ...»':
+  '«def tables = $model ...
+    expr.macro '$name $('$')tail $('...')':
+      ~op_stx: self
+      'in_category $('$')self (tables) ($arrow ...) $('$')tail $('...')'»'
+
+expr.macro
+| 'in_category $_ ($tables) ($_ ...) . model':
+    tables
+| 'in_category $use ($tables) ($arrow ...) . $(mode :: Identifier): $body ...':
+    // The arrows were written where the category was declared. Give them the
+    // scope of the place the category is USED, so they bind the names typed there.
+    let [here, ...] = [arrow.replace_scopes(use), ...]
+    let parsed = 'with_morphisms ($here ...): $body ...'
+    match mode
+    | 'holds':   'model.holds($tables, $parsed)'
+    | 'explain': 'model.explain($tables, $parsed)'
+    | 'value':   'model.value($tables, $parsed)'
+    | 'term':    parsed
+    | ~else:     syntax_meta.error("expected holds, explain, value, term or model", mode)
+
+export:
+  morphism
+  freyd
+  category
+  only_space morphism:
+    □ ↓ = ⇝ ⇔
+    forall
+    host
+    names: #%juxtapose #%call #%parens

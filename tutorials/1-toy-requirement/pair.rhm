@@ -1,0 +1,14 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+
+// Same operator spelling, two syntactic spaces.
+expr.macro '$left <~> $right':
+  '[$left, $right]'
+
+bind.macro '$left <~> $right':
+  '[$left, $right]'
+
+def (a <~> b) = (7 <~> 10)
+[a, b]

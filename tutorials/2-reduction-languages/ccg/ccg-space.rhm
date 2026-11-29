@@ -1,0 +1,54 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "ccg-model.rkt" as model
+
+export:
+  phrase
+  ccg
+  silence
+  alarm
+  on_simulator
+  follow
+  report
+  R
+  S
+  host
+
+// This space selects macros for phrase syntax. Categories remain model data.
+space.enforest phrase:
+  space_path context/tutorial/ccg_phrase
+  macro_definer macro
+  meta_namespace phrase_meta:
+    parse_syntax_class Parsed
+    parsed_packer pack
+    parsed_unpacker unpack
+
+// Each expansion constructs one already-categorized Redex phrase.
+phrase.macro 'silence':
+  phrase_meta.pack('(model.silence)')
+phrase.macro 'alarm':
+  phrase_meta.pack('(model.alarm)')
+phrase.macro 'on_simulator':
+  phrase_meta.pack('(model.location)')
+
+// These names denote categorized phrases here, rather than bare relations.
+phrase.macro 'follow':
+  phrase_meta.pack('(model.follow)')
+phrase.macro 'report':
+  phrase_meta.pack('(model.report)')
+phrase.macro 'R':
+  phrase_meta.pack('(model.R)')
+phrase.macro 'S':
+  phrase_meta.pack('(model.S)')
+
+// Explicitly re-enter expression space; the caller's lexical bindings survive.
+// The expression must produce a phrase accepted by our Redex model.
+phrase.macro 'host($(value :: expr_meta.Parsed))':
+  phrase_meta.pack(value)
+
+// An expression macro chooses the custom space for each argument.
+expr.macro 'ccg($(item :: phrase_meta.Parsed), ...)':
+  def [expanded, ...] = for List (i in [item, ...]): phrase_meta.unpack(i)
+  'model.sentence($expanded, ...)'

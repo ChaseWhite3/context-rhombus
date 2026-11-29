@@ -1,0 +1,32 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "ccg-space.rhm" open
+  "ccg-model.rkt" as model
+
+export: example
+export: with_host
+export: wrong_order
+export: host_value
+
+// Extend the imported phrase language in this module.
+phrase.macro 'hush':
+  'silence'
+
+// The same spelling has an independent meaning in expression space.
+def hush = 42
+def host_value = hush
+
+def example = ccg(hush, alarm, on_simulator)
+
+// Inside host(...), normal Rhombus name lookup finds chosen_phrase.
+def chosen_phrase = model.alarm
+def with_host = ccg(hush, host(chosen_phrase), on_simulator)
+
+// Macro expansion succeeds, but the CCG model cannot combine these categories.
+def wrong_order = ccg(alarm, hush, on_simulator)
+
+// Run this file in DrRacket to step through the compiled model data.
+module main:
+  model.show_steps(example)

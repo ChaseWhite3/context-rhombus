@@ -1,0 +1,20 @@
+#lang rhombus/static
+
+import:
+  "world-mlir.rhm" open
+  "redex-mlir.rkt" as model
+  "../events/event-demo.rhm" as events
+
+// Run after the event demo. The Redex model has already said what the
+// sentence does; here the same commands are written as MLIR in a dialect
+// whose one operation declares its meaning, and Z3 is asked whether that
+// meaning leaves each alarm where Redex left it.
+def said :: Map = model.run_events(events.plural, events.initial_world)
+
+println("The commands the sentence made, as MLIR:")
+println(program_of(said))
+for (entry :: List in held_to_redex(said)):
+  let fact :: Fact = entry[0]
+  println(fact.alarm ++ " on " ++ fact.simulator ++ ": Redex " ++ fact.before ++ " -> " ++ fact.after
+            ++ "; solver " ++ (if entry[1] | "proves it" | "does NOT prove it")
+            ++ (if entry[2] | ", and refutes every other status" | ", but does not refute the others"))

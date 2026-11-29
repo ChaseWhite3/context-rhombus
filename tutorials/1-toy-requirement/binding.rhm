@@ -1,0 +1,37 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+
+export:
+  AddNode
+
+// Expand a custom binding pattern into an existing list pattern.
+bind.macro 'AddNode($left, $right)':
+  '[#'add, $left, $right]'
+
+expr.macro 'AddNode($left, $right)':
+   '[#'add, $left, $right]'
+
+// the enclosing def tells Rhombus:
+//  - Parse the left AddNode as a binding pattern.
+//  - Parse the right AddNode as an expression.
+// Then each side establishes the roles of its own contents.
+
+def AddNode(a, b) = AddNode(7, 10)
+
+fun operands(AddNode(a, b)):
+  [a, b]
+
+
+operands([#'add, 7, 10])
+
+AddNode(3 + 4, 10)
+AddNode(AddNode(3, 4), 10)
+
+def x = 100
+
+fun rebuild(AddNode(x, y)):
+  AddNode(x, y)
+
+rebuild(AddNode(7, 10))

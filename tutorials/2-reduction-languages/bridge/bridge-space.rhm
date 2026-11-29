@@ -1,0 +1,11 @@
+#lang rhombus
+import:
+  rhombus/meta open
+  "../ccg/ccg-space.rhm" open
+  "bridge-model.rkt" as bridge
+export: bridge_objects
+
+// This name is interpreted in the existing phrase space. Its arguments are
+// host expressions; the result carries an NP category and a pending query.
+phrase.macro 'bridge_objects($(record :: expr_meta.Parsed), $(simulator :: expr_meta.Parsed))':
+  'host(bridge.object_phrase($record, $simulator))'

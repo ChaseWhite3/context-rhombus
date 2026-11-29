@@ -1,0 +1,46 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "allegory-model.rkt" as model
+
+// This space interprets relation syntax; it does not introduce pattern variables.
+space.enforest relation:
+  space_path context/tutorial/allegory_relation
+  macro_definer macro
+  meta_namespace relation_meta:
+    parse_syntax_class Parsed
+    parsed_packer pack
+    parsed_unpacker unpack
+
+relation.macro 'R':
+  relation_meta.pack('(model.R)')
+relation.macro 'S':
+  relation_meta.pack('(model.S)')
+
+// FIRST left, THEN right. Expansion emits a constructor, not a reduction.
+relation.macro '$left then $right':
+  ~associativity: ~left
+  def lhs = relation_meta.unpack(left)
+  def rhs = relation_meta.unpack(right)
+  relation_meta.pack('(model.compose($lhs, $rhs))')
+
+relation.macro '#%parens ($(body :: relation_meta.Parsed))':
+  body
+
+// Re-enter ordinary expression space. The value must be Redex relation data.
+relation.macro 'host($(value :: expr_meta.Parsed))':
+  relation_meta.pack(value)
+
+// Enter relation space, then return its generated expression to the caller.
+expr.macro 'allegory($(body :: relation_meta.Parsed))':
+  relation_meta.unpack(body)
+
+export:
+  relation
+  allegory
+  R
+  S
+  then
+  host
+  #%parens only_space relation

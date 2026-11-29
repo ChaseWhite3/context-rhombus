@@ -1,0 +1,192 @@
+#lang rhombus
+
+import:
+  "freyd-space.rhm" open
+  "freyd-categories.rhm" open
+  "freyd-model.rkt" as model
+
+// Freyd's notation, with SCOPE doing the work.
+//
+//   freyd: claim         a claim about categories in general. No arrows are in
+//                        scope, so every name must be bound by `forall`.
+//
+//   ABC.holds: claim     a claim about ONE category. Inside it, that category's
+//   ABC.explain: claim   arrows are in scope (x and y for ABC) and nothing else:
+//   ABC.value: term      a name from another category is a compile-time error.
+//
+// The categories (ABC, Broken, Z3, Pqr, Z3_N) are declared in freyd-categories.rhm.
+
+// --- 1. The three operations --------------------------------------------------
+// In ABC, which is  A --x--> B --y--> C.  Identities need no names: 1A is □ x.
+
+def source_of_x = ABC.value: □ x          // 1A
+def target_of_x = ABC.value: x □          // 1B
+def x_then_y    = ABC.value: x y          // x·y
+def y_then_x    = ABC.value: y x          // ⊥ : undefined
+
+// --- 2. Scope -----------------------------------------------------------------
+// The morphism x and an ordinary variable x live in different spaces.
+
+def x = 42
+def still_the_arrow = ABC.value: x □      // 1B, not 42
+def still_the_number = x + 1              // 43
+
+// A name is only meaningful where it is in scope. Each of these is rejected
+// before the program runs ("not a morphism in scope here"):
+//
+//   ABC.holds: a a ↓                     a is an arrow of Z3, not of ABC
+//   freyd: □ x = x                       no category, and x is not bound by forall
+//   ABC.holds: (forall z: z = z) ⇔ z ↓   the second z is outside the forall
+
+// forall brings names into scope for its body, and shadows an arrow of the same name.
+def shadowed = ABC.holds: forall x: (□ x) x = x          // x ranges over all of ABC
+
+// --- 3. The axioms (§1.1) -----------------------------------------------------
+// Laws are claims about every category, so they are written with `freyd:`.
+
+def axiom_a = freyd: forall x y: x y ↓ ⇔ x □ = □ y
+def axiom_b = freyd: forall x: (□ x) □ = □ x
+def axiom_c = freyd: forall x: □(x □) = x □
+def axiom_d = freyd: forall x: (□ x) x = x
+def axiom_e = freyd: forall x: x (x □) = x
+def axiom_f = freyd: forall x y: □(x y) = □(x (□ y))
+def axiom_g = freyd: forall x y: (x y) □ = ((x □) y) □
+def axiom_h = freyd: forall x y z: x (y z) = (x y) z
+
+def axioms:
+  [["(a)", axiom_a], ["(b)", axiom_b], ["(c)", axiom_c], ["(d)", axiom_d],
+   ["(e)", axiom_e], ["(f)", axiom_f], ["(g)", axiom_g], ["(h)", axiom_h]]
+
+// host(...) re-enters expression space: check a general law in one category.
+def a_in_abc    = ABC.holds: host(axiom_a)               // #true
+def a_in_broken = Broken.holds: host(axiom_a)            // #false: xy is missing
+
+// --- 4. Directed equality (1.12) ----------------------------------------------
+// s ⇝ t : IF s is defined THEN t is defined and they are equal.
+
+def directed_law   = freyd: forall x y: □(x y) ⇝ □ x     // holds in every category
+def symmetric_law  = freyd: forall x y: □(x y) = □ x     // fails when xy is undefined
+
+// One instance of each, with the arrows of ABC (yx is undefined there).
+def directed_once  = ABC.holds: □(y x) ⇝ □ y             // #true, vacuously
+def symmetric_once = ABC.holds: □(y x) = □ y             // #false: ⊥ vs 1B
+
+// --- 5. Identity morphisms (p. 4) ---------------------------------------------
+// Why Freyd writes  ex ⇝ x  and not  ex = x:  1A = □x does not compose with y.
+
+def id_directed  = ABC.holds: (□ x) y ⇝ y                // #true, vacuously
+def id_symmetric = ABC.holds: (□ x) y = y                // #false
+
+// New notation in the same space: "e is an identity" is the claim e = □e.
+morphism.macro 'identity($e ...)':
+  '(($e ...) = □ ($e ...))'
+
+def source_is_identity = freyd: forall x: identity(□ x)  // holds everywhere
+def all_identities     = freyd: forall x: identity(x)    // only in a discrete category
+
+// --- 6. Monoids (1.14) --------------------------------------------------------
+// A monoid is a category with ONE boundary. Any one of these three equations
+// says so, and each gives the other two.
+
+def one_source      = freyd: forall x y: □ x = □ y
+def source_is_target = freyd: forall x y: □ x = y □
+def one_target      = freyd: forall x y: x □ = y □
+def monoid_laws = [one_source, source_is_target, one_target]
+
+// One unique boundary implies total application: every composite is defined.
+def total = freyd: forall x y: x y ↓
+
+// So directed equality becomes ordinary equality. With e = □x (an identity):
+def unit_directed = freyd: forall x y: (□ x) y ⇝ y       // holds in ANY category
+def unit_ordinary = freyd: forall x y: (□ x) y = y       // holds only with one boundary
+
+// In Z3, the monoid {1M, a, aa} where a·a·a = 1M:
+def a_cubed = Z3.value: a (a a)                          // 1M
+
+// --- 7. Discrete categories (1.15) --------------------------------------------
+// A set as a category: □x = x□ = xx = x. Either of the first two equations
+// is enough to make a category discrete.
+
+def source_is_self = freyd: forall x: □ x = x
+def target_is_self = freyd: forall x: x □ = x
+def discrete_laws = [source_is_self, target_is_self]
+
+def idempotent = freyd: forall x: x x = x
+
+// Different points never compose (p and q are points of Pqr = {p, q, r}).
+def p_then_q = Pqr.value: p q                            // ⊥
+
+// --- 8. Disjoint unions of monoids (1.16) -------------------------------------
+// □x = x□ : every arrow is a loop. One monoid per identity morphism.
+
+def all_loops = freyd: forall x: □ x = x □
+
+// Arrows from different pieces of Z3_N = {1M, a, aa} + {1N, s} never compose.
+def a_then_s = Z3_N.value: a s                           // ⊥
+
+export:
+  source_of_x target_of_x x_then_y y_then_x
+  still_the_arrow still_the_number shadowed
+  axioms a_in_abc a_in_broken
+  directed_law symmetric_law directed_once symmetric_once
+  id_directed id_symmetric
+  source_is_identity all_identities
+  monoid_laws total unit_directed unit_ordinary a_cubed
+  discrete_laws idempotent p_then_q
+  all_loops a_then_s
+
+module main:
+  println("=== The three operations, in ABC:  A --x--> B --y--> C ===")
+  println(ABC.explain: (□ x) ↓)
+  println(ABC.explain: (x □) ↓)
+  println(ABC.explain: x y ↓)
+  println(ABC.explain: y x ↓)
+
+  println("=== The axioms, in ABC ===")
+  for ([label, claim] in axioms):
+    println(label +& " " +& (ABC.explain: host(claim)))
+  println("... and in Broken (xy missing from its table):")
+  println("(a) " +& (Broken.explain: host(axiom_a)))
+
+  println("=== Directed vs ordinary equality, in ABC ===")
+  println(ABC.explain: host(directed_law))
+  println(ABC.explain: host(symmetric_law))
+  println(ABC.explain: □(y x) ⇝ □ y)
+  println(ABC.explain: □(y x) = □ y)
+
+  println("=== Identities ===")
+  println(ABC.explain: (□ x) y ⇝ y)
+  println(ABC.explain: (□ x) y = y)
+  println(ABC.explain: host(source_is_identity))
+  println(ABC.explain: host(all_identities))
+  println("... and in the discrete category Pqr = {p, q, r}:")
+  println(Pqr.explain: host(all_identities))
+
+  println("=== 1.14 Monoids: Z3 = {1M, a, aa} ===")
+  for (c in monoid_laws ++ [total, unit_directed, unit_ordinary]):
+    println(Z3.explain: host(c))
+  println(Z3.explain: a (a a) ↓)
+  println("... the same claims in ABC (three boundaries):")
+  for (c in [one_source, total, unit_directed, unit_ordinary]):
+    println(ABC.explain: host(c))
+
+  println("=== 1.15 Discrete categories: Pqr = {p, q, r} ===")
+  for (c in discrete_laws ++ [idempotent]):
+    println(Pqr.explain: host(c))
+  println(Pqr.explain: p q ↓)
+  println("... and in the monoid Z3, which is not discrete:")
+  println(Z3.explain: host(source_is_self))
+
+  println("=== 1.16 Disjoint unions of monoids: Z3_N = {1M, a, aa} + {1N, s} ===")
+  println(Z3_N.explain: host(all_loops))
+  println(Z3_N.explain: host(one_source))
+  println(Z3_N.explain: a s ↓)
+
+  println("=== Special cases: a category plus ONE further equation ===")
+  def cases:
+    [["ABC ", ABC.model], ["Z3  ", Z3.model], ["Pqr ", Pqr.model], ["Z3_N", Z3_N.model]]
+  for ([name, tables] in cases):
+    println("  " +& name
+              +& "  monoid (□x = □y): " +& model.holds(tables, one_source)
+              +& "   discrete (□x = x): " +& model.holds(tables, source_is_self)
+              +& "   loops (□x = x□): " +& model.holds(tables, all_loops))

@@ -1,0 +1,19 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "../ccg/ccg-space.rhm" open
+  "redex-world.rkt" as model
+
+export:
+  silence_related
+  alarm_events
+  event_simulators
+
+// Extend the existing phrase space; host(...) supplies categorized model data.
+phrase.macro 'silence_related':
+  'host(model.silence_related)'
+phrase.macro 'alarm_events':
+  'host(model.alarm_events)'
+phrase.macro 'event_simulators':
+  'host(model.event_simulators)'

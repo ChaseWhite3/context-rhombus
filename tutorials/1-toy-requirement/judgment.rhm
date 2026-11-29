@@ -1,0 +1,19 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "translate.rhm" open
+
+expr.macro '$env ⊢ $expression':
+  '[$env, $expression]'
+
+bind.macro '$env ⊢ $expression':
+  '[$env, $expression]'
+
+// For now, just unpack and return both components.
+fun inspect(Γ ⊢ expression):
+  [Γ, expression]
+
+inspect([] ⊢ 7)
+
+inspect([] ⊢ translate(3 + 4))
