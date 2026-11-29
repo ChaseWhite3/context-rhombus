@@ -440,44 +440,16 @@ Proof.
   - alpha_case. eauto.
 Qed.
 
-(* A record's typing gives each field a type. If the derivation went
-   through another record, equal up to bound names, the types are that
-   record's and the terms are this one's. *)
-Lemma rcd_transfer Γ : forall (ltTs' : list (Stlc_l * Stlc_t * Stlc_T)) (l0 : list (Stlc_l * Stlc_t)),
-  Forall2 (fun e f => fst e = fst f /\ aeq (snd e) (snd f)) l0
-          (map (fun e => (fst (fst e), snd (fst e))) ltTs') ->
-  Forall (fun e => types Γ (snd (fst e)) (snd e)) ltTs' ->
-  exists ltTs : list (Stlc_l * Stlc_t * Stlc_T),
-    l0 = map (fun e => (fst (fst e), snd (fst e))) ltTs /\
-    map (fun e => (fst (fst e), snd e)) ltTs = map (fun e => (fst (fst e), snd e)) ltTs' /\
-    Forall (fun e => types Γ (snd (fst e)) (snd e)) ltTs.
-Proof.
-  induction ltTs' as [| [[lb t] T] rest IH]; intros l0 H2 HF; simpl in *.
-  - inversion H2; subst. exists []. repeat split; constructor.
-  - inversion H2 as [| e f l0' fs [El Ae] H2' ]; subst. inversion HF; subst.
-    destruct (IH _ H2' ltac:(assumption)) as [ltTs [E1 [E2 F]]].
-    destruct e as [lb' t']. simpl in *. subst.
-    exists ((lb, t', T) :: ltTs). simpl. repeat split.
-    + congruence.
-    + constructor; [ simpl; eapply types_alpha; eauto | assumption ].
-Qed.
-
+(* A record's typing gives each field a type: one list of label, term and
+   type together, of which the record and its type are each a map. (The
+   export's lemma; through a record equal up to bound names it rebuilds
+   that list for this one.) *)
 Lemma inv_rcd Γ l T : types Γ (t_record l) T ->
   exists ltTs : list (Stlc_l * Stlc_t * Stlc_T),
     l = map (fun e => (fst (fst e), snd (fst e))) ltTs /\
     T = T_Fields (map (fun e => (fst (fst e), snd e)) ltTs) /\
     Forall (fun e => types Γ (snd (fst e)) (snd e)) ltTs.
-Proof.
-  intro H. remember (t_record l) as u eqn:E. revert l E.
-  induction H; intros l0 E; try discriminate.
-  - injection E as E. subst. eauto.
-  - alpha_case.
-    match goal with IH : forall l, _ = t_record l -> _ |- _ =>
-      destruct (IH _ eq_refl) as [ltTs' [E1 [E2 F]]] end.
-    subst.
-    match goal with HF : Forall2 _ l0 _ |- _ => destruct (rcd_transfer _ _ _ HF F) as [ltTs [E1 [E2 F']]] end.
-    exists ltTs. repeat split; [ assumption | congruence | assumption ].
-Qed.
+Proof. apply types_inv_t_record. Qed.
 
 (* a projection: its type is the type of the first field with the label *)
 Lemma inv_dot Γ t l T : types Γ (t_dot t l) T ->
@@ -1053,51 +1025,14 @@ Lemma sinv_up x v b U r : subst_rel x v (t_up b U) r ->
   exists r1, r = t_up r1 U /\ subst_rel x v b r1.
 Proof. intro H. destruct (subst_rel_inv_t_up _ _ _ _ _ H) as [r1 [A D]]. of_that_form A. Qed.
 
-(* A record's substitution goes field by field. If the derivation went
-   through other records, equal up to bound names, the fields are these. *)
-Lemma srcd_transfer x v v' : aeq v v' ->
-  forall (lts' : list (Stlc_l * Stlc_t * Stlc_t)) (l0 lr : list (Stlc_l * Stlc_t)),
-  Forall2 (fun e f => fst e = fst f /\ aeq (snd e) (snd f)) l0
-          (map (fun e => (fst (fst e), snd (fst e))) lts') ->
-  Forall2 (fun e f => fst e = fst f /\ aeq (snd e) (snd f)) lr
-          (map (fun e => (fst (fst e), snd e)) lts') ->
-  Forall (fun e => subst_rel x v' (snd (fst e)) (snd e)) lts' ->
-  exists lts : list (Stlc_l * Stlc_t * Stlc_t),
-    l0 = map (fun e => (fst (fst e), snd (fst e))) lts /\
-    lr = map (fun e => (fst (fst e), snd e)) lts /\
-    Forall (fun e => subst_rel x v (snd (fst e)) (snd e)) lts.
-Proof.
-  intro Av. induction lts' as [| [[lb t] r] rest IH]; intros l0 lr H2 H4 HF; simpl in *.
-  - inversion H2; inversion H4; subst. exists []. repeat split; constructor.
-  - inversion H2 as [| e f l0' fs [El Ae] H2' ]; subst.
-    inversion H4 as [| e4 f4 lr' fs4 [El4 Ae4] H4' ]; subst.
-    inversion HF; subst.
-    destruct (IH _ _ H2' H4' ltac:(assumption)) as [lts [E1 [E2 F]]].
-    destruct e as [lb1 t1]. destruct e4 as [lb4 r4]. simpl in *. subst.
-    exists ((lb, t1, r4) :: lts). simpl. repeat split.
-    constructor; [ simpl; eapply subst_rel_alpha; [ exact Av | exact Ae | exact Ae4 | assumption ]
-                 | assumption ].
-Qed.
-
+(* A record's substitution goes field by field, and the result is the
+   record of the results up to bound names. *)
 Lemma sinv_record x v l r : subst_rel x v (t_record l) r ->
   exists lts : list (Stlc_l * Stlc_t * Stlc_t),
     l = map (fun e => (fst (fst e), snd (fst e))) lts /\
-    r = t_record (map (fun e => (fst (fst e), snd e)) lts) /\
+    aeq r (t_record (map (fun e => (fst (fst e), snd e)) lts)) /\
     Forall (fun e => subst_rel x v (snd (fst e)) (snd e)) lts.
-Proof.
-  intro H. remember (t_record l) as u eqn:E. revert l E.
-  induction H; intros l0 E; try discriminate.
-  - injection E as E. subst. eauto.
-  - subst.
-    match goal with A : Stlc_t_aeq (t_record l0) _ |- _ => inversion A; subst end.
-    destruct (IHsubst_rel _ eq_refl) as [lts' [E1 [E2 F]]]. subst.
-    match goal with A : Stlc_t_aeq _ (t_record _) |- _ => inversion A; subst end.
-    match goal with
-    | Av : Stlc_t_aeq a2 a2', H2 : Forall2 _ l0 _, H4 : Forall2 _ ?lr (map _ lts') |- _ =>
-        destruct (srcd_transfer _ _ _ Av _ _ _ H2 H4 F) as [lts [E1 [E2 F']]]
-    end.
-    subst. eauto.
-Qed.
+Proof. apply subst_rel_inv_t_record. Qed.
 
 (* Under a binder: for any fresh name z, the result is an abstraction over
    z of the substitution into the body with its bound name exchanged for z. *)
@@ -1218,7 +1153,8 @@ Proof.
         -- injection Eq as E1 E2. subst. right. split; [ apart | left; reflexivity ].
         -- destruct (He _ _ Hin) as [L | [N Hin']]; [ left; exact L | right; split; [ exact N | right; exact Hin' ] ].
     + (* a record: each field *)
-      destruct (sinv_record _ _ _ _ D) as [lts [E1 [-> HS]]].
+      destruct (sinv_record _ _ _ _ D) as [lts [E1 [Ar HS]]].
+      eapply types_alpha; [ exact Ar | ].
       destruct (inv_rcd _ _ _ Hb) as [ltTs [E2 [-> HT]]]. subst l.
       assert (Hsz : Forall (fun e => size (snd (fst e)) <= n) lts).
       { apply Forall_forall. intros e He'.

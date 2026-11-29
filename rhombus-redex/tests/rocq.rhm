@@ -129,6 +129,18 @@ language Rec:
   ~binding_forms:
     λ x. t ~refers_to x
 
+// a judgment about the records of `Rec`, each field of which is checked
+judgment checked(Rec):
+  ~mode: I
+  ~contract: t
+  rule "var":
+    checked(x)
+  rule "rcd":
+    checked(t)
+    ...
+    ─────────────────
+    checked((record (l t) ...))
+
 // Rules over lists: a premise for every field, and fields that must be
 // values.
 language Rcd:
@@ -427,3 +439,11 @@ module test:
   check has(lam, "wf_inv_t_lam") ~is #false
   // and none for a judgment about terms with no binding in them
   check has(arith, "_inv_") ~is #false
+
+  // A form that holds a list: the rule speaks of one list of tuples, and
+  // the lemma gives that list for the record asked about, with the premise
+  // about its elements. Through a record equal up to bound names the list
+  // is rebuilt, by `redex_rebuild`.
+  check has(rec, "Lemma checked_inv_t_record : forall fields0,\n  checked (t_record fields0) ->") ~is #true
+  check has(rec, "fields0 = lts /\\ Forall (fun e => checked (snd e)) lts") ~is #true
+  check has(rec, "Lemma redex_rebuild") ~is #true

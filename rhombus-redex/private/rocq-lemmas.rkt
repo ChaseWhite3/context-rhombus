@@ -87,6 +87,29 @@ Proof.
   rewrite in_app_iff in Ha, Hb. f_equal; intuition.
 Qed.
 
+(* A list that is related, element by element, to the images of another
+   list's elements is the list of images of a third: each element of the
+   other, with what was related put in its place. Whatever held of the
+   other's elements gives, across that, what is wanted of the third's. This is how a
+   fact about a record equal up to bound names is carried back. *)
+Lemma redex_rebuild : forall {G K : Type} (g' : list G) (l : list K)
+    (F : G -> K) (upd : K -> G -> G) (Q : K -> K -> Prop) (P P' : G -> Prop),
+  (forall k e, Q k (F e) -> F (upd k e) = k) ->
+  (forall k e, Q k (F e) -> P e -> P' (upd k e)) ->
+  Forall2 Q l (map F g') -> Forall P g' ->
+  exists g, l = map F g /\ Forall P' g
+            /\ Forall2 (fun e e' => exists k, Q k (F e') /\ e = upd k e') g g'.
+Proof.
+  intros G K g'. induction g' as [| e' g' IH]; intros l F upd Q P P' HF HP H2 HA; simpl in H2.
+  - inversion H2; subst. exists []. repeat split; constructor.
+  - inversion H2 as [| k e0 l1 fs Hk H2' ]; subst. inversion HA as [| e1 g1 Pe HA' ]; subst.
+    destruct (IH l1 F upd Q P P' HF HP H2' HA') as [g [El [Pg Hrel]]].
+    exists (upd k e' :: g). repeat split.
+    + simpl. rewrite (HF k e' Hk). congruence.
+    + constructor; [ apply HP; assumption | assumption ].
+    + constructor; [ exists k; auto | assumption ].
+Qed.
+
 Lemma redex_Forall2_trans : forall {A : Type} (R : A -> A -> Prop) (l m : list A),
   Forall2 (fun t u => forall v, R u v -> R t v) l m ->
   forall n, Forall2 R m n -> Forall2 R l n.

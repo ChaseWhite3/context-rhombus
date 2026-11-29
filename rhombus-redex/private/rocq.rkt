@@ -863,6 +863,8 @@
   ;; what is known about names of one kind: the exchange of two names, and
   ;; the lemma that a fresh one exists. Stated once however many types use it.
   (define binding-constructors (make-hash)) ; the constructors that bind
+  ;; a constructor of one list -> (list the relation between elements, the kinds of their parts)
+  (define list-constructors (make-hash))
   (define atoms (make-hasheq)) ; atom nonterminal -> (list swap-x fresh)
   (define list-lemmas? #f)
   (define (names-of-kind atom)
@@ -1176,6 +1178,10 @@
                        [(elems? k)
                         ;; kept with its form for the induction principle, P for aeq
                         (define h (format "Forall2 ~a ~a ~a" (element-related (cdr k) aeq) p q))
+                        ;; a constructor of one list: what relates two of them
+                        (when (= (length ks) 1)
+                          (hash-set! list-constructors ctor
+                                     (list (element-related (cdr k) aeq) (cdr k))))
                         (hash-set! list-hyps h
                                    (format "Forall2 ~a ~a ~a" (element-related (cdr k) "P") p q))
                         h]
@@ -1606,12 +1612,255 @@
           (emit "      subst;")
           (emit "      first [ ~a ]"
                 (each-alternative
-                 (format "repeat eexists; repeat split;\n                      first [ eassumption | reflexivity\n                            | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption\n                                                   | etransitivity; [ eassumption | ] ] ]\n                              ~a ]"
+                 (format "repeat match goal with |- exists _, _ => eexists | |- _ /\\ _ => split end;\n                      first [ eassumption | reflexivity\n                            | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption\n                                                   | etransitivity; [ eassumption | ] ] ]\n                              ~a ]"
                          transfers)))
           (emit "    | (* a derivation that ends in a rule for this form *)")
           (emit "      inversion E; subst;")
           (emit "      first [ ~a ] ]."
-                (each-alternative "repeat eexists; repeat split; first [ eassumption | reflexivity ]"))
+                (each-alternative "repeat match goal with |- exists _, _ => eexists | |- _ /\\ _ => split end; first [ eassumption | reflexivity ]"))
+          (emit "Qed.")
+          (emit "")))
+      ;; ---- a constructor of one list (a record) ----
+      ;; A rule about it speaks of one list g of tuples, the constructor's
+      ;; list being a `map` over g. Through the rule for bound names the
+      ;; derivation is about another list; `redex_rebuild` gives the g for
+      ;; this one, with each premise moved across.
+      (for ([(C about) (in-hash list-constructors)]
+            #:when (for/or ([p (in-list (prods-of m))])
+                     (equal? (hash-ref constructors (cons m p) #f) C)))
+        (match-define (list Q kinds) about)
+        (define arity (length kinds))
+        (define (starts-at? str i prefix)
+          (and (<= (+ i (string-length prefix)) (string-length str))
+               (string=? (substring str i (+ i (string-length prefix))) prefix)))
+        ;; the parenthesis that closes the one opened at i
+        (define (closing str i)
+          (let loop ([j (add1 i)] [depth 1])
+            (cond [(= j (string-length str)) #f]
+                  [(char=? (string-ref str j) #\() (loop (add1 j) (add1 depth))]
+                  [(char=? (string-ref str j) #\)) (if (= depth 1) j (loop (add1 j) (sub1 depth)))]
+                  [else (loop (add1 j) depth)])))
+        ;; every `(map (fun e => ...) g)` and `(flat_map (fun e => ...) g)` in a string
+        (define (list-expressions str g)
+          (for*/list ([i (in-range (string-length str))]
+                      #:when (or (starts-at? str i "(map (fun e => ") (starts-at? str i "(flat_map (fun e => "))
+                      [j (in-value (closing str i))]
+                      #:when (and j (string-suffix? (substring str i (add1 j)) (format " ~a)" g))))
+            (substring str i (add1 j))))
+        (define (top-level-split str sep)
+          (let loop ([i 0] [depth 0] [start 0] [acc '()])
+            (cond
+              [(= i (string-length str)) (reverse (cons (substring str start) acc))]
+              [(memv (string-ref str i) '(#\( #\[)) (loop (add1 i) (add1 depth) start acc)]
+              [(memv (string-ref str i) '(#\) #\])) (loop (add1 i) (sub1 depth) start acc)]
+              [(and (zero? depth) (starts-at? str i sep))
+               (loop (+ i (string-length sep)) depth (+ i (string-length sep))
+                     (cons (substring str start i) acc))]
+              [else (loop (add1 i) depth start acc)])))
+        (define (part-of e i n)
+          (cond [(= n 1) e]
+                [(= i (sub1 n)) (format "(snd ~a)" e)]
+                [else (part-of (format "(fst ~a)" e) i (sub1 n))]))
+        (define (unparen str)
+          (if (and (> (string-length str) 1) (char=? (string-ref str 0) #\()
+                   (eqv? (closing str 0) (sub1 (string-length str))))
+              (substring str 1 (sub1 (string-length str)))
+              str))
+        (define cases
+          (let/ec return
+            (for/list ([r (in-list parts)]
+                       #:when (equal? (car (application-parts (list-ref (fourth r) principal))) C))
+              (match-define (list _ vars hyps args) r)
+              ;; the constructor's list is a map over one list variable
+              (define own (application-parts (list-ref args principal)))
+              (unless (= (length own) 2) (return #f))
+              ;; or that variable itself, when the list is of its tuples as they are
+              (define direct? (and (assoc (cadr own) vars) #t))
+              (define exprs
+                (if direct?
+                    (list (assoc (cadr own) vars))
+                    (filter (lambda (g) (pair? (list-expressions (cadr own) (car g)))) vars)))
+              (unless (or direct?
+                          (and (= (length exprs) 1)
+                               (equal? (list-expressions (cadr own) (car (car exprs))) (list (cadr own)))
+                               (starts-at? (cadr own) 0 "(map ")))
+                (return #f))
+              (define g (car (car exprs)))
+              (define g-type (cdr (car exprs)))
+              (unless (starts-at? g-type 0 "list ") (return #f))
+              (define F (if direct?
+                            "(fun e => e)"
+                            (let ([inner (unparen (cadr own))])
+                              (substring inner 4 (- (string-length inner) (string-length g) 1)))))
+              ;; the parts of an element of g, and which of them the map reads
+              (define n
+                (length (top-level-split (unparen (substring g-type 5)) " * ")))
+              (define g-parts (for/list ([i (in-range n)]) (part-of "e" i n)))
+              (define read
+                (if direct? g-parts (let ([body (unparen (substring (unparen F) (string-length "fun e => ")))])
+                  (top-level-split body ", "))))
+              (unless (and (= (length read) arity) (andmap (lambda (c) (member c g-parts)) read))
+                (return #f))
+              ;; the parts that are terms: these differ, up to bound names
+              (define moved
+                (for/list ([c (in-list read)] [k (in-list kinds)] #:when (eq? k 'rec)) c))
+              (define (mentions-moved? str) (for/or ([c (in-list moved)]) (string-contains? str c)))
+              (define (mentions-g? str) (and (member g (identifier-tokens str)) #t))
+              (define names (make-hash))
+              (define (variable? str) (and (assoc str vars) #t))
+              (define equations
+                (filter values
+                        (for/list ([i (in-list others)])
+                          (define pattern (list-ref args i))
+                          (cond
+                            [(and (variable? pattern) (not (hash-ref names pattern #f))
+                                  (not (equal? pattern g)))
+                             (hash-set! names pattern (a i))
+                             #f]
+                            [else (cons i pattern)]))))
+              ;; elsewhere g is only mapped over, and never for the terms
+              (define mapped '())
+              (for ([e (in-list equations)])
+                (define found (list-expressions (cdr e) g))
+                (define without
+                  (for/fold ([str (cdr e)]) ([x (in-list found)]) (string-replace str x "")))
+                (when (or (mentions-g? without) (mentions-moved? (cdr e))) (return #f))
+                (for ([x (in-list found)])
+                  (unless (andmap (lambda (tok) (member tok (list "fun" "e" "fst" "snd" "map" "flat_map" g)))
+                                  (identifier-tokens x))
+                    (return #f)))
+                (set! mapped (remove-duplicates (append mapped found))))
+              ;; a premise about g says something of each element
+              (define bodies
+                (filter values
+                        (for/list ([h (in-list hyps)])
+                          (cond
+                            [(not (mentions-g? h)) #f]
+                            [(and (starts-at? h 0 "Forall (fun e => ")
+                                  (string-suffix? h (format ") ~a" g)))
+                             (define body
+                               (substring h (string-length "Forall (fun e => ")
+                                          (- (string-length h) (string-length g) 2)))
+                             (when (mentions-moved? body)
+                               (define ps-of (application-parts body))
+                               (unless (and (hash-ref alpha-rules (car ps-of) #f)
+                                            (for/and ([arg (in-list (cdr ps-of))])
+                                              (or (member arg moved) (not (mentions-moved? arg)))))
+                                 (return #f)))
+                             body]
+                            [else (return #f)]))))
+              ;; the other premises are about nothing that moves
+              (define existentials
+                (for/list ([v (in-list vars)] #:unless (hash-ref names (car v) #f))
+                  (format "(~a : ~a)" (car v) (cdr v))))
+              (define conjuncts
+                (append
+                 (list (format "fields0 = ~a" (cadr own)))
+                 (for/list ([e (in-list equations)])
+                   (if (alpha-position? (list-ref types (car e)))
+                       (format "~a ~a ~a" (hash-ref aeq-names (main-of (cadr (list-ref types (car e)))))
+                               (a (car e)) (rename-tokens (cdr e) names))
+                       (format "~a = ~a" (a (car e)) (rename-tokens (cdr e) names))))
+                 (for/list ([h (in-list hyps)]) (rename-tokens h names))))
+              ;; an element of g with what the map reads taken from k
+              (define upd
+                (format "(fun k e => (~a))"
+                        (string-join
+                         (for/list ([c (in-list g-parts)])
+                           (cond [(index-of read c) => (lambda (j) (part-of "k" j arity))]
+                                 [else c]))
+                         ", ")))
+              ;; the proof below carries one premise about the elements across
+              (when (> (length bodies) 1) (return #f))
+              (list (format "exists ~a, ~a" (string-join existentials " ") (string-join conjuncts " /\\ "))
+                    F upd
+                    (if (null? bodies) "True" (rename-tokens (car bodies) names))
+                    (unparen (substring g-type 5))
+                    direct?
+                    (for/list ([x (in-list mapped)])
+                      (cons (rename-tokens x (hash g "gnew")) (rename-tokens x (hash g "gold"))))))))
+        (when (and cases (pair? cases))
+          (define lemma (fresh-name (format "~a_inv_~a" rel C)))
+          (define k (length cases))
+          (define (pick j)
+            (string-join (append (for/list ([_ (in-range j)]) "right")
+                                 (if (< j (sub1 k)) '("left") '())
+                                 '("idtac"))
+                         "; "))
+          (define transfers
+            (string-join
+             (for/list ([(r rule) (in-hash alpha-rules)])
+               (format "| solve [ eapply ~a; [ first [ eassumption | reflexivity ] .. | eassumption ] ]" rule))
+             " "))
+          (define pairs "repeat match goal with x : (_ * _)%type |- _ => destruct x end")
+          (define ands "repeat match goal with D : _ /\\ _ |- _ => destruct D end")
+          (define chain
+            "repeat first [ eassumption | reflexivity | symmetry; eassumption | etransitivity; [ eassumption | ] ]")
+          (emit "Lemma ~a : forall ~a," lemma (string-join (append (map a others) '("fields0")) " "))
+          (emit "  ~a ->"
+                (string-join (cons rel (for/list ([i (in-range n)])
+                                         (if (= i principal) (format "(~a fields0)" C) (a i))))
+                             " "))
+          (emit "  ~a." (string-join (for/list ([c (in-list cases)]) (format "(~a)" (car c))) "\n  \\/ "))
+          (emit "Proof.")
+          (emit "  intros ~a H. remember (~a fields0) as u eqn:E. revert fields0 E."
+                (string-join (append (map a others) '("fields0")) " ") C)
+          (emit "  induction H; intros fields0 E; try discriminate.")
+          ;; one goal for each rule about this form, then the rule for bound names
+          (for ([j (in-range k)])
+            (emit "  - inversion E; subst; ~a;" (pick j))
+            (emit "    solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\\ _ => split end;")
+            (emit "            first [ eassumption | reflexivity | exact I ] ]."))
+          (emit "  - (* a derivation that ends in the rule for bound names: it is about another")
+          (emit "       list, and this one's is rebuilt from it *)")
+          (emit "    subst.")
+          (emit "    match goal with A : ~a (~a _) _ |- _ => inversion A; subst; clear A end." aeq C)
+          (emit "    specialize (IH~a _ eq_refl)." rel)
+          (emit "    repeat match goal with")
+          (emit "           | D : False |- _ => destruct D")
+          (emit "           | D : _ \\/ _ |- _ => destruct D")
+          (emit "           | D : exists _, _ |- _ => destruct D")
+          (emit "           | D : _ /\\ _ |- _ => destruct D")
+          (emit "           end;")
+          (emit "    subst;")
+          (emit "    first")
+          (for ([c (in-list cases)] [j (in-naturals)])
+            (match-define (list _ F upd P G direct? mapped) c)
+            (emit "      ~a match goal with" (if (zero? j) "[" "|"))
+            (cond
+              [direct?
+               (emit "        | HF0 : Forall2 _ ?lst ?gold |- _ =>")
+               (emit "            assert (HF2 : Forall2 ~a lst (map ~a gold)) by (rewrite map_id; exact HF0);" Q F)]
+              [else
+               (emit "        | HF2 : Forall2 _ ?lst (map _ ?gold) |- _ =>")])
+            (when (equal? P "True")
+              (emit "            assert (HA0 : Forall (fun _ : ~a => True) gold) by (apply Forall_forall; auto);" G))
+            (emit "            match goal with")
+            (emit "            | HA : Forall ?Pold gold |- _ =>")
+            (emit "                assert (L1 : forall k (e : ~a), ~a k (~a e) -> ~a (~a k e) = k)" G Q F F upd)
+            (emit "                  by (intros k e _; ~a; reflexivity);" pairs)
+            (emit "                assert (L2 : forall k (e : ~a), ~a k (~a e) -> Pold e -> (fun e => ~a) (~a k e))" G Q F P upd)
+            (emit "                  by (intros k e HQ HP; ~a; simpl in *; ~a; subst;" pairs ands)
+            (emit "                      repeat match goal with |- _ /\\ _ => split end;")
+            (emit "                      first [ eassumption | exact I ~a ]);" transfers)
+            (emit "                destruct (redex_rebuild gold lst ~a ~a" F upd)
+            (emit "                            ~a" Q)
+            (emit "                            Pold (fun e => ~a) L1 L2 HF2 HA) as [gnew [El [HPg Hrel]]];" P)
+            (when direct? (emit "                rewrite map_id in El;"))
+            (for ([m (in-list mapped)] [i (in-naturals 1)])
+              (emit "                assert (Hm~a : ~a = ~a)" i (car m) (cdr m))
+              (emit "                  by (clear - Hrel; induction Hrel as [| e1 e2 r1 r2 [k [HQ He]] _ IHr]; simpl;")
+              (emit "                      [ reflexivity | subst; ~a; simpl in *; ~a; subst; congruence ]);" pairs ands))
+            (emit "                ~a;" (pick j))
+            (emit "                solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\\ _ => split end;")
+            (emit "                        first [ exact El | exact HPg | eassumption | reflexivity | exact I | congruence")
+            (emit "                              | solve [ ~a~a ] ] ]"
+                  (apply string-append
+                         (for/list ([_ (in-list mapped)] [i (in-naturals 1)]) (format "rewrite ?Hm~a; " i)))
+                  chain)
+            (emit "            end")
+            (emit "        end"))
+          (emit "      ].")
           (emit "Qed.")
           (emit "")))))
 

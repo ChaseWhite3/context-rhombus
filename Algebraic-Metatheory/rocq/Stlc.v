@@ -43,6 +43,29 @@ Proof.
   rewrite in_app_iff in Ha, Hb. f_equal; intuition.
 Qed.
 
+(* A list that is related, element by element, to the images of another
+   list's elements is the list of images of a third: each element of the
+   other, with what was related put in its place. Whatever held of the
+   other's elements gives, across that, what is wanted of the third's. This is how a
+   fact about a record equal up to bound names is carried back. *)
+Lemma redex_rebuild : forall {G K : Type} (g' : list G) (l : list K)
+    (F : G -> K) (upd : K -> G -> G) (Q : K -> K -> Prop) (P P' : G -> Prop),
+  (forall k e, Q k (F e) -> F (upd k e) = k) ->
+  (forall k e, Q k (F e) -> P e -> P' (upd k e)) ->
+  Forall2 Q l (map F g') -> Forall P g' ->
+  exists g, l = map F g /\ Forall P' g
+            /\ Forall2 (fun e e' => exists k, Q k (F e') /\ e = upd k e') g g'.
+Proof.
+  intros G K g'. induction g' as [| e' g' IH]; intros l F upd Q P P' HF HP H2 HA; simpl in H2.
+  - inversion H2; subst. exists []. repeat split; constructor.
+  - inversion H2 as [| k e0 l1 fs Hk H2' ]; subst. inversion HA as [| e1 g1 Pe HA' ]; subst.
+    destruct (IH l1 F upd Q P P' HF HP H2' HA') as [g [El [Pg Hrel]]].
+    exists (upd k e' :: g). repeat split.
+    + simpl. rewrite (HF k e' Hk). congruence.
+    + constructor; [ apply HP; assumption | assumption ].
+    + constructor; [ exists k; auto | assumption ].
+Qed.
+
 Lemma redex_Forall2_trans : forall {A : Type} (R : A -> A -> Prop) (l m : list A),
   Forall2 (fun t u => forall v, R u v -> R t v) l m ->
   forall n, Forall2 R m n -> Forall2 R l n.
@@ -540,14 +563,14 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma fv_rel_inv_t_true : forall a2,
@@ -568,14 +591,14 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma fv_rel_inv_t_false : forall a2,
@@ -596,14 +619,14 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma fv_rel_inv_t_zero : forall a2,
@@ -624,14 +647,14 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma fv_rel_inv_t_succ : forall a2 p1,
@@ -652,14 +675,14 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma fv_rel_inv_t_if : forall a2 p1 p2 p3,
@@ -680,14 +703,14 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma fv_rel_inv_t_app : forall a2 p1 p2,
@@ -708,14 +731,14 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma fv_rel_inv_t_dot : forall a2 p1 p2,
@@ -736,14 +759,14 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma fv_rel_inv_t_up : forall a2 p1 p2,
@@ -764,14 +787,61 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
+Qed.
+
+Lemma fv_rel_inv_t_record : forall a2 fields0,
+  fv_rel (t_record fields0) a2 ->
+  (exists (ltxs : list (Stlc_l * Stlc_t * (list Stlc_x))), fields0 = (map (fun e => ((fst (fst e)), (snd (fst e)))) ltxs) /\ a2 = (flat_map (fun e => (snd e)) ltxs) /\ Forall (fun e => fv_rel (snd (fst e)) (snd e)) ltxs).
+Proof.
+  intros a2 fields0 H. remember (t_record fields0) as u eqn:E. revert fields0 E.
+  induction H; intros fields0 E; try discriminate.
+  - inversion E; subst; idtac;
+    solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
+            first [ eassumption | reflexivity | exact I ] ].
+  - (* a derivation that ends in the rule for bound names: it is about another
+       list, and this one's is rebuilt from it *)
+    subst.
+    match goal with A : Stlc_t_aeq (t_record _) _ |- _ => inversion A; subst; clear A end.
+    specialize (IHfv_rel _ eq_refl).
+    repeat match goal with
+           | D : False |- _ => destruct D
+           | D : _ \/ _ |- _ => destruct D
+           | D : exists _, _ |- _ => destruct D
+           | D : _ /\ _ |- _ => destruct D
+           end;
+    subst;
+    first
+      [ match goal with
+        | HF2 : Forall2 _ ?lst (map _ ?gold) |- _ =>
+            match goal with
+            | HA : Forall ?Pold gold |- _ =>
+                assert (L1 : forall k (e : Stlc_l * Stlc_t * (list Stlc_x)), (fun e f => (fst e) = (fst f) /\ Stlc_t_aeq (snd e) (snd f)) k ((fun e => ((fst (fst e)), (snd (fst e)))) e) -> (fun e => ((fst (fst e)), (snd (fst e)))) ((fun k e => ((fst k), (snd k), (snd e))) k e) = k)
+                  by (intros k e _; repeat match goal with x : (_ * _)%type |- _ => destruct x end; reflexivity);
+                assert (L2 : forall k (e : Stlc_l * Stlc_t * (list Stlc_x)), (fun e f => (fst e) = (fst f) /\ Stlc_t_aeq (snd e) (snd f)) k ((fun e => ((fst (fst e)), (snd (fst e)))) e) -> Pold e -> (fun e => fv_rel (snd (fst e)) (snd e)) ((fun k e => ((fst k), (snd k), (snd e))) k e))
+                  by (intros k e HQ HP; repeat match goal with x : (_ * _)%type |- _ => destruct x end; simpl in *; repeat match goal with D : _ /\ _ |- _ => destruct D end; subst;
+                      repeat match goal with |- _ /\ _ => split end;
+                      first [ eassumption | exact I | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ]);
+                destruct (redex_rebuild gold lst (fun e => ((fst (fst e)), (snd (fst e)))) (fun k e => ((fst k), (snd k), (snd e)))
+                            (fun e f => (fst e) = (fst f) /\ Stlc_t_aeq (snd e) (snd f))
+                            Pold (fun e => fv_rel (snd (fst e)) (snd e)) L1 L2 HF2 HA) as [gnew [El [HPg Hrel]]];
+                assert (Hm1 : (flat_map (fun e => (snd e)) gnew) = (flat_map (fun e => (snd e)) gold))
+                  by (clear - Hrel; induction Hrel as [| e1 e2 r1 r2 [k [HQ He]] _ IHr]; simpl;
+                      [ reflexivity | subst; repeat match goal with x : (_ * _)%type |- _ => destruct x end; simpl in *; repeat match goal with D : _ /\ _ |- _ => destruct D end; subst; congruence ]);
+                idtac;
+                solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
+                        first [ exact El | exact HPg | eassumption | reflexivity | exact I | congruence
+                              | solve [ rewrite ?Hm1; repeat first [ eassumption | reflexivity | symmetry; eassumption | etransitivity; [ eassumption | ] ] ] ] ]
+            end
+        end
+      ].
 Qed.
 
 Inductive subst_rel : Stlc_x -> Stlc_t -> Stlc_t -> Stlc_t -> Prop :=
@@ -872,13 +942,13 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ left; idtac; solve [ repeat eexists; repeat split;
+      first [ left; idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
                               | solve [ eapply subst_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ]
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ]
-              | right; idtac; solve [ repeat eexists; repeat split;
+              | right; idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -886,8 +956,8 @@ Proof.
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ left; idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ]
-              | right; idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ left; idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ]
+              | right; idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma subst_rel_inv_t_true : forall a1 a2 a4,
@@ -908,7 +978,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -916,7 +986,7 @@ Proof.
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma subst_rel_inv_t_false : forall a1 a2 a4,
@@ -937,7 +1007,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -945,7 +1015,7 @@ Proof.
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma subst_rel_inv_t_zero : forall a1 a2 a4,
@@ -966,7 +1036,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -974,7 +1044,7 @@ Proof.
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma subst_rel_inv_t_succ : forall a1 a2 a4 p1,
@@ -995,7 +1065,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1003,7 +1073,7 @@ Proof.
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma subst_rel_inv_t_if : forall a1 a2 a4 p1 p2 p3,
@@ -1024,7 +1094,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1032,7 +1102,7 @@ Proof.
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma subst_rel_inv_t_app : forall a1 a2 a4 p1 p2,
@@ -1053,7 +1123,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1061,7 +1131,7 @@ Proof.
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma subst_rel_inv_t_dot : forall a1 a2 a4 p1 p2,
@@ -1082,7 +1152,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1090,7 +1160,7 @@ Proof.
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma subst_rel_inv_t_up : forall a1 a2 a4 p1 p2,
@@ -1111,7 +1181,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1119,7 +1189,54 @@ Proof.
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
+Qed.
+
+Lemma subst_rel_inv_t_record : forall a1 a2 a4 fields0,
+  subst_rel a1 a2 (t_record fields0) a4 ->
+  (exists (lts : list (Stlc_l * Stlc_t * Stlc_t)), fields0 = (map (fun e => ((fst (fst e)), (snd (fst e)))) lts) /\ Stlc_t_aeq a4 (t_record (map (fun e => ((fst (fst e)), (snd e))) lts)) /\ Forall (fun e => subst_rel a1 a2 (snd (fst e)) (snd e)) lts).
+Proof.
+  intros a1 a2 a4 fields0 H. remember (t_record fields0) as u eqn:E. revert fields0 E.
+  induction H; intros fields0 E; try discriminate.
+  - inversion E; subst; idtac;
+    solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
+            first [ eassumption | reflexivity | exact I ] ].
+  - (* a derivation that ends in the rule for bound names: it is about another
+       list, and this one's is rebuilt from it *)
+    subst.
+    match goal with A : Stlc_t_aeq (t_record _) _ |- _ => inversion A; subst; clear A end.
+    specialize (IHsubst_rel _ eq_refl).
+    repeat match goal with
+           | D : False |- _ => destruct D
+           | D : _ \/ _ |- _ => destruct D
+           | D : exists _, _ |- _ => destruct D
+           | D : _ /\ _ |- _ => destruct D
+           end;
+    subst;
+    first
+      [ match goal with
+        | HF2 : Forall2 _ ?lst (map _ ?gold) |- _ =>
+            match goal with
+            | HA : Forall ?Pold gold |- _ =>
+                assert (L1 : forall k (e : Stlc_l * Stlc_t * Stlc_t), (fun e f => (fst e) = (fst f) /\ Stlc_t_aeq (snd e) (snd f)) k ((fun e => ((fst (fst e)), (snd (fst e)))) e) -> (fun e => ((fst (fst e)), (snd (fst e)))) ((fun k e => ((fst k), (snd k), (snd e))) k e) = k)
+                  by (intros k e _; repeat match goal with x : (_ * _)%type |- _ => destruct x end; reflexivity);
+                assert (L2 : forall k (e : Stlc_l * Stlc_t * Stlc_t), (fun e f => (fst e) = (fst f) /\ Stlc_t_aeq (snd e) (snd f)) k ((fun e => ((fst (fst e)), (snd (fst e)))) e) -> Pold e -> (fun e => subst_rel a1 a2 (snd (fst e)) (snd e)) ((fun k e => ((fst k), (snd k), (snd e))) k e))
+                  by (intros k e HQ HP; repeat match goal with x : (_ * _)%type |- _ => destruct x end; simpl in *; repeat match goal with D : _ /\ _ |- _ => destruct D end; subst;
+                      repeat match goal with |- _ /\ _ => split end;
+                      first [ eassumption | exact I | solve [ eapply subst_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ]);
+                destruct (redex_rebuild gold lst (fun e => ((fst (fst e)), (snd (fst e)))) (fun k e => ((fst k), (snd k), (snd e)))
+                            (fun e f => (fst e) = (fst f) /\ Stlc_t_aeq (snd e) (snd f))
+                            Pold (fun e => subst_rel a1 a2 (snd (fst e)) (snd e)) L1 L2 HF2 HA) as [gnew [El [HPg Hrel]]];
+                assert (Hm1 : (map (fun e => ((fst (fst e)), (snd e))) gnew) = (map (fun e => ((fst (fst e)), (snd e))) gold))
+                  by (clear - Hrel; induction Hrel as [| e1 e2 r1 r2 [k [HQ He]] _ IHr]; simpl;
+                      [ reflexivity | subst; repeat match goal with x : (_ * _)%type |- _ => destruct x end; simpl in *; repeat match goal with D : _ /\ _ |- _ => destruct D end; subst; congruence ]);
+                idtac;
+                solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
+                        first [ exact El | exact HPg | eassumption | reflexivity | exact I | congruence
+                              | solve [ rewrite ?Hm1; repeat first [ eassumption | reflexivity | symmetry; eassumption | etransitivity; [ eassumption | ] ] ] ] ]
+            end
+        end
+      ].
 Qed.
 
 Inductive lookup : Stlc_T -> Stlc_l -> Stlc_T -> Prop :=
@@ -1336,7 +1453,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1345,7 +1462,7 @@ Proof.
                               | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Inductive types : Stlc_Γ -> Stlc_t -> Stlc_T -> Prop :=
@@ -1442,7 +1559,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1452,7 +1569,7 @@ Proof.
                               | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma types_inv_t_true : forall a1 a3,
@@ -1473,7 +1590,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1483,7 +1600,7 @@ Proof.
                               | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma types_inv_t_false : forall a1 a3,
@@ -1504,7 +1621,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1514,7 +1631,7 @@ Proof.
                               | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma types_inv_t_zero : forall a1 a3,
@@ -1535,7 +1652,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1545,7 +1662,7 @@ Proof.
                               | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma types_inv_t_succ : forall a1 a3 p1,
@@ -1566,7 +1683,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1576,7 +1693,7 @@ Proof.
                               | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma types_inv_t_if : forall a1 a3 p1 p2 p3,
@@ -1597,7 +1714,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1607,7 +1724,7 @@ Proof.
                               | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma types_inv_t_app : forall a1 a3 p1 p2,
@@ -1628,7 +1745,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1638,7 +1755,7 @@ Proof.
                               | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma types_inv_t_dot : forall a1 a3 p1 p2,
@@ -1659,7 +1776,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1669,7 +1786,7 @@ Proof.
                               | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
 Lemma types_inv_t_up : forall a1 a3 p1 p2,
@@ -1690,7 +1807,7 @@ Proof.
              | D : _ /\ _ |- _ => destruct D
              end;
       subst;
-      first [ idtac; solve [ repeat eexists; repeat split;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
                       first [ eassumption | reflexivity
                             | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption
                                                    | etransitivity; [ eassumption | ] ] ]
@@ -1700,6 +1817,53 @@ Proof.
                               | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
-      first [ idtac; solve [ repeat eexists; repeat split; first [ eassumption | reflexivity ] ] ] ].
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
+Qed.
+
+Lemma types_inv_t_record : forall a1 a3 fields0,
+  types a1 (t_record fields0) a3 ->
+  (exists (ltTs : list (Stlc_l * Stlc_t * Stlc_T)), fields0 = (map (fun e => ((fst (fst e)), (snd (fst e)))) ltTs) /\ a3 = (T_Fields (map (fun e => ((fst (fst e)), (snd e))) ltTs)) /\ Forall (fun e => types a1 (snd (fst e)) (snd e)) ltTs).
+Proof.
+  intros a1 a3 fields0 H. remember (t_record fields0) as u eqn:E. revert fields0 E.
+  induction H; intros fields0 E; try discriminate.
+  - inversion E; subst; idtac;
+    solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
+            first [ eassumption | reflexivity | exact I ] ].
+  - (* a derivation that ends in the rule for bound names: it is about another
+       list, and this one's is rebuilt from it *)
+    subst.
+    match goal with A : Stlc_t_aeq (t_record _) _ |- _ => inversion A; subst; clear A end.
+    specialize (IHtypes _ eq_refl).
+    repeat match goal with
+           | D : False |- _ => destruct D
+           | D : _ \/ _ |- _ => destruct D
+           | D : exists _, _ |- _ => destruct D
+           | D : _ /\ _ |- _ => destruct D
+           end;
+    subst;
+    first
+      [ match goal with
+        | HF2 : Forall2 _ ?lst (map _ ?gold) |- _ =>
+            match goal with
+            | HA : Forall ?Pold gold |- _ =>
+                assert (L1 : forall k (e : Stlc_l * Stlc_t * Stlc_T), (fun e f => (fst e) = (fst f) /\ Stlc_t_aeq (snd e) (snd f)) k ((fun e => ((fst (fst e)), (snd (fst e)))) e) -> (fun e => ((fst (fst e)), (snd (fst e)))) ((fun k e => ((fst k), (snd k), (snd e))) k e) = k)
+                  by (intros k e _; repeat match goal with x : (_ * _)%type |- _ => destruct x end; reflexivity);
+                assert (L2 : forall k (e : Stlc_l * Stlc_t * Stlc_T), (fun e f => (fst e) = (fst f) /\ Stlc_t_aeq (snd e) (snd f)) k ((fun e => ((fst (fst e)), (snd (fst e)))) e) -> Pold e -> (fun e => types a1 (snd (fst e)) (snd e)) ((fun k e => ((fst k), (snd k), (snd e))) k e))
+                  by (intros k e HQ HP; repeat match goal with x : (_ * _)%type |- _ => destruct x end; simpl in *; repeat match goal with D : _ /\ _ |- _ => destruct D end; subst;
+                      repeat match goal with |- _ /\ _ => split end;
+                      first [ eassumption | exact I | solve [ eapply subst_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] | solve [ eapply types_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ]);
+                destruct (redex_rebuild gold lst (fun e => ((fst (fst e)), (snd (fst e)))) (fun k e => ((fst k), (snd k), (snd e)))
+                            (fun e f => (fst e) = (fst f) /\ Stlc_t_aeq (snd e) (snd f))
+                            Pold (fun e => types a1 (snd (fst e)) (snd e)) L1 L2 HF2 HA) as [gnew [El [HPg Hrel]]];
+                assert (Hm1 : (map (fun e => ((fst (fst e)), (snd e))) gnew) = (map (fun e => ((fst (fst e)), (snd e))) gold))
+                  by (clear - Hrel; induction Hrel as [| e1 e2 r1 r2 [k [HQ He]] _ IHr]; simpl;
+                      [ reflexivity | subst; repeat match goal with x : (_ * _)%type |- _ => destruct x end; simpl in *; repeat match goal with D : _ /\ _ |- _ => destruct D end; subst; congruence ]);
+                idtac;
+                solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
+                        first [ exact El | exact HPg | eassumption | reflexivity | exact I | congruence
+                              | solve [ rewrite ?Hm1; repeat first [ eassumption | reflexivity | symmetry; eassumption | etransitivity; [ eassumption | ] ] ] ] ]
+            end
+        end
+      ].
 Qed.
 

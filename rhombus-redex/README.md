@@ -764,10 +764,28 @@ it concludes `False`. A position that holds up to bound names and is not
 the one the lemma is about is given up to bound names too (`aeq a4 (t_succ
 r1)`, not `a4 = t_succ r1`).
 
+A form that holds one list, such as a record, has a lemma too. A rule
+about it speaks of one list of tuples, and the lemma gives such a list for
+the record asked about, with the premise about its elements:
+
+```coq
+Lemma types_inv_t_record : forall a1 a3 fields0,
+  types a1 (t_record fields0) a3 ->
+  (exists (ltTs : list (Stlc_l * Stlc_t * Stlc_T)),
+     fields0 = map (fun e => (fst (fst e), snd (fst e))) ltTs /\
+     a3 = T_Fields (map (fun e => (fst (fst e), snd e)) ltTs) /\ ... /\
+     Forall (fun e => types a1 (snd (fst e)) (snd e)) ltTs).
+```
+
+Through the rule for bound names the derivation is about another list of
+fields; `redex_rebuild`, which the export also proves, builds the list for
+this one from it.
+
 A lemma is written only where the generic proof is known to go through.
-None is written for a constructor that binds or that holds a list, or
-where a rule says more of a part of the term than a relation that itself
-holds up to bound names: those need an argument of their own.
+None is written for a constructor that binds, or one that holds a list
+beside other parts, or where a rule says more of a part of the term than a
+relation that itself holds up to bound names, or more than one thing of
+each element of a list: those need an argument of their own.
 
 **Modes** are not carried over. A judgment's inputs and outputs are all
 just positions of a relation. That a metafunction has one value for its
