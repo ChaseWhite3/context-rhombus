@@ -12,6 +12,19 @@
 //
 //   racket 1-reflexive-closure.rhm      the examples
 //   raco test 1-reflexive-closure.rhm   the checks
+
+// If you already have the Lean 4 extension installed, and it can run its backslash input in other file types. I switched it on for Rhombus and Racket files in `~/context/.vscode/settings.json`. Type a backslash and a short name and it turns into the symbol:
+
+// | Type   | Get | Type   | Get |
+// |--------|-----|--------|-----|
+// | `\in`  | ∈   | `\all` | ∀   |
+// | `\nin` | ∉   | `\ex`  | ∃   |
+// | `\sub` | ⊆   | `\=>`  | ⇒   |
+// | `\un`  | ∪   | `\le`  | ≤   |
+// | `\cap` | ∩   | `\or`  | ∨   |
+// | `\x`   | ×   | `\lam` | λ   |
+// | `\to`  | →   | `\G`   | Γ   |
+// | `\_1`  | ₁   | `\---` | ─   |
 import:
   "../../rhombus-redex/redex.rhm" open
   "../sets.rhm" open

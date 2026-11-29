@@ -26,7 +26,7 @@
 // are equal when they have the same members, and print as {x, y}.
 //
 // TYPING THE SYMBOLS in VS Code: a backslash and a short name, which turns
-// into the symbol as you type. (.vscode/settings.json switches on the Lean 4
+// into the symbol as you type. (The VS Code user settings switch on the Lean 4
 // extension's input mode for Rhombus files; hover over a symbol in a Lean
 // file to be told its name.)
 //
