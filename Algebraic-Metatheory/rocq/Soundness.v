@@ -214,16 +214,11 @@ Proof. apply (subst_total_n (size t)). lia. Qed.
 
    A derivation need not end in the rule for the term's form: it can end
    in the rule that typing holds up to bound names. So each of these goes
-   through the whole derivation. For the forms that neither bind nor hold
-   a list the export has done that, as `types_inv_t_app` and the like, and
-   these are those lemmas under the names the proofs below use. The two
-   that are left, an abstraction and a record, are proved here. *)
-
-Ltac alpha_case :=
-  subst;
-  match goal with
-  | A : Stlc_t_aeq _ _ |- _ => inversion A; subst
-  end.
+   through the whole derivation. The export has done that for every form,
+   as `types_inv_t_app` and the like, and these are those lemmas under the
+   names the proofs below use. For an abstraction the export's lemma gives
+   the rule's own abstraction, equal to this one up to bound names; what
+   that says of this one's body, `inv_lam` below, is particular to typing. *)
 
 Lemma inv_true Γ T : types Γ t_true T -> T = T_Bool.
 Proof. apply types_inv_t_true. Qed.
@@ -261,10 +256,8 @@ Qed.
 (* an abstraction has an arrow type from its annotation *)
 Lemma inv_lam_type Γ x U b T : types Γ (t_lam x U b) T -> exists B, T = T_arrow U B.
 Proof.
-  intro H. remember (t_lam x U b) as u eqn:E. revert x U b E.
-  induction H; intros x0 U0 b0 E; try discriminate.
-  - injection E as E1 E2 E3. subst. eauto.
-  - alpha_case. eauto.
+  intro H. destruct (types_inv_t_lam _ _ _ _ _ H) as [x' [U' [b' [B [r1 [Γ' [A [ET _]]]]]]]].
+  inversion A; subst. eauto.
 Qed.
 
 (* A record's typing gives each field a type: one list of label, term and
@@ -655,45 +648,40 @@ Lemma inv_lam Γ x U b T : types Γ (t_lam x U b) T ->
     forall z, ~ In z (map fst Γ) -> ~ In z (names (t_lam x U b)) ->
               types ((z, U) :: Γ) (sw x z b) B.
 Proof.
-  intro H. remember (t_lam x U b) as u eqn:E. revert x U b E.
-  induction H; intros x0 U0 b0 E; try discriminate.
-  - (* T-Abs *)
-    injection E as E1 E2 E3. subst.
-    match goal with D : dom_rel _ _ |- _ => inversion D; subst end.
-    match goal with X : extend_rel _ _ _ _ |- _ => inversion X; subst end.
-    exists T_2. split; [ reflexivity | ].
-    intros z Hz1 Hz2. eapply typing_swap; [ eassumption | ].
-    intros y V [Eq | Hin] _.
-    + injection Eq as E1 E2. subst. rewrite Stlc_x_swap_left. left. reflexivity.
-    + right. rewrite Stlc_x_swap_fresh; [ assumption | | ].
-      * intro Eq. rewrite Eq in Hin.
-        match goal with N : ~ In x0 (map fst _) |- _ => apply N end.
-        eapply in_dom; eauto.
-      * intro Eq. rewrite Eq in Hin. apply Hz1. eapply in_dom; eauto.
-  - (* up to bound names *)
-    subst.
-    match goal with A : Stlc_t_aeq (t_lam _ _ _) _ |- _ => inversion A; subst end.
-    match goal with
-    | Hb : Stlc_t_aeq (sw x0 ?w b0) (sw ?q1 ?w ?q3) |- _ =>
-        destruct (IHtypes _ _ _ eq_refl) as [B [EB Hall]];
-        exists B; split; [ exact EB | ];
-        intros zn Hn1 Hn2;
-        destruct (Stlc_x_fresh (zn :: w :: x0 :: q1 :: map fst a1 ++ names b0 ++ names q3))
-          as [z2 Hz2];
-        assert (T2 : types ((z2, U0) :: a1) (sw q1 z2 q3) B) by (apply Hall; apart);
-        assert (A2 : Stlc_t_aeq (sw x0 z2 b0) (sw q1 z2 q3))
-          by (apply (Stlc_t_aeq_rename w z2); solve [ exact Hb | apart ]);
-        assert (T3 : types ((z2, U0) :: a1) (sw x0 z2 b0) B) by (eapply types_alpha; eauto);
-        rewrite <- (Stlc_t_swap_cancel z2 zn x0 b0) by apart;
-        eapply typing_swap; [ exact T3 | ];
-        intros y V [Eq | Hin] _;
-        [ injection Eq as E1 E2; subst; rewrite Stlc_x_swap_left; left; reflexivity
-        | right; rewrite Stlc_x_swap_fresh;
-          [ assumption
-          | intro Eq; rewrite Eq in Hin; apply Hz2; right; right; right; right;
-            apply in_or_app; left; eapply in_dom; eauto
-          | intro Eq; rewrite Eq in Hin; apply Hn1; eapply in_dom; eauto ] ]
-    end.
+  intro H.
+  (* the rule's own abstraction, equal to this one up to bound names *)
+  destruct (types_inv_t_lam _ _ _ _ _ H) as [x' [U' [b' [B [r1 [Γ' [A [ET [D [X [N T2]]]]]]]]]]].
+  inversion D; subst. inversion X; subst. inversion A; subst.
+  exists B. split; [ reflexivity | ]. intros zn Hn1 Hn2.
+  match goal with
+  | Hb : Stlc_t_aeq (sw x ?w b) (sw x' ?w b') |- _ =>
+      destruct (Stlc_x_fresh (zn :: w :: x :: x' :: map fst Γ ++ names b ++ names b'))
+        as [z2 Hz2];
+      match type of T2 with
+      | types ((_, ?V) :: _) _ _ =>
+          assert (T2' : types ((z2, V) :: Γ) (sw x' z2 b') B)
+            by (eapply typing_swap; [ exact T2 | ];
+                intros y V' [Eq | Hin] _;
+                [ injection Eq as E1 E2; subst; rewrite Stlc_x_swap_left; left; reflexivity
+                | right; rewrite Stlc_x_swap_fresh;
+                  [ assumption
+                  | intro Eq; rewrite Eq in Hin; apply N; eapply in_dom; eauto
+                  | intro Eq; rewrite Eq in Hin; apply Hz2; right; right; right; right;
+                    apply in_or_app; left; eapply in_dom; eauto ] ]);
+          assert (A2 : Stlc_t_aeq (sw x z2 b) (sw x' z2 b'))
+            by (apply (Stlc_t_aeq_rename w z2); solve [ exact Hb | apart ]);
+          assert (T3 : types ((z2, V) :: Γ) (sw x z2 b) B) by (eapply types_alpha; eauto);
+          rewrite <- (Stlc_t_swap_cancel z2 zn x b) by apart;
+          eapply typing_swap; [ exact T3 | ];
+          intros y V' [Eq | Hin] _;
+          [ injection Eq as E1 E2; subst; rewrite Stlc_x_swap_left; left; reflexivity
+          | right; rewrite Stlc_x_swap_fresh;
+            [ assumption
+            | intro Eq; rewrite Eq in Hin; apply Hz2; right; right; right; right;
+              apply in_or_app; left; eapply in_dom; eauto
+            | intro Eq; rewrite Eq in Hin; apply Hn1; eapply in_dom; eauto ] ]
+      end
+  end.
 Qed.
 
 (* ---------------------------------------------------------------------- *)
@@ -867,47 +855,39 @@ Lemma sinv_lam x v q U b r : subst_rel x v (t_lam q U b) r ->
   forall z, z <> x -> ~ In z (names v) -> ~ In z (names (t_lam q U b)) ->
   exists r1, aeq r (t_lam z U r1) /\ subst_rel x v (sw q z b) r1.
 Proof.
-  intro H. remember (t_lam q U b) as u eqn:E. revert q U b E.
-  induction H; intros q0 U0 b0 E; try discriminate.
-  - (* the clause for an abstraction *)
-    injection E as E1 E2 E3. subst. intros z Hzx Hzv Hzb.
-    exists (sw q0 z r1). split.
-    + apply aeq_rename_bound_fv. simpl. rewrite Stlc_x_remove_in. intros [Hz _].
-      apply (subst_fvs _ _ _ _ H) in Hz. destruct Hz as [Hz | [Hz _]].
-      * apply Hzv. apply Stlc_t_fv_names. exact Hz.
-      * apply Hzb. simpl. right. apply Stlc_t_fv_names. exact Hz.
-    + pose proof (subst_swap _ _ _ _ H q0 z) as S.
-      rewrite (Stlc_x_swap_fresh q0 z x) in S by (simpl in Hzb; intuition congruence).
-      eapply subst_rel_alpha; [ | reflexivity | reflexivity | exact S ].
-      symmetry. apply Stlc_t_aeq_swap_notfree; [ | exact Hzv ].
-      intro Hq. match goal with F : fv_rel t_1 ?r2, N : ~ In q0 ?r2 |- _ =>
-        apply N; apply (fv_rel_fvs _ _ F); exact Hq end.
-  - (* up to bound names *)
-    subst. intros zn Hnx Hnv Hnb.
-    match goal with A : Stlc_t_aeq (t_lam q0 U0 b0) _ |- _ => inversion A; subst end.
-    match goal with
-    | Hb : Stlc_t_aeq (sw q0 ?w b0) (sw ?q1 ?w ?q3) |- _ =>
-        destruct (Stlc_x_fresh (zn :: w :: a1 :: q0 :: q1 ::
-                                  names a2 ++ names a2' ++ names b0 ++ names q3)) as [z2 Hz2];
-        destruct (IHsubst_rel _ _ _ eq_refl z2) as [r1 [Ar S]]; [ apart | apart | apart | ];
-        assert (A' : Stlc_t_aeq (sw q0 z2 b0) (sw q1 z2 q3))
-          by (apply (Stlc_t_aeq_rename w z2); solve [ exact Hb | apart ]);
-        assert (S2 : subst_rel a1 a2 (sw q0 z2 b0) r1)
-          by (eapply subst_rel_alpha; [ eassumption | exact A' | reflexivity | exact S ]);
-        pose proof (subst_swap _ _ _ _ S2 z2 zn) as S3;
-        rewrite (Stlc_x_swap_fresh z2 zn a1) in S3 by apart;
-        rewrite (Stlc_t_swap_fresh z2 zn a2) in S3 by apart;
-        rewrite (Stlc_t_swap_cancel z2 zn q0 b0) in S3 by apart;
-        exists (sw z2 zn r1); split; [ | exact S3 ];
-        etransitivity; [ eassumption | ];
-        etransitivity; [ exact Ar | ];
-        apply aeq_rename_bound_fv; simpl; rewrite Stlc_x_remove_in; intros [Hz _];
-        apply (subst_fvs _ _ _ _ S2) in Hz; destruct Hz as [Hz | [Hz _]];
-        [ apply Stlc_t_fv_names in Hz; apart
-        | apply (proj1 (Stlc_t_fv_swap q0 z2 b0 zn)) in Hz;
-          destruct (Stlc_x_swap_cases q0 z2 zn) as [[Es _] | [[Es Ez] | [Es _]]];
-          rewrite Es in Hz; apply Stlc_t_fv_names in Hz; apart ]
-    end.
+  intros H zn Hnx Hnv Hnb.
+  (* the clause's own abstraction and value, equal to these up to bound names *)
+  destruct (subst_rel_inv_t_lam _ _ _ _ _ _ H)
+    as [v' [q' [U' [b' [r1 [xs [A [Av [Ar [S [F [N1 N2]]]]]]]]]]]].
+  pose proof A as A0. inversion A0; subst.
+  match goal with
+  | Hb : Stlc_t_aeq (sw q ?w b) (sw q' ?w b') |- _ =>
+      destruct (Stlc_x_fresh (zn :: w :: x :: q :: q' ::
+                                names v ++ names v' ++ names b ++ names b' ++ names r1))
+        as [z2 Hz2];
+      assert (A' : Stlc_t_aeq (sw q z2 b) (sw q' z2 b'))
+        by (apply (Stlc_t_aeq_rename w z2); solve [ exact Hb | apart ]);
+      assert (Av' : aeq v (sw q' z2 v'))
+        by (etransitivity; [ exact Av | ]; symmetry; apply Stlc_t_aeq_swap_notfree;
+            [ intro Hq; apply N2; apply (fv_rel_fvs _ _ F); exact Hq | apart ]);
+      pose proof (subst_swap _ _ _ _ S q' z2) as S1;
+      rewrite (Stlc_x_swap_fresh q' z2 x) in S1 by apart;
+      assert (S2 : subst_rel x v (sw q z2 b) (sw q' z2 r1))
+        by (eapply subst_rel_alpha; [ exact Av' | exact A' | reflexivity | exact S1 ]);
+      pose proof (subst_swap _ _ _ _ S2 z2 zn) as S3;
+      rewrite (Stlc_x_swap_fresh z2 zn x) in S3 by apart;
+      rewrite (Stlc_t_swap_fresh z2 zn v) in S3 by apart;
+      rewrite (Stlc_t_swap_cancel z2 zn q b) in S3 by apart;
+      exists (sw z2 zn (sw q' z2 r1)); split; [ | exact S3 ];
+      etransitivity; [ exact Ar | ];
+      etransitivity; [ apply (aeq_rename_bound q' z2); apart | ];
+      apply aeq_rename_bound_fv; simpl; rewrite Stlc_x_remove_in; intros [Hz _];
+      apply (subst_fvs _ _ _ _ S2) in Hz; destruct Hz as [Hz | [Hz _]];
+      [ apply Stlc_t_fv_names in Hz; apart
+      | apply (proj1 (Stlc_t_fv_swap q z2 b zn)) in Hz;
+        destruct (Stlc_x_swap_cases q z2 zn) as [[Es _] | [[Es Ez] | [Es _]]];
+        rewrite Es in Hz; apply Stlc_t_fv_names in Hz; apart ]
+  end.
 Qed.
 
 (* ---------------------------------------------------------------------- *)

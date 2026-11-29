@@ -94,6 +94,10 @@ judgment wf(Lam):
     wf(t₂)
     ─────────────────
     wf(t₁ t₂)
+  rule "lam":
+    wf(t)
+    ─────────────────
+    wf(λ x. t)
 
 // Two binding forms on one type, one with a subscripted binder that is not
 // the first name of its form.
@@ -309,6 +313,11 @@ module test:
   check has(lam, "Lemma Lam_t_aeq_swap_notfree : forall a c u,\n  ~ In a (Lam_t_fv u) -> ~ In c (Lam_t_names u) -> Lam_t_aeq (Lam_t_swap a c u) u.") ~is #true
   check has(lam, "Lemma aeq_t_lam_rename : forall z (p1 : Lam_x) (p2 : Lam_t),\n  ~ In z (Lam_x_remove p1 (Lam_t_fv p2)) ->\n  Lam_t_aeq (t_lam p1 p2) (t_lam z (Lam_t_swap p1 z p2)).") ~is #true
   check has(lam, "Lemma Lam_x_swap_cases") ~is #true
+  // A judgment about a form that binds: the rule's own term, equal to the
+  // one asked about up to bound names, with the premises as the rule has them
+  check has(lam, "Lemma wf_inv_t_lam : forall p1 p2,\n  wf (t_lam p1 p2) ->\n  (exists (x : Lam_x) (t : Lam_t), Lam_t_aeq (t_lam p1 p2) (t_lam x t) /\\ wf t).") ~is #true
+  // and where no rule is about the form, there is no such derivation
+  check has(lam, "Lemma closed_inv_t_lam : forall p1 p2,\n  closed (t_lam p1 p2) ->\n  False.") ~is #true
   // a language without binding forms gets none of this
   check has(arith, "_alpha") || has(arith, "_swap") ~is #false
   // the binding form itself, written on one line without a colon, binds
@@ -448,10 +457,9 @@ module test:
   // a form no rule is about: there is no derivation
   check has(lam, "Lemma closed_inv_t_x : forall p1,\n  closed (t_x p1) ->\n  False.") ~is #true
   // None where the generic proof would not go through: a rule that says
-  // the two parts of an application are the same term, and the form that
-  // binds, which needs a fresh name. Those are left to be done by hand.
+  // the two parts of an application are the same term. That is left to be
+  // done by hand.
   check has(lam, "closed_inv_t_app") ~is #false
-  check has(lam, "wf_inv_t_lam") ~is #false
   // and none for a judgment about terms with no binding in them
   check has(arith, "_inv_") ~is #false
 

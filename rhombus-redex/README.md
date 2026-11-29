@@ -805,8 +805,28 @@ Through the rule for bound names the derivation is about another list of
 fields; `redex_rebuild`, which the export also proves, builds the list for
 this one from it.
 
-A lemma is written only where the generic proof is known to go through.
-None is written for a constructor that binds, or one that holds a list
+A form that binds has a lemma of a weaker kind. What a rule says of the
+bound name and the body cannot be moved to another name and body by an
+argument that fits every judgment, so the lemma gives the rule's own
+term, equal to the one asked about up to bound names, and the premises as
+the rule has them:
+
+```coq
+Lemma types_inv_t_lam : forall a1 a3 p1 p2 p3,
+  types a1 (t_lam p1 p2 p3) a3 ->
+  (exists (x : Stlc_x) (T_1 : Stlc_T) (t_2 : Stlc_t) (T_2 : Stlc_T)
+          (r1 : Stlc_xs) (r2 : Stlc_Γ),
+     Stlc_t_aeq (t_lam p1 p2 p3) (t_lam x T_1 t_2) /\ a3 = T_arrow T_1 T_2 /\
+     dom_rel a1 r1 /\ extend_rel a1 x T_1 r2 /\ ~ In x r1 /\ types r2 t_2 T_2).
+```
+
+This takes the induction over the derivation out of a proof about the
+form. Getting from the rule's body to this one's is left to that proof,
+and needs that the judgment survives an exchange of names, which the
+export does not prove.
+
+For the other forms a lemma is written only where the generic proof is
+known to go through. None is written for one that holds a list
 beside other parts, or where a rule says more of a part of the term than a
 relation that itself holds up to bound names, or more than one thing of
 each element of a list: those need an argument of their own.

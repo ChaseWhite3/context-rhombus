@@ -998,6 +998,36 @@ Proof.
       first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
+Lemma fv_rel_inv_t_lam : forall a2 p1 p2 p3,
+  fv_rel (t_lam p1 p2 p3) a2 ->
+  (exists (x : Stlc_x) (T : Stlc_T) (t_1 : Stlc_t) (r1 : Stlc_xs), Stlc_t_aeq (t_lam p1 p2 p3) (t_lam x T t_1) /\ fv_rel t_1 r1 /\ without_rel r1 x a2).
+Proof.
+  intros a2 p1 p2 p3 H. remember (t_lam p1 p2 p3) as u eqn:E. revert p1 p2 p3 E.
+  induction H; intros p1 p2 p3 E; try discriminate.
+  all: first
+    [ (* a derivation that ends in the rule for bound names *)
+      subst;
+      match goal with
+      | A : Stlc_t_aeq (t_lam _ _ _) _ |- _ =>
+          let A0 := fresh "A0" in
+          pose proof A as A0; inversion A; subst;
+          specialize (IHfv_rel _ _ _ eq_refl);
+          repeat match goal with
+                 | D : False |- _ => destruct D
+                 | D : _ \/ _ |- _ => destruct D
+                 | D : exists _, _ |- _ => destruct D
+                 | D : _ /\ _ |- _ => destruct D
+                 end;
+          first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
+                    first [ solve [ etransitivity; [ exact A0 | eassumption ] ]
+                          | solve [ etransitivity; [ eassumption | eassumption ] ]
+                          | eassumption | reflexivity ] ] ]
+      end
+    | (* a derivation that ends in a rule for this form *)
+      inversion E; subst;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
+Qed.
+
 Lemma fv_rel_inv_t_record : forall a2 fields0,
   fv_rel (t_record fields0) a2 ->
   (exists (ltxs : list (Stlc_l * Stlc_t * (list Stlc_x))), fields0 = (map (fun e => ((fst (fst e)), (snd (fst e)))) ltxs) /\ a2 = (flat_map (fun e => (snd e)) ltxs) /\ Forall (fun e => fv_rel (snd (fst e)) (snd e)) ltxs).
@@ -1393,6 +1423,36 @@ Proof.
       first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
 Qed.
 
+Lemma subst_rel_inv_t_lam : forall a1 a2 a4 p1 p2 p3,
+  subst_rel a1 a2 (t_lam p1 p2 p3) a4 ->
+  (exists (t_1 : Stlc_t) (x_1 : Stlc_x) (T : Stlc_T) (t_2 : Stlc_t) (r1 : Stlc_t) (r2 : Stlc_xs), Stlc_t_aeq (t_lam p1 p2 p3) (t_lam x_1 T t_2) /\ Stlc_t_aeq a2 t_1 /\ Stlc_t_aeq a4 (t_lam x_1 T r1) /\ subst_rel a1 t_1 t_2 r1 /\ fv_rel t_1 r2 /\ x_1 <> a1 /\ ~ In x_1 r2).
+Proof.
+  intros a1 a2 a4 p1 p2 p3 H. remember (t_lam p1 p2 p3) as u eqn:E. revert p1 p2 p3 E.
+  induction H; intros p1 p2 p3 E; try discriminate.
+  all: first
+    [ (* a derivation that ends in the rule for bound names *)
+      subst;
+      match goal with
+      | A : Stlc_t_aeq (t_lam _ _ _) _ |- _ =>
+          let A0 := fresh "A0" in
+          pose proof A as A0; inversion A; subst;
+          specialize (IHsubst_rel _ _ _ eq_refl);
+          repeat match goal with
+                 | D : False |- _ => destruct D
+                 | D : _ \/ _ |- _ => destruct D
+                 | D : exists _, _ |- _ => destruct D
+                 | D : _ /\ _ |- _ => destruct D
+                 end;
+          first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
+                    first [ solve [ etransitivity; [ exact A0 | eassumption ] ]
+                          | solve [ etransitivity; [ eassumption | eassumption ] ]
+                          | eassumption | reflexivity ] ] ]
+      end
+    | (* a derivation that ends in a rule for this form *)
+      inversion E; subst;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
+Qed.
+
 Lemma subst_rel_inv_t_record : forall a1 a2 a4 fields0,
   subst_rel a1 a2 (t_record fields0) a4 ->
   (exists (lts : list (Stlc_l * Stlc_t * Stlc_t)), fields0 = (map (fun e => ((fst (fst e)), (snd (fst e)))) lts) /\ Stlc_t_aeq a4 (t_record (map (fun e => ((fst (fst e)), (snd e))) lts)) /\ Forall (fun e => subst_rel a1 a2 (snd (fst e)) (snd e)) lts).
@@ -1664,6 +1724,33 @@ Proof.
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
       first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
+Qed.
+
+Lemma evaluates_inv_t_lam : forall a2 p1 p2 p3,
+  evaluates (t_lam p1 p2 p3) a2 ->
+  False.
+Proof.
+  intros a2 p1 p2 p3 H. remember (t_lam p1 p2 p3) as u eqn:E. revert p1 p2 p3 E.
+  induction H; intros p1 p2 p3 E; try discriminate.
+  all: first
+    [ (* a derivation that ends in the rule for bound names *)
+      subst;
+      match goal with
+      | A : Stlc_t_aeq (t_lam _ _ _) _ |- _ =>
+          let A0 := fresh "A0" in
+          pose proof A as A0; inversion A; subst;
+          specialize (IHevaluates _ _ _ eq_refl);
+          repeat match goal with
+                 | D : False |- _ => destruct D
+                 | D : _ \/ _ |- _ => destruct D
+                 | D : exists _, _ |- _ => destruct D
+                 | D : _ /\ _ |- _ => destruct D
+                 end;
+          first [ fail ]
+      end
+    | (* a derivation that ends in a rule for this form *)
+      inversion E; subst;
+      first [ fail ] ].
 Qed.
 
 Inductive types : Stlc_Γ -> Stlc_t -> Stlc_T -> Prop :=
@@ -2016,6 +2103,36 @@ Proof.
                               | solve [ eapply fv_rel_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ]
                               | solve [ eapply types_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ]
                               | solve [ eapply evaluates_alpha; [ first [ eassumption | reflexivity ] .. | eassumption ] ] ] ] ]
+    | (* a derivation that ends in a rule for this form *)
+      inversion E; subst;
+      first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].
+Qed.
+
+Lemma types_inv_t_lam : forall a1 a3 p1 p2 p3,
+  types a1 (t_lam p1 p2 p3) a3 ->
+  (exists (x : Stlc_x) (T_1 : Stlc_T) (t_2 : Stlc_t) (T_2 : Stlc_T) (r1 : Stlc_xs) (r2 : Stlc_Γ), Stlc_t_aeq (t_lam p1 p2 p3) (t_lam x T_1 t_2) /\ a3 = (T_arrow T_1 T_2) /\ dom_rel a1 r1 /\ extend_rel a1 x T_1 r2 /\ ~ In x r1 /\ types r2 t_2 T_2).
+Proof.
+  intros a1 a3 p1 p2 p3 H. remember (t_lam p1 p2 p3) as u eqn:E. revert p1 p2 p3 E.
+  induction H; intros p1 p2 p3 E; try discriminate.
+  all: first
+    [ (* a derivation that ends in the rule for bound names *)
+      subst;
+      match goal with
+      | A : Stlc_t_aeq (t_lam _ _ _) _ |- _ =>
+          let A0 := fresh "A0" in
+          pose proof A as A0; inversion A; subst;
+          specialize (IHtypes _ _ _ eq_refl);
+          repeat match goal with
+                 | D : False |- _ => destruct D
+                 | D : _ \/ _ |- _ => destruct D
+                 | D : exists _, _ |- _ => destruct D
+                 | D : _ /\ _ |- _ => destruct D
+                 end;
+          first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end;
+                    first [ solve [ etransitivity; [ exact A0 | eassumption ] ]
+                          | solve [ etransitivity; [ eassumption | eassumption ] ]
+                          | eassumption | reflexivity ] ] ]
+      end
     | (* a derivation that ends in a rule for this form *)
       inversion E; subst;
       first [ idtac; solve [ repeat match goal with |- exists _, _ => eexists | |- _ /\ _ => split end; first [ eassumption | reflexivity ] ] ] ].

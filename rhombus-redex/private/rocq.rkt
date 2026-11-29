@@ -1725,6 +1725,102 @@
                 (each-alternative "repeat match goal with |- exists _, _ => eexists | |- _ /\\ _ => split end; first [ eassumption | reflexivity ]"))
           (emit "Qed.")
           (emit "")))
+      ;; ---- a constructor that binds ----
+      ;; What a rule says of the bound name and the body cannot be moved to
+      ;; another name and body by an argument that fits every judgment. So
+      ;; the lemma gives the rule's own term, equal to the one asked about
+      ;; up to bound names, with the premises as the rule has them.
+      (for ([p (in-list (prods-of m))]
+            #:when (hash-ref binding-constructors (hash-ref constructors (cons m p)) #f))
+        (define C (hash-ref constructors (cons m p)))
+        (define ps (for/list ([j (in-range 1 (add1 (length (shape-args p))))]) (format "p~a" j)))
+        (define term (format "(~a ~a)" C (string-join ps " ")))
+        (define cases
+          (for/list ([r (in-list parts)]
+                     #:when (equal? (car (application-parts (list-ref (fourth r) principal))) C))
+            (match-define (list _ vars hyps args) r)
+            (define names (make-hash))
+            (define (variable? str) (and (assoc str vars) #t))
+            ;; a position that does not hold up to bound names, with a
+            ;; variable not met yet, is that variable; anything else is an
+            ;; equation, up to bound names where the position holds so
+            (define equations
+              (filter values
+                      (for/list ([i (in-list others)])
+                        (define pattern (list-ref args i))
+                        (cond
+                          [(and (variable? pattern) (not (hash-ref names pattern #f))
+                                (not (alpha-position? (list-ref types i))))
+                           (hash-set! names pattern (a i))
+                           #f]
+                          [else (cons i pattern)]))))
+            (define existentials
+              (for/list ([v (in-list vars)] #:unless (hash-ref names (car v) #f))
+                (format "(~a : ~a)" (car v) (cdr v))))
+            (define conjuncts
+              (append
+               (list (format "~a ~a ~a" aeq term (rename-tokens (list-ref args principal) names)))
+               (for/list ([e (in-list equations)])
+                 (if (alpha-position? (list-ref types (car e)))
+                     (format "~a ~a ~a" (hash-ref aeq-names (main-of (cadr (list-ref types (car e)))))
+                             (a (car e)) (rename-tokens (cdr e) names))
+                     (format "~a = ~a" (a (car e)) (rename-tokens (cdr e) names))))
+               (for/list ([h (in-list hyps)]) (rename-tokens h names))))
+            (format "~a~a"
+                    (if (null? existentials) "" (format "exists ~a, " (string-join existentials " ")))
+                    (string-join conjuncts " /\\ "))))
+        (define lemma (fresh-name (format "~a_inv_~a" rel C)))
+        (define k (length cases))
+        (define (pick j)
+          (string-join (append (for/list ([_ (in-range j)]) "right")
+                               (if (< j (sub1 k)) '("left") '())
+                               '("idtac"))
+                       "; "))
+        (define build "repeat match goal with |- exists _, _ => eexists | |- _ /\\ _ => split end")
+        (emit "Lemma ~a : forall ~a," lemma (string-join (append (map a others) ps) " "))
+        (emit "  ~a ->"
+              (string-join (cons rel (for/list ([i (in-range n)]) (if (= i principal) term (a i)))) " "))
+        (if (null? cases)
+            (emit "  False.")
+            (emit "  ~a." (string-join (for/list ([c (in-list cases)]) (format "(~a)" c)) "\n  \\/ ")))
+        (emit "Proof.")
+        (emit "  intros ~a H. remember ~a as u eqn:E. revert ~a E."
+              (string-join (append (map a others) ps) " ") term (string-join ps " "))
+        (emit "  induction H; intros ~a E; try discriminate." (string-join ps " "))
+        (emit "  all: first")
+        (emit "    [ (* a derivation that ends in the rule for bound names *)")
+        (emit "      subst;")
+        (emit "      match goal with")
+        (emit "      | A : ~a (~a ~a) _ |- _ =>" aeq C (string-join (map (lambda (_) "_") ps) " "))
+        (emit "          let A0 := fresh \"A0\" in")
+        (emit "          pose proof A as A0; inversion A; subst;")
+        (emit "          specialize (IH~a ~a eq_refl);" rel (string-join (map (lambda (_) "_") ps) " "))
+        (emit "          repeat match goal with")
+        (emit "                 | D : False |- _ => destruct D")
+        (emit "                 | D : _ \\/ _ |- _ => destruct D")
+        (emit "                 | D : exists _, _ |- _ => destruct D")
+        (emit "                 | D : _ /\\ _ |- _ => destruct D")
+        (emit "                 end;")
+        (emit "          first [ ~a ]"
+              (if (zero? k)
+                  "fail"
+                  (string-join
+                   (for/list ([j (in-range k)])
+                     (format "~a; solve [ ~a;\n                    first [ solve [ etransitivity; [ exact A0 | eassumption ] ]\n                          | solve [ etransitivity; [ eassumption | eassumption ] ]\n                          | eassumption | reflexivity ] ]"
+                             (pick j) build))
+                   "\n                | ")))
+        (emit "      end")
+        (emit "    | (* a derivation that ends in a rule for this form *)")
+        (emit "      inversion E; subst;")
+        (emit "      first [ ~a ] ]."
+              (if (zero? k)
+                  "fail"
+                  (string-join
+                   (for/list ([j (in-range k)])
+                     (format "~a; solve [ ~a; first [ eassumption | reflexivity ] ]" (pick j) build))
+                   "\n            | ")))
+        (emit "Qed.")
+        (emit ""))
       ;; ---- a constructor of one list (a record) ----
       ;; A rule about it speaks of one list g of tuples, the constructor's
       ;; list being a `map` over g. Through the rule for bound names the

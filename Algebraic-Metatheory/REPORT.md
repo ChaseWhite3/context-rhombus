@@ -97,8 +97,13 @@ of names, and each piece is a lemma in the file:
   (`inv_app`, `inv_lam`, `sinv_lam`, ...) is each proved through the whole
   derivation. For the forms that do not bind the export now writes and
   proves these (`types_inv_t_app`, `subst_rel_inv_t_succ`,
-  `types_inv_t_record`, ...: 35 of them for this model), and the file
-  uses them; only an abstraction is still done by hand.
+  `types_inv_t_record`, ...: 39 of them for this model), and the file
+  uses them. For an abstraction the export's lemma (`types_inv_t_lam`,
+  `subst_rel_inv_t_lam`) gives the rule's own abstraction, equal to the
+  one asked about up to bound names; `inv_lam` and `sinv_lam` get from
+  there to this one's body, by the exchange of names that typing and
+  substitution each survive (`typing_swap`, `subst_swap`), with no
+  induction of their own.
 - **Substitution is total** (`subst_total`), which progress needs to take
   the β step, and **commutes with an exchange of names** (`subst_swap`).
 - **Uniqueness of types needs a condition** that the statement first
