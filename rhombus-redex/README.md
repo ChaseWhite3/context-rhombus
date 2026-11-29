@@ -482,8 +482,37 @@ which in Redex never fails because the name has been renamed apart.
 Without `types_alpha`, `λx:Bool. λx:Bool. x` has a type in the Redex model
 and none in Rocq; with it, the inner `x` can be read as a `y`.
 
-This covers one binding form per type, where a variable binds in parts of
-the same type. A binding form outside that is left out with a comment.
+With the definitions come lemmas, each with its proof, so the file still
+compiles on its own:
+
+| | |
+|---|---|
+| `Lang_x_fresh` | for any list of names there is a name not in it |
+| `Lang_t_swap_invol`, `_comm`, `_swap`, `_fresh`, `_cancel` | exchanging names is its own inverse, does not mind the order of the two names, distributes over another exchange, and does nothing to a term that has neither name |
+| `Lang_t_names_swap` | the names of an exchanged term are the exchanged names |
+| `Lang_t_aeq_swap` | terms that differ only in bound names still do after an exchange |
+| `Lang_t_aeq_rename` | the fresh name used to compare two bodies can be any fresh name |
+| `Lang_t_aeq_refl`, `_sym`, `_trans` | `aeq` is an equivalence |
+| `Lang_t_aeq_equivalence` | the same as an `Equivalence` instance, so `reflexivity`, `symmetry` and rewriting with an `aeq` hypothesis work |
+
+The proofs do not depend on which constructors the type has, and use no
+axioms.
+
+A type can have several binding forms (`λ` and `let`), a binder can bind
+in more than one part of its form, and the name it binds need not be the
+first. A constructor can hold a list of terms, `(tuple t ...)`: names are
+exchanged in each element, and two lists are related when their elements
+are, in order (`Forall2`). For such a type the export also states and
+proves `Lang_t_ind'` and `Lang_t_aeq_ind'`, induction principles that give
+a hypothesis for each element of a list, which the ones Rocq derives do
+not; the lemmas are proved with them, and they are there for your own
+proofs. What is left out, with a comment saying so:
+
+- a list of terms inside a form that itself binds, or a list of anything
+  more than terms, such as the labelled fields of a record;
+- a type whose binding forms bind names of two kinds, as System F's terms
+  bind both term and type variables;
+- a `~refers_to` that names more than one binder.
 
 **Modes** are not carried over. A judgment's inputs and outputs are all
 just positions of a relation. That a metafunction has one value for its

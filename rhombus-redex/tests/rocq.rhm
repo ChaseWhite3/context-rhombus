@@ -84,6 +84,29 @@ judgment closed(Lam):
     ─────────────────
     closed(t t)
 
+// Two binding forms on one type, one with a subscripted binder that is not
+// the first name of its form.
+language Two:
+  ~strict
+  t: x
+     t t
+     λ x. t
+     at x bind x. t
+  x: variable_not_otherwise_mentioned
+  ~binding_forms:
+    λ x. t ~refers_to x
+    at x bind x₁. t ~refers_to x₁
+
+// A type that holds a list of itself, beside a binder.
+language Tup:
+  ~strict
+  t: x
+     λ x. t
+     (tuple t ...)
+  x: variable_not_otherwise_mentioned
+  ~binding_forms:
+    λ x. t ~refers_to x
+
 module test:
   def arith = rocq(Arith)
   fun has(text :: String, part :: String): text.contains(part)
@@ -120,7 +143,7 @@ module test:
   // to bound names, which under a binder exchanges each bound name for one
   // name in neither term
   def lam = rocq(Lam)
-  check has(lam, "(* Binding: λ x . t. *)") ~is #true
+  check has(lam, "(* Binding in t: λ x . t. *)") ~is #true
   check has(lam, "Definition Lam_x_swap (a b c : Lam_x) : Lam_x :=\n  if String.eqb c a then b else if String.eqb c b then a else c.") ~is #true
   check has(lam, "  | t_lam p1 p2 => t_lam (Lam_x_swap a b p1) (Lam_t_swap a b p2)") ~is #true
   check has(lam, "  | t_lam p1 p2 => [p1] ++ Lam_t_names p2") ~is #true
@@ -132,3 +155,39 @@ module test:
   // the binding form itself, written on one line without a colon, binds
   check alpha_equivalent(Lam, term(Lam, λ a. a), term(Lam, λ b. b)) ~is #true
   check alpha_equivalent(Lam, term(Lam, λ a. c), term(Lam, λ b. b)) ~is #false
+  // with the lemmas: a fresh name exists, and aeq is an equivalence
+  check has(lam, "Lemma Lam_x_fresh : forall l : list Lam_x, exists z, ~ In z l.") ~is #true
+  check has(lam, "Lemma Lam_t_swap_invol : forall a b u, Lam_t_swap a b (Lam_t_swap a b u) = u.") ~is #true
+  check has(lam, "Lemma Lam_t_aeq_refl : forall t, Lam_t_aeq t t.") ~is #true
+  check has(lam, "Lemma Lam_t_aeq_sym : forall t u, Lam_t_aeq t u -> Lam_t_aeq u t.") ~is #true
+  check has(lam, "Lemma Lam_t_aeq_trans : forall t u, Lam_t_aeq t u -> forall v, Lam_t_aeq u v -> Lam_t_aeq t v.") ~is #true
+  check has(lam, "Instance Lam_t_aeq_equivalence : Equivalence Lam_t_aeq.") ~is #true
+  // every placeholder was filled in
+  check has(lam, "«") ~is #false
+  check has(arith, "Lemma") ~is #false
+
+  // several binding forms on one type: a rule each, and one tactic that
+  // applies whichever fits
+  def two = rocq(Two)
+  check has(two, "(* Binding in t: λ x . t; at x bind x . t. *)") ~is #true
+  check has(two, "  | aeq_t_at : forall (z : Two_x) (p1 : Two_x) (p2 q2 : Two_x) (p3 q3 : Two_t),") ~is #true
+  check has(two, "      Two_t_aeq (Two_t_swap p2 z p3) (Two_t_swap q2 z q3) ->\n      Two_t_aeq (t_at p1 p2 p3) (t_at p1 q2 q3)") ~is #true
+  check has(two, "Ltac Two_t_aeq_binder zexp :=\n  first [ apply aeq_t_lam with (z := zexp)\n        | apply aeq_t_at with (z := zexp) ].") ~is #true
+  // the lemmas about names are stated once
+  check two.split("Lemma Two_x_fresh").length() ~is 2
+  check has(two, "not exported") ~is #false
+
+  // a list of terms: exchanged and compared element by element, with an
+  // induction principle that reaches the elements
+  def tup = rocq(Tup)
+  check has(tup, "  | t_tuple p1 => t_tuple (map (Tup_t_swap a b) p1)") ~is #true
+  check has(tup, "  | t_tuple p1 => flat_map Tup_t_names p1") ~is #true
+  check has(tup, "  | aeq_t_tuple : forall (p1 q1 : list Tup_t),\n      Forall2 Tup_t_aeq p1 q1 ->\n      Tup_t_aeq (t_tuple p1) (t_tuple q1)") ~is #true
+  check has(tup, "Lemma Tup_t_ind' : forall (P : Tup_t -> Prop),") ~is #true
+  check has(tup, "  (forall (p1 : list Tup_t), Forall P p1 -> P (t_tuple p1)) ->") ~is #true
+  check has(tup, "Lemma Tup_t_aeq_ind' : forall (P : Tup_t -> Tup_t -> Prop),") ~is #true
+  check has(tup, "  (forall (p1 q1 : list Tup_t), Forall2 Tup_t_aeq p1 q1 -> Forall2 P p1 q1 -> P (t_tuple p1) (t_tuple q1)) ->") ~is #true
+  check has(tup, "induction u using Tup_t_ind'") ~is #true
+  check has(tup, "not exported") || has(tup, "«") ~is #false
+  // a type without lists uses the induction Rocq derives
+  check has(lam, "_ind'") ~is #false

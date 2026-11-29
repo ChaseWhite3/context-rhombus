@@ -35,7 +35,15 @@
 ;; and every judgment and metafunction with a position of that type has one
 ;; more rule, `name_alpha`: it holds of a term when it holds of a term that
 ;; differs only in bound names.
-(require racket/list racket/string racket/match)
+;;
+;; A type can have several binding forms, and a constructor that does not
+;; bind can hold a list of terms; such a type also gets induction
+;; principles that reach the elements of its lists.
+;;
+;; With them come lemmas, proved: a name outside any given list exists,
+;; exchanging names is its own inverse and distributes over itself, and
+;; T_aeq is reflexive, symmetric and transitive. See "rocq-lemmas.rkt".
+(require racket/list racket/string racket/match "rocq-lemmas.rkt")
 (provide register-grammar! register-rules! exported-grammar exported-rules rocq-export)
 
 ;; language value -> (list name parent-or-#f productions)
@@ -505,7 +513,12 @@
   (define skipped 0)
 
   (emit "(* The language ~a, exported from Redex by rhombus-redex. *)" lang-name)
-  (emit "From Stdlib Require Import String List.")
+  (emit "From Stdlib Require Import ~a."
+        (if (let any? ([l lang])
+              (define e (exported-grammar l))
+              (or (pair? (cadddr e)) (and (cadr e) (any? (cadr e)))))
+            "String Ascii List PeanoNat Lia RelationClasses"
+            "String List"))
   (emit "Import ListNotations.")
   (emit "")
 
@@ -590,54 +603,115 @@
     (let loop ([l lang])
       (define e (exported-grammar l))
       (append (if (cadr e) (loop (cadr e)) '()) (cadddr e))))
-  (define (emit-binding form)
-    (define shape (strip form))
+  ;; a name in a binding form may carry a subscript the production lacks
+  (define (plain form)
+    (let loop ([f form])
+      (cond [(pair? f) (map loop f)]
+            [(and (symbol? f) (var-prefix f) (not (eq? (var-prefix f) 'any))) (var-prefix f)]
+            [else f])))
+  ;; -> (list type production binder-index scope-start scope-length atom)
+  (define (read-binding form)
+    (define shape (plain (strip form)))
     (define m
       (or (for/first ([n (in-list mains)]
                       #:when (and (eq? (kind n) 'inductive) (member shape (prods-of n))))
             n)
           (give-up "it is not written as a production")))
     ;; the name that binds, and how many arguments come before the part it binds in
+    ;; the parts as written, subscripts and all
+    (define (parts-of f)
+      (let loop ([f f])
+        (cond [(pair? f) (append-map loop f)]
+              [(and (symbol? f) (var-prefix f)) (list f)]
+              [else '()])))
     (define-values (binder scope-start scope-length)
       (let loop ([f form] [before 0])
         (match f
           [(list* part '#:refers-to (? symbol? x) _)
-           (values x before (length (shape-leaves (list part))))]
+           (values x before (length (parts-of (strip (list part)))))]
           [(list* _ '#:refers-to _) (give-up "its ~~refers_to is more than one name")]
-          [(cons part rest) (loop rest (+ before (length (shape-leaves (list part)))))]
+          [(cons part rest) (loop rest (+ before (length (parts-of (strip (list part))))))]
           ['() (give-up "it has no ~~refers_to")])))
-    (define leaves (shape-leaves shape))
+    (define written (parts-of (strip form)))
     (define binder-at
-      (or (index-of leaves binder) (give-up "~a is not one of its parts" binder)))
-    (define atom (list-ref leaves binder-at))
+      (or (index-of written binder)
+          (give-up "~a is not one of its parts" binder)))
+    (define atom (list-ref (shape-leaves shape) binder-at))
     (unless (and (nt? atom) (eq? (kind atom) 'atom))
       (give-up "~a is not a variable" binder))
-    (define eqb
-      (match (hash-ref builtins (car (prods-of atom)))
-        ["string" "String.eqb"] ["nat" "Nat.eqb"]
-        [other (give-up "names of type ~a cannot be compared" other)]))
-    (when (> (length (filter (lambda (g) (memq m g)) groups)) 0)
-      (when (> (length (car (filter (lambda (g) (memq m g)) groups))) 1)
-        (give-up "~a is defined together with other types" m)))
-    (when (for/or ([f (in-list binding-forms)] #:unless (eq? f form))
-            (member (strip f) (prods-of m)))
-      (give-up "~a has more than one binding form" m))
-    ;; each argument of each constructor: 'rec, 'name or 'other
+    (list m shape binder-at scope-start scope-length atom))
+
+  ;; what is known about names of one kind: the exchange of two names, and
+  ;; the lemma that a fresh one exists. Stated once however many types use it.
+  (define atoms (make-hasheq)) ; atom nonterminal -> (list swap-x fresh)
+  (define (names-of-kind atom)
+    (or (hash-ref atoms atom #f)
+        (let ()
+          (define X (type-name atom))
+          (define eqb
+            (match (hash-ref builtins (car (prods-of atom)))
+              ["string" "String.eqb"] ["nat" "Nat.eqb"]
+              [other (give-up "names of type ~a cannot be compared" other)]))
+          (define swap-x (fresh-name (format "~a_swap" X)))
+          (define fresh (fresh-name (format "~a_fresh" X)))
+          (emit "(* Names: ~a. *)" atom)
+          (emit "Definition ~a (a b c : ~a) : ~a :=" swap-x X X)
+          (emit "  if ~a c a then b else if ~a c b then a else c." eqb eqb)
+          (emit "")
+          (display (fill-in (string-append (if (equal? eqb "String.eqb")
+                                               lemmas-fresh-string
+                                               lemmas-fresh-nat)
+                                           lemmas-names)
+                            (list (cons "«SX»" swap-x) (cons "«FRESH»" fresh)
+                                  (cons "«PAD»" (fresh-name (format "~a_pad" X)))
+                                  (cons "«BOUND»" (fresh-name (format "~a_bound" X)))
+                                  (cons "«CASES»" (fresh-name (format "~a_cases" X)))
+                                  (cons "«X»" X) (cons "«EQB»" eqb)))
+                   out)
+          (hash-set! atoms atom (list swap-x fresh))
+          (list swap-x fresh))))
+  (define (fill-in text names)
+    (for/fold ([text text]) ([f (in-list names)])
+      (string-replace text (car f) (cdr f))))
+
+  (define list-lemmas? #f)
+  ;; one type and all its binding forms
+  (define (emit-binding m forms)
+    (define atom
+      (let ([as (remove-duplicates (map sixth forms))])
+        (unless (= (length as) 1)
+          (give-up "~a binds names of more than one kind: ~a" m
+                   (string-join (map symbol->string as) ", ")))
+        (car as)))
+    (when (> (length (car (filter (lambda (g) (memq m g)) groups))) 1)
+      (give-up "~a is defined together with other types" m))
+    ;; each argument of each constructor: 'rec, 'name, 'list (a list of this
+    ;; type) or 'other
     (define (arg-kind t)
       (match t
         [`(nt ,n) #:when (eq? (main-of n) m) 'rec]
         [`(nt ,n) #:when (eq? n atom) 'name]
+        [`(list (nt ,n)) #:when (eq? (main-of n) m) 'list]
         [_ (when (or (mentions-type? t m) (mentions-type? t atom))
              (give-up "~a holds names inside a ~a" m (type->string t)))
            'other]))
-    (define cases ; (list constructor kinds binding?)
+    (define cases ; (list constructor kinds types binding), binding = (binder-at start length) or #f
       (for/list ([p (in-list (prods-of m))])
         (define args (if (pair? p) (shape-args p) (if (literal? p) '() (list (leaf-type p)))))
+        (define form (for/first ([f (in-list forms)] #:when (equal? (second f) p)) f))
         (list (hash-ref constructors (cons m p)) (map arg-kind args) (map type->string args)
-              (equal? p shape))))
+              (and form (list (third form) (fourth form) (fifth form))))))
+    (for ([c (in-list cases)])
+      (match-define (list _ kinds _ binding) c)
+      (when (and binding (memq 'list kinds))
+        (give-up "a form that binds holds a list of ~a" m))
+      (when binding
+        (for ([k (in-list kinds)] [i (in-naturals)])
+          (when (and (eq? k 'name) (>= i (second binding)) (< i (+ (second binding) (third binding))))
+            (give-up "a name is bound in a name")))))
+    (match-define (list swap-x fresh) (names-of-kind atom))
     (define T (type-name m))
     (define X (type-name atom))
-    (define swap-x (fresh-name (format "~a_swap" X)))
     (define swap (fresh-name (format "~a_swap" T)))
     (define names (fresh-name (format "~a_names" T)))
     (define aeq (fresh-name (format "~a_aeq" T)))
@@ -645,10 +719,10 @@
     (define (app c args) (if (null? args) c (format "~a ~a" c (string-join args " "))))
     (define (papp c args) (if (null? args) c (format "(~a ~a)" c (string-join args " "))))
 
-    (emit "(* Binding: ~a. *)" (string-join (map (lambda (x) (format "~a" x)) shape) " "))
-    (emit "Definition ~a (a b c : ~a) : ~a :=" swap-x X X)
-    (emit "  if ~a c a then b else if ~a c b then a else c." eqb eqb)
-    (emit "")
+    (emit "(* Binding in ~a: ~a. *)" m
+          (string-join (for/list ([f (in-list forms)])
+                         (string-join (map (lambda (x) (format "~a" x)) (second f)) " "))
+                       "; "))
     (emit "Fixpoint ~a (a b : ~a) (u : ~a) : ~a :=" swap X T T)
     (emit "  match u with")
     (for ([c (in-list cases)])
@@ -658,6 +732,7 @@
             (app ctor (for/list ([p (in-list ps)] [k (in-list kinds)])
                         (case k
                           [(rec) (format "(~a a b ~a)" swap p)]
+                          [(list) (format "(map (~a a b) ~a)" swap p)]
                           [(name) (format "(~a a b ~a)" swap-x p)]
                           [else p])))))
     (emit "  end.")
@@ -669,44 +744,87 @@
       (define ps (vars "p" (length kinds)))
       (define parts
         (for/list ([p (in-list ps)] [k (in-list kinds)] #:unless (eq? k 'other))
-          (if (eq? k 'rec) (format "~a ~a" names p) (format "[~a]" p))))
+          (case k
+            [(rec) (format "~a ~a" names p)]
+            [(list) (format "flat_map ~a ~a" names p)]
+            [else (format "[~a]" p)])))
       (emit "  | ~a => ~a" (app ctor ps) (if (null? parts) "[]" (string-join parts " ++ "))))
     (emit "  end.")
     (emit "")
+    ;; A type that holds lists of itself needs its own induction principles:
+    ;; the ones Rocq derives say nothing about the elements of the lists.
+    (define lists? (for/or ([c (in-list cases)]) (and (memq 'list (second c)) #t)))
+    (define t-ind (and lists? (fresh-name (format "~a_ind'" T))))
+    (define aeq-ind (and lists? (fresh-name (format "~a_ind'" aeq))))
+    (define (hyp-names n) (for/list ([i (in-range 1 (add1 n))]) (format "H~a" i)))
+    (unless list-lemmas?
+      (set! list-lemmas? #t)
+      (display lemmas-lists out))
+    (when lists?
+      (emit "Lemma ~a : forall (P : ~a -> Prop)," t-ind T)
+      (for ([c (in-list cases)])
+        (match-define (list ctor kinds types _) c)
+        (define ps (vars "p" (length kinds)))
+        (emit "  (~a~aP ~a) ->"
+              (if (null? ps) ""
+                  (format "forall ~a, "
+                          (string-join (for/list ([p (in-list ps)] [t (in-list types)])
+                                         (format "(~a : ~a)" p t))
+                                       " ")))
+              (apply string-append
+                     (for/list ([p (in-list ps)] [k (in-list kinds)] #:when (memq k '(rec list)))
+                       (if (eq? k 'rec) (format "P ~a -> " p) (format "Forall P ~a -> " p))))
+              (papp ctor ps)))
+      (emit "  forall u, P u.")
+      (emit "Proof.")
+      (emit "  intros P ~a. fix IH 1. intros u. destruct u." (string-join (hyp-names (length cases)) " "))
+      (emit "  all: [> ~a ]."
+            (string-join
+             (for/list ([h (in-list (hyp-names (length cases)))])
+               (format "apply ~a; first [ match goal with |- Forall _ ?l => induction l; constructor; [ apply IH | assumption ] end | apply IH ]" h))
+             "\n        | "))
+      (emit "Qed.")
+      (emit ""))
+    (define binder-rules '())
+    (define aeq-cases '()) ; for the induction principle: (list binders hyps conclusion)
     (emit "Inductive ~a : ~a -> ~a -> Prop :=" aeq T T)
     (for ([c (in-list cases)])
-      (match-define (list ctor kinds types binding?) c)
+      (match-define (list ctor kinds types binding) c)
       (define ps (vars "p" (length kinds)))
+      (define binder-at (and binding (first binding)))
       ;; the other side: its own name where the two may differ
       (define qs
         (for/list ([p (in-list ps)] [k (in-list kinds)] [i (in-naturals)])
-          (if (or (eq? k 'rec) (and binding? (= i binder-at)))
+          (if (or (memq k '(rec list)) (and binding (= i binder-at)))
               (string-append "q" (substring p 1))
               p)))
-      (define in-scope?
-        (lambda (i) (and binding? (>= i scope-start) (< i (+ scope-start scope-length)))))
-      (when binding?
-        (for ([k (in-list kinds)] [i (in-naturals)])
-          (when (and (in-scope? i) (eq? k 'name))
-            (give-up "a name is bound in a name"))))
+      (define (in-scope? i)
+        (and binding (>= i (second binding)) (< i (+ (second binding) (third binding)))))
       (define binders
         (append
-         (if binding? (list (format "(z : ~a)" X)) '())
+         (if binding (list (format "(z : ~a)" X)) '())
          (for/list ([p (in-list ps)] [q (in-list qs)] [t (in-list types)])
            (if (equal? p q) (format "(~a : ~a)" p t) (format "(~a ~a : ~a)" p q t)))))
       (define hyps
         (append
-         (if binding?
+         (if binding
              (list (format "~~ In z (~a ~a)" names (papp ctor ps))
                    (format "~~ In z (~a ~a)" names (papp ctor qs)))
              '())
          (for/list ([p (in-list ps)] [q (in-list qs)] [k (in-list kinds)] [i (in-naturals)]
-                    #:when (eq? k 'rec))
-           (if (in-scope? i)
-               (format "~a (~a ~a z ~a) (~a ~a z ~a)" aeq
-                       swap (list-ref ps binder-at) p swap (list-ref qs binder-at) q)
-               (format "~a ~a ~a" aeq p q)))))
-      (emit "  | ~a : ~a~a" (fresh-name (format "aeq_~a" ctor))
+                    #:when (memq k '(rec list)))
+           (cond
+             [(eq? k 'list) (format "Forall2 ~a ~a ~a" aeq p q)]
+             [(in-scope? i)
+              (format "~a (~a ~a z ~a) (~a ~a z ~a)" aeq
+                      swap (list-ref ps binder-at) p swap (list-ref qs binder-at) q)]
+             [else (format "~a ~a ~a" aeq p q)]))))
+      (set! aeq-cases
+            (append aeq-cases
+                    (list (list binders hyps (format "~a ~a" (papp ctor ps) (papp ctor qs))))))
+      (define rule (fresh-name (format "aeq_~a" ctor)))
+      (when binding (set! binder-rules (append binder-rules (list rule))))
+      (emit "  | ~a : ~a~a" rule
             (if (null? binders) "" (format "forall ~a,~a" (string-join binders " ")
                                            (if (null? hyps) " " "")))
             (if (null? hyps) (format "~a ~a ~a" aeq (papp ctor ps) (papp ctor qs)) ""))
@@ -715,15 +833,73 @@
         (emit "      ~a ~a ~a" aeq (papp ctor ps) (papp ctor qs))))
     (emit ".")
     (emit "")
+    (when lists?
+      ;; a hypothesis about aeq, with P in its place
+      (define (with-P h)
+        (cond [(string-prefix? h (format "Forall2 ~a " aeq))
+               (string-append "Forall2 P " (substring h (+ 9 (string-length aeq))))]
+              [(string-prefix? h (string-append aeq " "))
+               (string-append "P " (substring h (add1 (string-length aeq))))]
+              [else #f]))
+      (emit "Lemma ~a : forall (P : ~a -> ~a -> Prop)," aeq-ind T T)
+      (for ([c (in-list aeq-cases)])
+        (match-define (list binders hyps conclusion) c)
+        (emit "  (~a~aP ~a) ->"
+              (if (null? binders) "" (format "forall ~a, " (string-join binders " ")))
+              (apply string-append
+                     (for/list ([h (in-list hyps)])
+                       (if (with-P h) (format "~a -> ~a -> " h (with-P h)) (format "~a -> " h))))
+              conclusion))
+      (emit "  forall t u, ~a t u -> P t u." aeq)
+      (emit "Proof.")
+      (emit "  intros P ~a. fix IH 3. intros t u H. destruct H."
+            (string-join (hyp-names (length aeq-cases)) " "))
+      (emit "  all: [> ~a ]."
+            (string-join
+             (for/list ([h (in-list (hyp-names (length aeq-cases)))])
+               (format "eapply ~a; first [ eassumption | match goal with HF : Forall2 ~a ?l ?m |- Forall2 _ ?l ?m => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]" h aeq))
+             "\n        | "))
+      (emit "Qed.")
+      (emit ""))
+    ;; the lemmas: exchanging names behaves, and aeq is an equivalence
+    (define bind (fresh-name (format "~a_binder" aeq)))
+    (display (fill-in lemmas-terms
+                      (list (cons "«BINDDEF»"
+                                  (format "Ltac ~a zexp :=\n  first [ ~a ]."
+                                          bind
+                                          (string-join (for/list ([r (in-list binder-rules)])
+                                                         (format "apply ~a with (z := zexp)" r))
+                                                       "\n        | ")))
+                            (cons "«BIND»" bind)
+                            (cons "«TIND»" (if lists? (format " using ~a" t-ind) ""))
+                            (cons "«AIND»" (if lists? (format " using ~a" aeq-ind) ""))
+                            (cons "«AEQ»" aeq) (cons "«SW»" swap) (cons "«NM»" names)
+                            (cons "«SX»" swap-x) (cons "«FRESH»" fresh)
+                            (cons "«X»" X) (cons "«T»" T)))
+             out)
+    (emit "")
     (hash-set! aeq-names m aeq))
-  (for ([form (in-list binding-forms)])
-    (with-handlers ([unsupported?
-                     (lambda (e)
-                       (set! skipped (add1 skipped))
-                       (emit "(* the binding form ~a is not exported: ~a *)" (strip form)
-                             (unsupported-why e))
-                       (emit ""))])
-      (emit-binding form)))
+
+  (let ()
+    (define read
+      (filter values
+              (for/list ([form (in-list binding-forms)])
+                (with-handlers ([unsupported?
+                                 (lambda (e)
+                                   (set! skipped (add1 skipped))
+                                   (emit "(* the binding form ~a is not exported: ~a *)" (strip form)
+                                         (unsupported-why e))
+                                   (emit "")
+                                   #f)])
+                  (read-binding form)))))
+    (for ([m (in-list (remove-duplicates (map first read)))])
+      (define forms (filter (lambda (f) (eq? (first f) m)) read))
+      (with-handlers ([unsupported?
+                       (lambda (e)
+                         (set! skipped (add1 skipped))
+                         (emit "(* the binding in ~a is not exported: ~a *)" m (unsupported-why e))
+                         (emit ""))])
+        (emit-binding m forms))))
 
   (define (emit-rules name type rules #:keyword [keyword "Inductive"] #:end? [end? #t])
     (emit "~a ~a : ~a :=" keyword name type)
