@@ -53,7 +53,7 @@ function createStepperHost(context, rootDir, send, sourceColumn) {
     try {
       const [{stdout}, source] = await Promise.all([
         execFile("racket", [path.join(rootDir, "main.rkt"), "--steps", termFile], {
-          cwd: rootDir, signal: controller.signal, timeout: 20000, maxBuffer: 8 * 1024 * 1024
+          cwd: rootDir, signal: controller.signal, timeout: 20000, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024
         }),
         readFile(modelFile, "utf8")
       ]);

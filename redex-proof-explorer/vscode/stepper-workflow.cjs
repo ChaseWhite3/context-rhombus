@@ -11,6 +11,7 @@ const {isRacketFile} = require("./rkt-stepper-host.cjs");
 
 const stale = "The source changed since this draft was prepared. Create a fresh draft for the saved file.";
 const normalize = text => text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+const BACK = Symbol("back");
 const escapeHtml = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 async function sourceStamp(document) {
@@ -40,31 +41,118 @@ function registerStepperWorkflow(context, vscode, bridge, query = runDraftHelper
     return window.showQuickPick(items, {title, placeHolder: prompt, ignoreFocusOut: true});
   }
 
-  const askTerm = (title, prompt, value = "") => window.showInputBox({title, prompt, value,
-    ignoreFocusOut: true, validateInput: text => text.trim() ? undefined : "Enter one Racket datum."});
+  // One step of the guided draft. Resolves to the answer, BACK, or undefined when dismissed.
+  function ask(input, {back, ...options}, accept) {
+    return new Promise(resolve => {
+      let result, open = true;
+      const finish = value => { if (open) { result = value; input.hide(); } };
+      Object.assign(input, {title: "Create Stepper", ignoreFocusOut: true, ...options,
+        buttons: back ? [vscode.QuickInputButtons.Back] : []});
+      input.onDidTriggerButton(() => finish(BACK));
+      input.onDidAccept(() => accept(finish));
+      input.onDidHide(() => { open = false; input.dispose(); resolve(result); });
+      input.show();
+    });
+  }
 
-  async function guidedInput(catalog, seed) {
-    const choices = catalog.relations.map(rel => ({label: rel.name, description: "Existing reduction relation", relation: rel.name}));
-    for (const language of catalog.languages.filter(lang => lang.supported !== false && lang.nonterminals.length)) {
-      choices.push({label: language.name, description: "Define one example rewrite", language});
+  function askChoice(options) {
+    const input = window.createQuickPick();
+    return ask(input, {matchOnDescription: true, matchOnDetail: true, ...options}, finish => {
+      const item = input.selectedItems[0] || input.activeItems?.[0];
+      if (item) finish(item);
+    });
+  }
+
+  // The entered term is checked against the grammar on Enter, and a rejected
+  // term stays in the box with the reason beneath it.
+  function askTerm({check, ...options}) {
+    const input = window.createInputBox();
+    let checking = false;
+    input.onDidChangeValue(() => { input.validationMessage = undefined; });
+    return ask(input, options, async finish => {
+      if (checking) return;
+      const text = input.value.trim();
+      if (!text) return void (input.validationMessage = "Enter one term.");
+      checking = input.busy = true;
+      try { await check(text); finish(text); }
+      catch (error) { input.validationMessage = error.message.replace(/^draft: /, "").replace(/^term: (string::\d+: read: )?/, ""); }
+      finally { checking = input.busy = false; }
+    });
+  }
+
+  const clip = text => text.length > 90 ? text.slice(0, 89) + "…" : text;
+
+  async function guidedInput(file, catalog, seed) {
+    const languages = catalog.languages.filter(lang => lang.supported !== false && lang.nonterminals.length);
+    const choices = catalog.relations.map(rel => ({label: rel.name,
+      description: "reduction relation" + (typeof rel.language === "string" ? " on " + rel.language : ""),
+      detail: "Step a term with the rules already in this file.", relation: rel}));
+    for (const language of languages) {
+      choices.push({label: language.name, description: "grammar only",
+        detail: "Give one before → after example. Reflex drafts a one-rule relation for it.", language});
     }
     if (!choices.length) throw new Error("This file needs a local Redex reduction relation or a supported define-language grammar.");
-    const selected = await pick("Choose the stepper semantics", choices, "Use an existing relation or supply a concrete before/after example");
-    if (!selected) return;
-    if (selected.relation) {
-      const term = await askTerm("Starting term", "Enter the term to step with " + selected.relation, seed.term);
-      if (term) return {relation: selected.relation, term};
-      return;
+
+    // What a term must look like, and a term the grammar itself offers as a model.
+    const grammar = (lang, nt) => lang?.productions?.[nt] ? clip(nt + " ::= " + lang.productions[nt].join(" | ")) : "";
+    const sample = (lang, nt) => {
+      const examples = (lang?.alternatives || []).filter(alt => alt.nonterminal === nt && alt.example).map(alt => alt.example);
+      const model = examples.find(text => text.startsWith("(")) || examples[0];
+      return model ? "For example " + model : "";
+    };
+    const answers = {what: choices.length === 1 ? choices[0] : undefined};
+    const nonterminal = lang => lang.name === seed.language && lang.nonterminals.includes(seed.nonterminal) ? seed.nonterminal :
+      lang.nonterminals.length === 1 ? lang.nonterminals[0] : undefined;
+    const plan = () => {
+      const steps = choices.length > 1 ? ["what"] : [];
+      if (!answers.what) return steps;
+      if (answers.what.relation) return [...steps, "term"];
+      return [...steps, ...(nonterminal(answers.what.language) ? [] : ["nt"]), "before", "after"];
+    };
+    const check = term => {
+      const {relation, language} = answers.what;
+      return query(engine, "check", file, relation ? {relation: relation.name, term} :
+        {language: language.name, nonterminal: nonterminal(language) || answers.nt, term});
+    };
+
+    for (let at = 0; ;) {
+      const steps = plan();
+      if (at === steps.length) break;
+      const id = steps[at], lang = answers.what?.language;
+      const nt = lang && (nonterminal(lang) || answers.nt);
+      const frame = {step: at + 1, totalSteps: answers.what ? steps.length : undefined, back: at > 0};
+      let answer;
+      if (id === "what") {
+        answer = await askChoice({...frame, placeholder: "What should the stepper run?", items: choices});
+        if (answer && answer !== BACK && answer !== answers.what) delete answers.nt;
+      } else if (id === "nt") {
+        answer = await askChoice({...frame, placeholder: "Which nonterminal of " + lang.name + " do the terms belong to?",
+          items: lang.nonterminals.map(label => ({label, description: grammar(lang, label).slice(label.length + 1)}))});
+        if (answer && answer !== BACK) answer = answer.label;
+      } else if (id === "term") {
+        const rel = answers.what.relation;
+        const domain = languages.find(item => item.name === rel.language);
+        answer = await askTerm({...frame, check, value: answers.term ?? seed.term ?? "",
+          placeholder: sample(domain, rel.nonterminal),
+          prompt: ["Starting term for " + rel.name, grammar(domain, rel.nonterminal)].filter(Boolean).join(" · ")});
+      } else if (id === "before") {
+        answer = await askTerm({...frame, check, value: answers.before ?? seed.term ?? "", placeholder: sample(lang, nt),
+          prompt: "Before: the whole term the example step starts from · " + grammar(lang, nt)});
+      } else {
+        answer = await askTerm({...frame, value: answers.after ?? answers.before, placeholder: sample(lang, nt),
+          prompt: clip("After: what " + answers.before + " becomes in one step"),
+          check: term => term === answers.before ?
+            Promise.reject(new Error("This is the same as Before. Edit it into the result of the step.")) : check(term)});
+      }
+      if (answer === undefined) return;
+      if (answer === BACK) { at = Math.max(0, at - 1); continue; }
+      answers[id] = answer;
+      at++;
     }
-    const lang = selected.language;
-    const names = lang.nonterminals.map(label => ({label}));
-    const suggested = lang.name === seed.language && lang.nonterminals.includes(seed.nonterminal);
-    const nt = suggested ? {label: seed.nonterminal} : await pick("Choose the start nonterminal", names, lang.name);
-    if (!nt) return;
-    const before = await askTerm("Example rewrite · Before", "Enter the whole starting term in " + nt.label, seed.term);
-    if (!before) return;
-    const after = await askTerm("Example rewrite · After", "What should that exact term become in one step?");
-    if (after) return {language: lang.name, nonterminal: nt.label, term: before, before, after};
+    const {relation, language} = answers.what;
+    if (relation) return {relation: relation.name, term: answers.term};
+    return {language: language.name, nonterminal: nonterminal(language) || answers.nt,
+      term: answers.before, before: answers.before, after: answers.after};
   }
 
   async function composeChat(folder, document, seed) {
@@ -154,14 +242,16 @@ function registerStepperWorkflow(context, vscode, bridge, query = runDraftHelper
       if (await window.showWarningMessage("Save the Racket source to prepare a stepper draft.", "Save and Continue") !== "Save and Continue" || !await document.save()) return;
     }
     const folder = workspace.getWorkspaceFolder(uri);
-    const methods = [{label: "Guided draft", description: "Choose terms here, then open Review Stepper Draft", mode: "guided"}];
-    if (folder) methods.push({label: "Draft with MCP Chat", description: "Open a stepper request in Claude Code or VS Code Chat", mode: "chat"});
+    const methods = [{label: "Guided draft", description: "Answer a few short questions", mode: "guided",
+      detail: "Pick a relation and a starting term, or give one before → after example. You review the code before anything is added."}];
+    if (folder) methods.push({label: "Draft with MCP Chat", description: "Describe it in Claude Code or VS Code Chat", mode: "chat",
+      detail: "Opens a prepared request. The proposal comes back here for review."});
     const method = await pick("Create Stepper", methods);
     if (!method) return;
     if (method.mode === "chat") return composeChat(folder, document, seed);
     const hash = await sourceStamp(document);
     const catalog = await query(engine, "inspect", uri.fsPath);
-    const input = await guidedInput(catalog, seed);
+    const input = await guidedInput(uri.fsPath, catalog, seed);
     if (input) return review(document, hash, input);
   }
 

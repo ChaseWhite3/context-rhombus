@@ -2,7 +2,7 @@
 
 (require json racket/list racket/match racket/path racket/port racket/string
          redex/reduction-semantics "model-source.rkt")
-(provide top-forms languages describe language-name language-reason nonterminals
+(provide top-forms languages describe language-name language-reason nonterminals pattern-example
          read-term print-term math-term native-hole make-matchers derive)
 
 ;; A file is #f for text in the module being explored. An inherited production
@@ -112,6 +112,71 @@
                #:when (pair? kept))
      (struct-copy clause c [names (map car kept)] [head-ranges (map cdr kept)]))))
 
+;; A union gives each nonterminal the alternatives of every language that
+;; defines it, in the order the languages are listed. A production reached
+;; through two of them, such as two extensions of one base, appears once.
+(define (union grammars)
+  (define order '())
+  (define merged (make-hasheq))
+  (for* ([clauses (in-list grammars)] [c (in-list clauses)]
+         [nt (in-list (clause-names c))] [head (in-list (clause-head-ranges c))])
+    (define seen (hash-ref merged nt #f))
+    (unless seen (set! order (cons nt order)))
+    (hash-set! merged nt
+               (if seen
+                   (struct-copy clause seen
+                                [alternatives (remove-duplicates
+                                               (append (clause-alternatives seen) (clause-alternatives c))
+                                               #:key production-pattern)])
+                   (clause (list nt) (list head) (clause-alternatives c) #f (clause-file c)))))
+  (for/list ([nt (in-list (reverse order))]) (hash-ref merged nt)))
+
+;; (prefix L) renames every nonterminal of L, in clause heads and in patterns.
+;; The displayed production is printed from the renamed pattern. Its ranges
+;; still address the unprefixed source text.
+(define (prefix-clauses prefix clauses)
+  (define nts (append-map clause-names clauses))
+  (define (rename id) (if (memq id nts) (string->symbol (format "~a~a" prefix id)) id))
+  (define (prefixed a)
+    (define ranges
+      (for/hash ([site (in-list (production-identifiers a))])
+        (values (hash-ref site 'patternPath) (hash-ref site 'range))))
+    (define out (open-output-string))
+    (define sites '())
+    (define (emit p path qualifier?)
+      (cond
+        [(list? p)
+         (define inner? (or qualifier? (and (pair? p) (memq (car p) '(variable-except variable-prefix)) #t)))
+         (write-string "(" out)
+         (for ([part (in-list p)] [i (in-naturals)])
+           (unless (zero? i) (write-string " " out))
+           (emit part (cons i path) inner?))
+         (write-string ")" out)]
+        [(and (symbol? p) (not qualifier?))
+         (define start (string-length (get-output-string out)))
+         (define renamed (rename p))
+         (write-string (print-term renamed) out)
+         (set! sites (cons (list renamed (reverse path) start (string-length (get-output-string out))) sites))]
+        [else (write-string (print-term p) out)]))
+    (emit (production-pattern a) '() #f)
+    (define text (get-output-string out))
+    (define offsets (utf16-offsets text))
+    (struct-copy production a
+                 [pattern (let loop ([p (production-pattern a)])
+                            (cond [(and (pair? p) (memq (car p) '(variable-except variable-prefix))) p]
+                                  [(list? p) (map loop p)]
+                                  [else (rename p)]))]
+                 [text text]
+                 [identifiers
+                  (for/list ([site (in-list (reverse sites))])
+                    (match-define (list id path start end) site)
+                    (hasheq 'nonterminal (symbol->string id) 'patternPath path
+                            'range (hash-ref ranges path (production-range a))
+                            'startOffset (vector-ref offsets start) 'endOffset (vector-ref offsets end)))]))
+  (for/list ([c (in-list clauses)])
+    (struct-copy clause c [names (map rename (clause-names c))]
+                 [alternatives (map prefixed (clause-alternatives c))])))
+
 ;; Bases are followed through the source text of relative-path requires. Like
 ;; the rest of discovery, this never expands or runs a module.
 (define (languages src [seen (list (source-path src))])
@@ -156,7 +221,15 @@
       (with-handlers ([exn:fail? (lambda (e) (language name '() range (exn-message e)))])
         (cond
           [(memq kind unions)
-           (language name '() range "Grammar trees do not yet support define-union-language.")]
+           (define clauses
+             (union
+              (for/list ([spec (in-list (cddr xs))])
+                (match (syntax->datum spec)
+                  [(? symbol? id) (language-clauses (base-language id done))]
+                  [(list (? symbol? prefix) (? symbol? id))
+                   (prefix-clauses prefix (language-clauses (base-language id done)))]
+                  [_ (raise-user-error "Each language in define-union-language is a name or (prefix name).")]))))
+           (language name clauses range (and (null? clauses) "This union names no languages."))]
           [else
            (define base
              (and (memq kind extended)
@@ -199,7 +272,9 @@
 ;; Build one small inhabitant of each productive nonterminal using only the
 ;; extracted BNF. Redex checks the requested RHS when the user opens its tree.
 (struct sample (value size) #:transparent)
-(define (production-examples lang literals)
+;; With closed?, no variable is generated, so a nonterminal gets an inhabitant
+;; without one or none at all.
+(define (instantiator lang literals #:closed? [closed? #f])
   (define clauses (language-clauses lang))
   (define known (make-hasheq))
   (for ([nt (in-list (nonterminals lang))]) (hash-set! known nt #f))
@@ -211,11 +286,13 @@
   (define generic-variable (fresh 'x '()))
   (define (instantiate p)
     (cond [(hash-has-key? known p) (hash-ref known p)]
-          [(memq p '(any _ variable variable-not-otherwise-mentioned)) generic-variable]
+          [(memq p '(any _)) generic-variable]
+          [(memq p '(variable variable-not-otherwise-mentioned)) (and (not closed?) generic-variable)]
           [(memq p '(number natural integer real)) (sample 0 1)]
           [(eq? p 'string) (sample "" 1)]
           [(eq? p 'boolean) (sample #t 1)]
           [(eq? p 'hole) (sample native-hole 1)]
+          [(and closed? (pair? p) (memq (car p) '(variable-except variable-prefix))) #f]
           [(and (pair? p) (eq? (car p) 'variable-except)) (fresh 'x (cdr p))]
           [(and (pair? p) (eq? (car p) 'variable-prefix))
            (and (= (length p) 2) (symbol? (cadr p)) (fresh (cadr p) '()))]
@@ -236,9 +313,21 @@
         (for ([nt (in-list (clause-names c))]) (hash-set! known nt best))
         (set! grew? #t)))
     (when (and grew? (> fuel 1)) (loop (sub1 fuel))))
-  (for*/hasheq ([c (in-list clauses)] [a (in-list (clause-alternatives c))])
+  instantiate)
+
+(define (production-examples lang literals)
+  (define instantiate (instantiator lang literals))
+  (for*/hasheq ([c (in-list (language-clauses lang))] [a (in-list (clause-alternatives c))])
     (define result (instantiate (production-pattern a)))
     (values a (and result (print-term (sample-value result))))))
+
+;; A small term matching a pattern over the language's nonterminals. A term
+;; without variables is preferred, since it cannot have a free variable.
+(define (pattern-example lang pattern)
+  (define literals (grammar-terminals lang))
+  (for/or ([closed? '(#t #f)])
+    (define result ((instantiator lang literals #:closed? closed?) pattern))
+    (and result (print-term (sample-value result)))))
 
 (define (describe-alternatives lang literals)
   (define names (map symbol->string (nonterminals lang)))
@@ -629,6 +718,47 @@
           (check-regexp-match #rx"could not find the base language missing:Base" (language-reason lost))
           (check-regexp-match #rx"nope uses [.][.][.][.]" (language-reason bad)))
         (lambda () (delete-file base))))
+     (test-case "union languages combine shared nonterminals and rename the nonterminals of a prefixed language"
+       (define defs
+         (read-languages
+          "(require redex/reduction-semantics)\n(error 'model \"ran the model\")\n"
+          "(define-language A [e x (e e)] [x variable-not-otherwise-mentioned])\n"
+          "(define-extended-language A+ A [e .... (amb e ...)])\n"
+          "(define-language B [e number (+ e e)] [t num (variable-except e)])\n"
+          "(define-union-language AB A+ A B)\n"
+          "(define-union-language Tagged (a. A) (b. B))\n"
+          "(define-extended-language Tagged+ Tagged [v a.e b.e])\n"
+          "(define-union-language Lost A Missing)\n"))
+       (match-define (list _a _a+ _b ab tagged tagged+ lost) defs)
+       (check-false (language-reason ab))
+       (check-equal? (nonterminals ab) '(e x t))
+       (define (productions lang nt)
+         (for/list ([a (in-list (hash-ref (describe lang) 'alternatives))] #:when (equal? nt (hash-ref a 'nonterminal)))
+           (hash-ref a 'production)))
+       ;; The base alternatives reach AB through both A+ and A, and are listed once.
+       (check-equal? (productions ab "e") '("x" "(e e)" "(amb e ...)" "number" "(+ e e)"))
+       (define tree (hash-ref (result ab 'e "(amb (+ 1 y) z)") 'tree))
+       (check-equal? (map (lambda (n) (hash-ref n 'production)) (hash-ref tree 'children)) '("(+ e e)" "x"))
+       ;; amb, + and num are literals of the union, so they are not variables there.
+       (check-false (hash-ref (result ab 'x "num") 'matched))
+       (check-equal? (nonterminals tagged) '(a.e a.x b.e b.t))
+       (check-equal? (productions tagged "a.e") '("a.x" "(a.e a.e)"))
+       (check-equal? (productions tagged "b.t") '("num" "(variable-except e)"))
+       (define application
+         (findf (lambda (a) (equal? "(a.e a.e)" (hash-ref a 'production))) (hash-ref (describe tagged) 'alternatives)))
+       (check-equal? (hash-ref application 'premises) '("a.e" "a.e"))
+       (check-equal? (map (lambda (site) (list (hash-ref site 'startOffset) (hash-ref site 'endOffset)))
+                          (hash-ref application 'occurrences))
+                     '((1 4) (5 8)))
+       ;; The range still addresses (e e) in the definition of A.
+       (check-equal? (hash-ref (hash-ref application 'range) 'start) (hasheq 'line 3 'character 24))
+       (check-true (hash-ref (result tagged 'b.e "(+ 1 2)") 'matched))
+       (check-false (hash-ref (result tagged 'a.e "(+ 1 2)") 'matched))
+       ;; The identifiers that qualify variable-except are not nonterminals.
+       (check-false (hash-ref (result tagged 'b.t "e") 'matched))
+       (check-true (hash-ref (result tagged 'b.t "b.e") 'matched))
+       (check-equal? (hash-ref (hash-ref (result tagged+ 'v "(f g)") 'tree) 'production) "a.e")
+       (check-regexp-match #rx"could not find the base language Missing" (language-reason lost)))
      (test-case "several ellipses in one list are separated by matching each element"
        (define g (car (read-languages "(require redex)\n"
                                       "(define-language L [p (ctx e ... (mark hole) e ...)] [e variable (e ... : n ...)]"

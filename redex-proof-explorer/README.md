@@ -4,10 +4,10 @@ Reflex lets you explore a Redex model from its Racket source in VS Code. Use **R
 
 ## Install in VS Code
 
-In desktop VS Code 1.102 or newer, run **Extensions: Install from VSIX…** from the Command Palette and select [reflex-0.13.0.vsix](reflex-0.13.0.vsix). You can also install it from a terminal in this directory.
+In desktop VS Code 1.102 or newer, run **Extensions: Install from VSIX…** from the Command Palette and select [reflex-0.15.2.vsix](reflex-0.15.2.vsix). You can also install it from a terminal in this directory.
 
 ```sh
-code --install-extension ./reflex-0.13.0.vsix
+code --install-extension ./reflex-0.15.2.vsix
 ```
 
 VS Code needs `racket` on its PATH and the Redex packages your model imports. If you installed **Redex Proof Explorer** previously, uninstall that extension when switching to **Reflex**. VS Code lists them under separate extension IDs.
@@ -22,7 +22,7 @@ Hover over the Reflex status item and choose **Choose a Reflex view…**, or run
 
 1. Open a saved Racket source in a trusted folder. In its Grammar Tree, enter a term and click **Create Stepper…** to carry the term forward. You can also run **Reflex: Create Stepper…** directly from the editor.
 2. Choose **Guided draft** to supply the inputs locally, or **Draft with MCP Chat** to open **MCP Chat Setup** beside the source. Choose where to open the request. Reflex defaults to Claude Code when its extension is installed and remembers your choice for this workspace.
-3. Choose an existing reduction relation and starting term. For a grammar-only program, supply one specific before/after example. In `4-9.rkt`, you could choose `Lambda` and `e` and request that `((lambda (x) x) y)` step to `y`. This defines one rewrite of the whole term. A general β-reduction rule needs its own substitution and binding semantics.
+3. Choose an existing reduction relation and starting term. For a grammar-only program, supply one specific before/after example. In `4-9.rkt`, you could choose `Lambda` and `e` and request that `((lambda (x) x) y)` step to `y`. This defines one rewrite of the whole term. A general β-reduction rule needs its own substitution and binding semantics. The guided draft numbers its steps and has a Back button. Each term box shows the nonterminal's productions and a sample term. Reflex checks a term against the grammar when you press Enter, and a rejected term stays in the box with the reason.
 4. A guided draft opens **Review Stepper Draft**. For a chat proposal, click **Review Stepper Draft** in the notification, or find the saved proposal later with **Reflex: Review Stepper Draft**. Review the code and target file. **Add to Editor** leaves an undoable, unsaved edit. **Add, Save and Open Reduction Stepper** saves it and runs the new call. **Cancel** closes the preview.
 
 ![Review Stepper Draft shows the before and after terms, the proposed Racket code and the actions to add or run it](docs/review-stepper-draft.png)
@@ -55,7 +55,7 @@ For example, in the Chapter 4 `4-9.rkt` grammar, choose **Lambda** and **e** and
 
 ![The formation tree for (lambda (x) (x y)) with the application (x y) selected and linked to line 8](docs/grammar-tree.png)
 
-The tree explains how the term belongs to the selected nonterminal. Reflex checks the extracted productions with Redex and reads the input as data. A production example uses the selected alternative at its root. For an independently entered term, matching alternatives are tried in source order. Grammar exploration supports `define-language` and `define-extended-language` BNF, including repeated elements. An extended language's base can be defined in the same file or required by a relative path, with `prefix-in`, `only-in` and `rename-in` followed. Reflex reads the base module's source without running it. A node whose production is inherited shows the base file and line, and selecting it opens that file. Binding specifications are accepted because they do not change which terms a nonterminal contains. The panel explains unsupported definitions such as `define-union-language`, side conditions, and bases required from a collection. After you edit a base module in another folder, reopen the Grammar Tree to reload it. [Redex language definitions](https://docs.racket-lang.org/redex/Languages.html)
+The tree explains how the term belongs to the selected nonterminal. Reflex checks the extracted productions with Redex and reads the input as data. A production example uses the selected alternative at its root. For an independently entered term, matching alternatives are tried in source order. Grammar exploration supports `define-language`, `define-extended-language` and `define-union-language` BNF, including repeated elements. A union gives each nonterminal the alternatives of every language that defines it, and `(prefix L)` renames the nonterminals of `L`. An extended language's base can be defined in the same file or required by a relative path, with `prefix-in`, `only-in` and `rename-in` followed. Reflex reads the base module's source without running it. A node whose production is inherited shows the base file and line, and selecting it opens that file. Binding specifications are accepted because they do not change which terms a nonterminal contains. The panel explains unsupported definitions such as side conditions and bases required from a collection. After you edit a base module in another folder, reopen the Grammar Tree to reload it. [Redex language definitions](https://docs.racket-lang.org/redex/Languages.html)
 
 ### View mathematical formation trees
 
@@ -75,9 +75,9 @@ Reflex reuses matching transitions from an already-built stepper. Otherwise it r
 
 ## Build a proof tree from a judgment form
 
-Open a saved `.rkt` file that defines a judgment form with `define-judgment-form` and a `#:mode`, in a trusted workspace. Click **Open Proof Tree** above the form, or run **Reflex: Open Proof Tree** from the Command Palette. The panel opens beside the source with the form selected.
+Open a saved `.rkt` file that defines a judgment form with `define-judgment-form` and a `#:mode`, in a trusted workspace. Click **Build Proof Tree · _name_** above the form, or run **Reflex: Open Proof Tree** from the Command Palette. The panel opens beside the source with the form selected.
 
-Try it with [stlc.rkt](stlc.rkt), a simply typed lambda calculus. Click **Open Proof Tree** above `types`. The panel offers the judgments the file already states in `judgment-holds`, `test-judgment-holds` and `build-derivations`, and builds the first one. Each bar has the premises above it, the conclusion below it and the rule name at its right. Select a rule name such as **app** to highlight its clause in the editor.
+Try it with [stlc.rkt](stlc.rkt), a simply typed lambda calculus. Click **Build Proof Tree · types** above `types`. The panel offers the judgments the file already states in `judgment-holds`, `test-judgment-holds` and `build-derivations`, and builds the first one. Each bar has the premises above it, the conclusion below it and the rule name at its right. Select a rule name such as **app** to highlight its clause in the editor.
 
 To prove your own judgment, edit the **Judgment** field and click **Build proof** (⌘+Enter on macOS, Ctrl+Enter elsewhere). Write each input position as a term. An output position can be a pattern, so `(types · (λ (x num) x) t)` asks Redex to find the type. The proof shows the type Redex found. If the judgment has several derivations, step through them with the arrows above the tree. If it has none, the panel says so.
 

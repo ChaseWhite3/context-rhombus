@@ -227,7 +227,7 @@ function registerJudgmentExplorer(context, vscode = require("vscode"), query = r
         return (catalog?.forms || []).filter(form => form.supported !== false).map(form => {
           const {line, character} = form.range.start;
           return new vscode.CodeLens(new vscode.Range(line, character, line, character), {
-            title: "$(list-tree) Open Proof Tree", tooltip: "Build a derivation of a " + form.name + " judgment beside the source",
+            title: "$(list-tree) Build Proof Tree · " + form.name, tooltip: "Build a derivation of a " + form.name + " judgment beside the source",
             command, arguments: [document.uri, form.name]
           });
         });

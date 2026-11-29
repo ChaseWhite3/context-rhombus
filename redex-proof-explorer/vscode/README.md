@@ -14,7 +14,7 @@ For a file with `(stepper relation input)`, Reflex spins while Redex builds the 
 
 Use **Reflex: Choose Reflex View…** to see the destinations for a source file. In the Reduction Stepper, each outcome shows one math reduction. A source-linked rule bar takes you to its clause. **Inspect term in Grammar Tree** opens the grammar with the current term.
 
-To add a stepper, click **Create Stepper…** in the Grammar Tree. **Guided draft** asks for a relation and starting term, or one concrete before/after rewrite for a grammar-only file. **Draft with MCP Chat** opens **MCP Chat Setup** beside the source.
+To add a stepper, click **Create Stepper…** in the Grammar Tree. **Guided draft** asks for a relation and starting term, or one concrete before/after rewrite for a grammar-only file. Its steps are numbered, you can go back, and each term is checked against the grammar when you press Enter. **Draft with MCP Chat** opens **MCP Chat Setup** beside the source.
 
 - **Claude Code** uses the existing login in Anthropic’s VS Code extension. Choose **Open in Claude Code** to register the folder’s Reflex tools and open a new tab with the request filled in. Review it and press Send. Use `/mcp` inside Claude Code to check the session’s tools. Claude Code 2.1.72 or newer is required. For a multi-root workspace, open the model’s folder as the first root.
 - **VS Code Chat** uses the models available in VS Code’s Chat panel. Choose **Start Server…**, select a tool-capable model, then click **Continue to Chat** to review the request. Use **Manage Models…** to set up a provider. For your own Anthropic key, choose **Add Anthropic API Key…**. On VS Code 1.102–1.103, choose your model in Chat’s picker.

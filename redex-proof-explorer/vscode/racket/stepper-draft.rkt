@@ -99,32 +99,46 @@
       [(list* 'require _) #t]
       [_ #f])))
 
-(define (propose src request)
+;; The relation or grammar a request names, and a matcher for its terms where
+;; one can be built without instantiating the program. Imported languages and
+;; expression-valued domains are checked by Redex on run.
+(define (target src request)
   (unless (hash? request) (error 'draft "Request must be a JSON object."))
-  (define langs (languages src))
-  (define initial (input-term request 'term))
   (define existing-name (hash-ref request 'relation #f))
   (define rel
     (and existing-name
          (or (findf (lambda (r) (equal? existing-name (hash-ref r 'name))) (identify-relations src))
              (error 'draft "Choose a named reduction relation from this file."))))
-  (when (and rel (or (hash-has-key? request 'before) (hash-has-key? request 'after)))
-    (error 'draft "Choose an existing relation or a concrete example."))
   (define lang-name (if rel (hash-ref rel 'language) (field request 'language)))
-  (define lang (findf (lambda (l) (equal? lang-name (symbol->string (language-name l)))) langs))
+  (define lang (findf (lambda (l) (equal? lang-name (symbol->string (language-name l)))) (languages src)))
   (unless (or rel lang) (error 'draft "Choose a language from this file."))
   (define nt-text (if rel (hash-ref rel 'nonterminal #f) (field request 'nonterminal)))
   (define nt (and nt-text (string->symbol nt-text)))
-  (define before (and (not rel) (input-term request 'before)))
-  (define after (and (not rel) (input-term request 'after)))
-
-  ;; A known simple domain can be checked without instantiating the program.
-  ;; Imported languages and expression-valued domains are checked by Redex on run.
   (unless rel
     (when (language-reason lang) (error 'draft "~a" (language-reason lang)))
     (unless (member nt (nonterminals lang)) (error 'draft "Choose a nonterminal of ~a." lang-name)))
-  (when (and lang nt (not (language-reason lang)) (member nt (nonterminals lang)))
-    (define accepts? (hash-ref (make-matchers lang) nt))
+  (define accepts?
+    (and lang nt (not (language-reason lang)) (member nt (nonterminals lang))
+         (hash-ref (make-matchers lang) nt)))
+  (values rel lang lang-name nt accepts?))
+
+;; One entered term, checked the way a proposal would check it.
+(define (check-term src request)
+  (define-values (rel lang lang-name nt accepts?) (target src request))
+  (define term (input-term request 'term))
+  (when (and accepts? (not (accepts? term)))
+    (error 'draft "This term does not match ~a in ~a." nt lang-name))
+  (hasheq 'ok #t))
+
+(define (propose src request)
+  (define-values (rel lang lang-name nt accepts?) (target src request))
+  (define existing-name (hash-ref request 'relation #f))
+  (define initial (input-term request 'term))
+  (when (and rel (or (hash-has-key? request 'before) (hash-has-key? request 'after)))
+    (error 'draft "Choose an existing relation or a concrete example."))
+  (define before (and (not rel) (input-term request 'before)))
+  (define after (and (not rel) (input-term request 'after)))
+  (when accepts?
     (define (check key t)
       (unless (accepts? t) (error 'draft "~a must match ~a in ~a." key nt lang-name)))
     (check 'term initial)
@@ -193,8 +207,9 @@
   (with-handlers ([exn:fail? (lambda (ex) (eprintf "~a\n" (exn-message ex)) (exit 1))])
     (match (vector->list (current-command-line-arguments))
       [(list "inspect" file) (write-json (inspect (load-source file)))]
+      [(list "check" file) (write-json (check-term (load-source file) (read-json)))]
       [(list "propose" file) (write-json (propose (load-source file) (read-json)))]
-      [_ (error 'draft "Expected inspect FILE or propose FILE with a JSON request on stdin.")])
+      [_ (error 'draft "Expected inspect FILE, or check FILE or propose FILE with a JSON request on stdin.")])
     (newline)))
 
 (module+ test
@@ -229,6 +244,11 @@
         (check-equal? (hash-ref (propose src (hasheq 'relation "r" 'term "(x y)")) 'mode) "relation")
         (check-equal? (file->string file) original)
         (check-exn #rx"match e" (lambda () (propose src (hasheq 'relation "r" 'term "4"))))
+        (check-equal? (check-term src (hasheq 'relation "r" 'term "(x y)")) (hasheq 'ok #t))
+        (check-equal? (check-term src (hasheq 'language "L" 'nonterminal "E" 'term "(hole x)")) (hasheq 'ok #t))
+        (check-exn #rx"does not match e in L" (lambda () (check-term src (hasheq 'language "L" 'nonterminal "e" 'term "4"))))
+        (check-exn #rx"term: " (lambda () (check-term src (hasheq 'relation "r" 'term "(x"))))
+        (check-exn #rx"nonterminal of L" (lambda () (check-term src (hasheq 'language "L" 'nonterminal "q" 'term "x"))))
         (for ([bad '("" "x y" "#reader abc payload" "#0=(a . #0#)")])
           (check-exn exn:fail? (lambda () (propose src (hash-set example 'term bad)))))
         (check-exn #rx"before" (lambda () (propose src (hash-remove example 'before))))

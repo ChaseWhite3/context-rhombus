@@ -178,7 +178,7 @@ function createExplorer(context, rootDir) {
       await Promise.all(inputVersions.values());
       if (controller.signal.aborted || !panel) return;
       const { stdout } = await execFile("racket", [fileAt("main.rkt"), "--json", termFile], {
-        cwd: rootDir, signal: controller.signal, timeout: 20000, maxBuffer: 8 * 1024 * 1024
+        cwd: rootDir, signal: controller.signal, timeout: 20000, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024
       });
       if (controller.signal.aborted || !panel) return;
       const result = JSON.parse(stdout);

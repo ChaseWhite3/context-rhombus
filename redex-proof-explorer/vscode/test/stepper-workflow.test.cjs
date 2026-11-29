@@ -29,7 +29,31 @@ async function fixture(t) {
     document.version++; document.isDirty = true; return true;
   }};
   const context = {extensionUri: uri(path.resolve(__dirname, "..")), subscriptions: []};
-  const vscode = {Uri: {file: uri}, ViewColumn: {One: 1, Beside: -2}, Range: class {},
+  // Scripted quick inputs: each takes the next queued answer, "<back>" presses
+  // Back, and a rejected term leaves the box open for the following answer.
+  const Back = {}, asked = [];
+  const quickInput = (queue, answer) => () => {
+    let accept, button, hide, change, hidden = false;
+    const input = {onDidAccept(fn) {accept = fn;}, onDidTriggerButton(fn) {button = fn;}, onDidHide(fn) {hide = fn;},
+      onDidChangeValue(fn) {change = fn;}, hide() {if (!hidden) {hidden = true; hide();}}, dispose() {},
+      async show() {
+        await null;
+        asked.push({step: input.step, totalSteps: input.totalSteps, prompt: input.prompt, placeholder: input.placeholder,
+          value: input.value, items: input.items?.map(item => item.label), back: input.buttons.includes(Back)});
+        while (!hidden) {
+          const next = queue.shift();
+          if (next === undefined) input.hide();
+          else if (next === "<back>") button(Back);
+          else {
+            answer(input, next, change);
+            await accept();
+            if (!hidden) asked.at(-1).rejected = input.validationMessage;
+          }
+        }
+      }};
+    return input;
+  };
+  const vscode = {Uri: {file: uri}, QuickInputButtons: {Back}, ViewColumn: {One: 1, Beside: -2}, Range: class {},
     workspace: {isTrusted: true, workspaceFolders: [folder], getWorkspaceFolder: () => folder, openTextDocument: async () => document,
       asRelativePath: () => "grammar.rkt"},
     commands: {registerCommand(id, callback) {handlers.set(id, callback);return {dispose(){}};},
@@ -37,7 +61,8 @@ async function fixture(t) {
     window: {activeTextEditor: editor, visibleTextEditors: [editor], showTextDocument: async () => editor,
       tabGroups: {all: [{viewColumn: 1}, {viewColumn: 2}], activeTabGroup: {viewColumn: 2}},
       showQuickPick: async items => {const label = choices.shift(); return items.find(item => item.label === label);},
-      showInputBox: async () => terms.shift(),
+      createQuickPick: quickInput(choices, (input, label) => {input.selectedItems = input.items.filter(item => item.label === label);}),
+      createInputBox: quickInput(terms, (input, text, change) => {input.value = text; change(text);}),
       showErrorMessage: async text => errors.push(text), showInformationMessage: async text => notices.push(text),
       showWarningMessage: async text => {notices.push(text);return undefined;},
       createWebviewPanel(_type, _title, column) {
@@ -52,15 +77,16 @@ async function fixture(t) {
   const cleared = [], bridge = {listPendingStepperDrafts: async () => [pending],
     readPendingStepperDraft: async (_context, _folder, id) => id === pending.id ? pending : undefined,
     clearPendingStepperDraft: async (_context, _folder, id) => cleared.push(id)};
-  const queries = [];
+  const queries = [], model = {relations: [], languages: [{name: "L", nonterminals: ["e"]}], existingCalls: []};
   const query = async (_engine, action, _file, args) => {
     queries.push({action, args});
-    return action === "inspect" ? {relations: [], languages: [{name: "L", nonterminals: ["e"]}], existingCalls: []} : planned;
+    if (action === "check" && args.term === "oops") throw new Error("draft: This term does not match e in L.");
+    return action === "inspect" ? model : planned;
   };
   const setups = [];
   registerStepperWorkflow(context, vscode, bridge, query, (...args) => setups.push(args));
   t.after(() => context.subscriptions.forEach(x => x.dispose()));
-  return {file, vscode, document, setups, actions, choices, terms, errors, panels, queries, notices, cleared, pending,
+  return {file, vscode, document, setups, model, asked, actions, choices, terms, errors, panels, queries, notices, cleared, pending,
     run: (command,...args) => handlers.get(command)(...args)};
 }
 
@@ -78,6 +104,30 @@ test("guided example previews before editing, and the run button targets the app
   assert.equal(await fs.readFile(f.file, "utf8"), source + planned.snippet);
   assert.deepEqual(f.actions, [["reflex.openStepperCall", f.document.uri,
     {line: originalEnd.line + planned.callLine, character: 2, version: 2}]]);
+  assert.deepEqual(f.errors, []);
+});
+
+test("guided steps are numbered, explain the grammar, keep a rejected term and go back", async t => {
+  const f = await fixture(t);
+  f.model.relations.push({name: "r", language: "L", nonterminal: "e"});
+  f.model.languages = [{name: "L", nonterminals: ["e", "v"], productions: {e: ["v", "(e e)"], v: ["a", "b"]},
+    alternatives: [{nonterminal: "e", example: "a"}, {nonterminal: "e", example: "(a a)"}]}];
+  f.choices.push("Guided draft", "L", "<back>", "r", "L", "e");
+  f.terms.push("<back>", "oops", "a", "a", "b");
+  await f.run("reflex.createStepper", f.document.uri);
+  assert.deepEqual(f.asked.map(q => [q.step, q.totalSteps, q.back]), [
+    [1, undefined, false], [2, 4, true], [1, 4, false], [2, 2, true], [1, 2, false], [2, 4, true], [3, 4, true], [4, 4, true]]);
+  assert.deepEqual(f.asked[0].items, ["r", "L"]);
+  assert.deepEqual(f.asked[1].items, ["e", "v"]);
+  assert.equal(f.asked[3].prompt, "Starting term for r · e ::= v | (e e)");
+  assert.equal(f.asked[3].placeholder, "For example (a a)");
+  assert.equal(f.asked[6].rejected, "This term does not match e in L.", "the rejected term stays in the box with its reason");
+  assert.match(f.asked[6].prompt, /^Before: .* e ::= v \| \(e e\)$/);
+  assert.equal(f.asked[7].value, "a", "After starts from the Before term");
+  assert.equal(f.asked[7].prompt, "After: what a becomes in one step");
+  assert.deepEqual(f.queries.filter(q => q.action === "check").map(q => q.args.term), ["oops", "a", "b"]);
+  assert.deepEqual(f.queries.at(-1), {action: "propose", args: {language: "L", nonterminal: "e", term: "a", before: "a", after: "b"}});
+  assert.equal(f.panels.length, 1);
   assert.deepEqual(f.errors, []);
 });
 

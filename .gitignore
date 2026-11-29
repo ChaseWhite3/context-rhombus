@@ -3,3 +3,6 @@ compiled/
 
 # Editor backup files
 *~
+
+# Packaged VS Code extensions: build them from redex-proof-explorer/vscode
+*.vsix

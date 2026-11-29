@@ -43,9 +43,10 @@ function describeForm() {
   examples.hidden = !item.examples.length;
 }
 
-// Start from a judgment the file already states, or from the contract's shape.
+// Start from a judgment the file already states, or from small terms of the
+// contract's grammar. The contract itself is a pattern, not a judgment.
 function starter(item) {
-  return item.examples[0] || item.contract || "(" + item.name + " )";
+  return item.examples[0] || item.starter || "(" + item.name + " )";
 }
 
 function showCatalog(message) {
@@ -70,7 +71,9 @@ function showCatalog(message) {
   output = undefined;
   render();
   judgment.value = starter(first);
-  notice(first.examples.length ? "" : "Enter a judgment and build its proof. Building runs the saved model.");
+  notice(first.examples.length ? "" : first.starter
+    ? "This starting judgment uses small terms from the grammar. Replace its inputs with your own terms, then build. Building runs the saved model."
+    : "Enter a judgment and build its proof. Building runs the saved model.");
   describeForm();
   if (message.autoBuild && first.supported !== false && first.examples.length) submit();
 }

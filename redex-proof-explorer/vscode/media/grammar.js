@@ -157,7 +157,7 @@ function refreshCorrespondence() {
 const legend = [
   ["x", "Variable", "variable", "Variable_(computer_science)"],
   ["t₁", "Metavariable", "metavariable", "Metavariable"],
-  ["if", "Constructor", "constructor", "Terminal_and_nonterminal_symbols"],
+  ["λ", "Constructor", "constructor", "Terminal_and_nonterminal_symbols"],
   ["7", "Literal", "literal", "Literal_(computer_programming)"],
   ["∈", "Membership", "judgment", "Element_(mathematics)", "#math-tree .kind-judgment, #production-rule .kind-judgment"],
   ["→", "Reduction", "judgment", "Rewriting", "#rule-reduction .kind-judgment"],

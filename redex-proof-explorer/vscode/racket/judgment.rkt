@@ -4,7 +4,7 @@
 ;; `list` only reads syntax. `derive` instantiates the saved module, then asks
 ;; Redex for derivations of a judgment that is read as data.
 (require "model-source.rkt"
-         (only-in "grammar.rkt" languages language-name language-reason describe math-term print-term)
+         (only-in "grammar.rkt" languages language-name language-reason describe math-term print-term pattern-example)
          (only-in "stepper-call.rkt" with-source-module)
          json racket/list racket/match racket/port racket/string redex/reduction-semantics)
 (provide judgment-forms describe-form read-judgment derive-judgment)
@@ -80,9 +80,30 @@
       (for-each walk xs)))
   (remove-duplicates (reverse found)))
 
-(define (describe-form f samples)
+;; With no judgment in the file to start from, fill each input position of
+;; the contract with a small term of its grammar. Outputs stay patterns.
+(define (starter f defs)
+  (define lang (findf (lambda (l) (eq? (language-name l) (form-language f))) defs))
+  (define contract
+    (and (form-contract f)
+         (with-handlers ([exn:fail? (lambda (e) #f)]) (read (open-input-string (form-contract f))))))
+  (define (unnamed p)
+    (cond [(list? p) (map unnamed p)]
+          [(and (symbol? p) (not (eq? p '_)) (regexp-match #rx"^([^_]+)_" (symbol->string p)))
+           => (lambda (m) (string->symbol (cadr m)))]
+          [else p]))
+  (and lang (not (language-reason lang)) (form-mode f) (list? contract)
+       (= (length contract) (add1 (length (form-mode f))))
+       (let ([parts (for/list ([p (in-list (cdr contract))] [mode (in-list (form-mode f))])
+                      (if (equal? mode "I") (pattern-example lang (unnamed p)) (print-term p)))])
+         (and (andmap values parts)
+              (string-join (cons (symbol->string (form-name f)) parts) " " #:before-first "(" #:after-last ")")))))
+
+(define (describe-form f samples [defs '()])
+  (define start (starter f defs))
   (define info
-    (hasheq 'name (symbol->string (form-name f)) 'language (symbol->string (form-language f))
+    (hasheq 'starter (or start 'null)
+            'name (symbol->string (form-name f)) 'language (symbol->string (form-language f))
             'range (form-range f) 'supported (not (form-reason f))
             'mode (or (form-mode f) 'null) 'contract (or (form-contract f) 'null)
             'rules (for/list ([r (in-list (form-rules f))])
@@ -93,7 +114,8 @@
 (define (catalog src)
   (define forms (judgment-forms src))
   (define samples (examples src (map form-name forms)))
-  (hasheq 'forms (for/list ([f (in-list forms)]) (describe-form f samples))))
+  (define defs (with-handlers ([exn:fail? (lambda (e) '())]) (languages src)))
+  (hasheq 'forms (for/list ([f (in-list forms)]) (describe-form f samples defs))))
 
 (define (read-judgment text)
   (define in (open-input-string text))
@@ -212,6 +234,8 @@
        (define types (second forms))
        (check-equal? (hash-ref types 'mode) '("I" "I" "O"))
        (check-equal? (hash-ref types 'contract) "(types Γ e t)")
+       ;; Inputs of the contract become small closed terms. The output stays a pattern.
+       (check-equal? (hash-ref types 'starter) "(types · 0 t)")
        (check-equal? (hash-ref types 'language) "STLC")
        (check-equal? (map (lambda (r) (hash-ref r 'name)) (hash-ref types 'rules)) '("var" "num" "add" "abs" "app"))
        (check-equal? (map (lambda (r) (hash-ref r 'name)) (hash-ref (first forms) 'rules)) (list 'null "next"))
