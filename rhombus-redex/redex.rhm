@@ -46,6 +46,7 @@ import:
       I
       O
       unquote
+      #{redex-define-language-info}
       #{rhombus-escape}
 
 export:
@@ -202,18 +203,109 @@ meta:
       for any (t in ts, i in 0 ..):
         i > 0 && is_keyword(t) && i
     if k
-    | [elem(conv_terms(ts.take(k), tmpl), g), & conv_terms(ts.drop(k), tmpl)]
-    | [elem(conv_terms(ts, tmpl), g)]
+    | [elem(structure(ts.take(k), tmpl, g), g), & conv_terms(ts.drop(k), tmpl)]
+    | [elem(structure(ts, tmpl, g), g)]
 
   fun per_group(groups :: List, tmpl :: Boolean) :: List:
     for values(acc :~ List = []) (g in groups):
       acc ++ conv_elems(g, tmpl)
 
+  // ---- operator precedence ----
+  //
+  // A language can declare infix operators with `~operators:`. Forms
+  // that name a language then read a group such as `a + b * c` by
+  // precedence, as `(a + (b * c))`, instead of as a flat sequence.
+
+  // ops: operator name -> [level, associativity]; a lower level binds tighter
+  // keywords: identifiers that begin a production, such as `if0` or `fun`
+  class LangInfo(ops :: Map, keywords :: Set, nts :: Set)
+
+  // The language whose notation is being converted, set by each form
+  def mutable current_info :: maybe(LangInfo) = #false
+
+  fun info_of(lang :: Syntax) :: maybe(LangInfo):
+    match rdx.#{language-info}(lang)
+    | PairList[PairList[PairList[name, level, assoc], ...], PairList[kw, ...], PairList[nt, ...]]:
+        LangInfo(Map{name: [level, assoc], ...}, Set{kw, ...}, Set{nt, ...})
+    | ~else: #false
+
+  fun use_language(lang :: maybe(Syntax)):
+    current_info := lang && info_of(lang!!)
+
+  fun token_name(t :: Syntax) :: maybe(String):
+    match t
+    | '$(o :: Operator)': to_string(Syntax.unwrap_op(o))
+    | '$(id :: Identifier)': to_string(id)
+    | ~else: #false
+
+  // `[level, associativity]` if `t` is one of the language's operators
+  fun declared_op(t :: Syntax) :: maybe(List):
+    let info = current_info
+    let name = info && token_name(t)
+    name && info!!.ops.get(name!!, #false)
+
+  fun is_keyword_head(ts :: List) :: Boolean:
+    let info = current_info
+    let name = info && token_name(ts[0])
+    let called = ts.length() > 1 && tag(ts[1]) == #'parens && touches(ts[0], ts[1])
+    (name && !called && (name!! in info!!.keywords)) || #false
+
+  // The items of a group, as for `conv_terms`, but with the language's
+  // infix operators grouped by precedence
+  fun structure(ts :: List, tmpl :: Boolean, where_stx :: Syntax) :: List:
+    let first_op:
+      for any (t :~ Syntax in ts):
+        declared_op(t) && t
+    cond
+    | !first_op: conv_terms(ts, tmpl)
+    // `(+ a b)`: an operator in front is S-expression style
+    | declared_op(ts[0]): conv_terms(ts, tmpl)
+    | is_keyword_head(ts):
+        syntax_meta.error("an operator directly inside a `" ++ token_name(ts[0])!!
+                            ++ "` form is ambiguous; put the operand in parentheses",
+                          first_op)
+    | ~else:
+        // operands and operators alternate
+        let (runs :~ List, ops :~ List, last :~ List):
+          for values(runs :~ List = [], ops :~ List = [], run :~ List = []) (t :~ Syntax in ts):
+            cond
+            | declared_op(t):
+                when run == []
+                | syntax_meta.error("expected a term before this operator", t)
+                values(runs.add(run), ops.add(t), [])
+            | ~else: values(runs, ops, run.add(t))
+        when last == []
+        | syntax_meta.error("expected a term after this operator", ops.last)
+        let operands:
+          for List (run :~ List in runs.add(last)):
+            one_of(run, tmpl, where_stx)
+        fun reduce(out :~ List, op :~ Syntax) :: List:
+          let n = out.length()
+          out.take(n - 2).add([out[n - 2], conv_term(op, tmpl), out[n - 1]])
+        fun level(op :~ Syntax) :: Int: declared_op(op)!![0]
+        let (out :~ List, pending :~ List):
+          for values(out :~ List = [operands[0]], pending :~ List = []) (op :~ Syntax in ops, i in 1 ..):
+            // finish operators that bind tighter, or as tight and to the left
+            let (out :~ List, pending :~ List):
+              recur settle(out :~ List = out, pending :~ List = pending):
+                cond
+                | pending == []: values(out, pending)
+                | level(pending.last) < level(op)
+                    || (level(pending.last) == level(op) && declared_op(op)!![1] == "left"):
+                    settle(reduce(out, pending.last), pending.drop_last(1))
+                | ~else: values(out, pending)
+            values(out.add(operands[i]), pending.add(op))
+        let done:
+          for values(out :~ List = out) (op :~ Syntax in pending.reverse()):
+            reduce(out, op)
+        // the outermost operator's list is the group
+        done[0]
+
   fun conv_term(t :: Syntax, tmpl :: Boolean):
     match tag(t)
     | #'parens:
         match groups_of(t)
-        | [g]: conv_terms(group_terms(g), tmpl)
+        | [g]: structure(group_terms(g), tmpl, t)
         | groups: per_group(groups, tmpl)
     | #'brackets:
         per_group(groups_of(t), tmpl)
@@ -271,7 +363,7 @@ meta:
   // A sequence of terms as one term: a lone item is itself, and several
   // items form a list
   fun one_of(ts :: List, tmpl :: Boolean, where_stx :: Syntax):
-    elem(conv_terms(ts, tmpl), where_stx)
+    elem(structure(ts, tmpl, where_stx), where_stx)
 
   fun conv_one(g :: Syntax, tmpl :: Boolean):
     one_of(group_terms(g), tmpl, g)
@@ -535,7 +627,8 @@ meta:
   // Expands a use of a judgment's name as a Rhombus expression. `tail` is
   // everything after the name.
   fun judgment_dispatch(form :: Syntax, matchers :: Syntax, mode_stx :: Syntax,
-                        self :: Syntax, tail :: Syntax) :: values(Syntax, Syntax):
+                        self :: Syntax, tail :: Syntax, lang :: Syntax) :: values(Syntax, Syntax):
+    use_language(lang)
     let modes:
       for List (m in group_terms(mode_stx)): Syntax.unwrap(m)
     match tail
@@ -583,7 +676,8 @@ meta:
   // is written `_` and stands for the value being matched; the other
   // inputs are terms; each output is a Rhombus binding pattern, matched
   // against the first solution.
-  fun judgment_bind(form :: Syntax, mode_stx :: Syntax, args :: Syntax) :: Syntax:
+  fun judgment_bind(form :: Syntax, mode_stx :: Syntax, args :: Syntax, lang :: Syntax) :: Syntax:
+    use_language(lang)
     let modes:
       for List (m in group_terms(mode_stx)): Syntax.unwrap(m)
     let groups :: List:
@@ -617,6 +711,41 @@ meta:
   fun language_annot(lang :: Syntax, nt :: Syntax) :: Syntax:
     'satisfying($(expr_meta.pack_s_exp(['#{redex-match?}', lang, conv_term(nt, #false)])))'
 
+  def builtin_patterns:
+    Set{"any", "number", "natural", "integer", "real", "string", "boolean", "variable",
+        "variable_not_otherwise_mentioned", "variable_except", "variable_prefix",
+        "hole", "in_hole", "hide_hole", "side_condition", "name", "cross", "_"}
+
+  // `~operators:` lines, tightest first:  `~left: op ...`, `~right: op ...`,
+  // or just `op ...` (left-associative)
+  fun operator_table(lines :: List) :: Map:
+    for values(table :~ Map = {}) (line :~ Syntax in lines, level in 0 ..):
+      let (assoc, tokens :~ List):
+        match line
+        | '~left: $t ...': values("left", [t, ...])
+        | '~right: $t ...': values("right", [t, ...])
+        | '$t ...': values("left", [t, ...])
+      for values(table :~ Map = table) (t :~ Syntax in tokens):
+        let name = token_name(t)
+        unless name
+        | syntax_meta.error("expected an operator", t)
+        table ++ { name!!: [level, assoc] }
+
+  // The identifier that begins a production such as `if0 e | e | e`, if
+  // it is neither a nonterminal nor used as a call like `pair(e, e)`
+  fun keyword_of(g :: Syntax, nts :: Set, ops :: Map) :: List:
+    let ts = group_terms(g)
+    match ts[0]
+    | '$(id :: Identifier)':
+        let name = to_string(id)
+        let prefix = (name.split("_") ++ [""])[0]
+        let called = ts.length() > 1 && tag(ts[1]) == #'parens && touches(ts[0], ts[1])
+        if ts.length() > 1 && !called && !(prefix in nts) && !(name in builtin_patterns)
+             && !(prefix in builtin_patterns) && !ops.has_key(name)
+        | [name]
+        | []
+    | ~else: []
+
   fun mode_id(m :: Syntax) :: Syntax:
     match m
     | 'I': 'I'
@@ -632,18 +761,53 @@ meta:
 defn.macro 'language $(name :: Identifier):
               $clause
               ...':
+  // First pass: what the notation needs before any production is read
   let mutable parent = #false
+  let mutable op_lines :~ List = []
+  let mutable own_nts :~ List = []
+  let mutable all_rhs :~ List = []
+  for (c in [clause, ...]):
+    match c
+    | '~extends: $(p :: Identifier)':
+        parent := p
+    | '~operators:
+         $line
+         ...':
+        op_lines := [line, ...]
+    | '~binding_forms:
+         $_
+         ...': #void
+    | '$(nt :: Identifier) ...:
+         $rhs
+         ...':
+        own_nts := own_nts ++ [to_string(nt), ...]
+        all_rhs := all_rhs ++ [rhs, ...]
+    | ~else:
+        syntax_meta.error("expected `nonterminal ...: pattern`, `~extends: lang`, `~operators:`, or `~binding_forms:`", c)
+  let base :: maybe(LangInfo) = parent && info_of(parent)
+  // an extension that declares no operators keeps its parent's
+  let ops :: Map:
+    cond
+    | op_lines != []: operator_table(op_lines)
+    | base: base!!.ops
+    | ~else: {}
+  let nts :: Set:
+    (for Set (n in own_nts): n) ++ (if base | base!!.nts | Set{})
+  let keywords :: Set:
+    for values(ks :~ Set = (if base | base!!.keywords | Set{})) (rhs :~ Syntax in all_rhs):
+      ks ++ (for Set (k in keyword_of(rhs, nts, ops)): k)
+  current_info := LangInfo(ops, keywords, nts)
+  // Second pass: the productions
   let mutable prods :~ List = []
   let mutable rows :~ List = []
   let mutable bindings :~ List = []
   for (c in [clause, ...]):
     match c
-    | '~extends: $(p :: Identifier)':
-        parent := p
     | '~binding_forms:
          $bf
          ...':
         bindings := ['~#{binding-forms}', & List.append(conv_elems(bf, #false), ...)]
+    | '$(_ :: Keyword): $_; ...': #void
     | '$(nt :: Identifier) ...:
          $rhs
          ...':
@@ -651,20 +815,35 @@ defn.macro 'language $(name :: Identifier):
                             & List.append(conv_elems(rhs, #false), ...)])
         let layouts = [production_layout(rhs), ...]
         rows := rows ++ [[nt, & layouts], ...]
-    | ~else:
-        syntax_meta.error("expected `nonterminal ...: pattern ...`, `~extends: lang`, or `~binding_forms:`", c)
   let head:
     if parent
     | ['#{define-extended-language}', name, parent]
     | ['#{define-language}', name]
-  // Besides the Redex language, record how its productions were written,
-  // for printing terms back in the same notation
   let definition = defn_meta.pack_s_exp([& head, & prods, & bindings])
+  // Compile-time information for the notation: operators, keywords, nonterminals
+  let op_entries:
+    for List ((op, [level, assoc]) in ops):
+      [op, level, assoc]
+  let info:
+    defn_meta.pack_s_exp(['#{redex-define-language-info}', name,
+                          [(for List (e :~ List in op_entries):
+                              [Syntax.make(e[0]), Syntax.make(e[1]), Syntax.make(e[2])]),
+                           (for List (k in keywords): Syntax.make(k)),
+                           (for List (n in nts): Syntax.make(n))]])
+  // Run-time information: how each production was written, and the
+  // operators, for printing terms back in the same notation
+  let own_ops:
+    if op_lines == []
+    | []
+    | for List (e :~ List in op_entries):
+        [Syntax.make_id(e[0]), Syntax.make(e[1]), Syntax.make_id(e[2])]
   let surface:
-    expr_meta.pack_s_exp(['#{redex-surface-language}', name, (if parent | [parent] | []), & rows])
+    expr_meta.pack_s_exp(['#{redex-surface-language}', name, (if parent | [parent] | []),
+                          own_ops, & rows])
   // In the annotation space, `name.nt` is "a term that matches `nt`"
   '«
      $definition
+     $info
      def surface_info = $surface
      annot.macro '$name . $('$')(nt :: Identifier)':
        language_annot('$name', nt)
@@ -682,6 +861,7 @@ defn.macro 'language $(name :: Identifier):
 defn.macro 'reduction $(name :: Identifier)($(lang :: Identifier)):
               $clause
               ...':
+  use_language(lang)
   let mutable base = #false
   let mutable opts :~ List = []
   let mutable rules :~ List = []
@@ -714,6 +894,7 @@ defn.macro 'reduction $(name :: Identifier)($(lang :: Identifier)):
 defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
               $clause
               ...':
+  use_language(lang)
   let mutable contract :~ List = []
   let mutable cases :~ List = []
   for (c in [clause, ...]):
@@ -742,6 +923,7 @@ defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
 defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
               $clause
               ...':
+  use_language(lang)
   let form = in_space(name)
   let mutable mode = #false
   let mutable contract = '#false'
@@ -785,17 +967,24 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
                                                 & matchers])))
      expr.macro '$name $('$')tail $('...')':
        ~all_stx: stx
-       judgment_dispatch('$form', 'rule_matchers', '$mode', stx, '$('$')tail $('...')')
+       judgment_dispatch('$form', 'rule_matchers', '$mode', stx, '$('$')tail $('...')', '$lang')
      bind.macro '$name $('$')args $('$')tail $('...')':
-       values(judgment_bind('$form', '$mode', args), '$('$')tail $('...')')
+       values(judgment_bind('$form', '$mode', args, '$lang'), '$('$')tail $('...')')
    »'
 
 // term(template): builds an S-expression term; `$expr` escapes to Rhombus
-expr.macro 'term($(g :: Group))':
-  '$(expr_meta.pack_s_exp(['#{redex-term}', conv_one(g, #true)]))'
+// term(Lang, template): the same, reading infix operators by `Lang`'s precedence
+expr.macro
+| 'term($(lang :: Identifier), $(g :: Group))':
+    use_language(lang)
+    '$(expr_meta.pack_s_exp(['#{redex-term}', conv_one(g, #true)]))'
+| 'term($(g :: Group))':
+    use_language(#false)
+    '$(expr_meta.pack_s_exp(['#{redex-term}', conv_one(g, #true)]))'
 
 // redex_match(Lang, pattern, expr): does the value of `expr` match?
 expr.macro 'redex_match($(lang :: Identifier), $(pat :: Group), $(e :: Group))':
+  use_language(lang)
   '$(expr_meta.pack_s_exp(['#{redex-match?}', lang, conv_one(pat, #false),
                            esc(e)]))'
 
@@ -803,37 +992,45 @@ expr.macro 'redex_match($(lang :: Identifier), $(pat :: Group), $(e :: Group))':
 // judgment_holds((name term ...), template): list of instantiated templates
 expr.macro
 | 'judgment_holds($(j :: Group))':
+    use_language(#false)
     '$(expr_meta.pack_s_exp(['#{judgment-holds}', conv_one(j, #true)]))'
 | 'judgment_holds($(j :: Group), $(tmpl :: Group))':
+    use_language(#false)
     'PairList.to_list($(expr_meta.pack_s_exp(['#{judgment-holds}', conv_one(j, #true),
                                               conv_one(tmpl, #true)])))'
 
 // test_reduces(rel, from, to): `from` reduces in zero or more steps to exactly `to`
 expr.macro 'test_reduces($(rel :: Group), $(from :: Group), $(to :: Group))':
+  use_language(#false)
   '$(expr_meta.pack_s_exp(['#{test-->>}', esc(rel),
                            ['#{redex-term}', conv_one(from, #true)],
                            ['#{redex-term}', conv_one(to, #true)]]))'
 
 // test_step(rel, from, to, ...): `from` reduces in one step to exactly the `to`s
 expr.macro 'test_step($(rel :: Group), $(from :: Group), $(to :: Group), ...)':
+  use_language(#false)
   '$(expr_meta.pack_s_exp(['#{test-->}', esc(rel),
                            ['#{redex-term}', conv_one(from, #true)],
                            ['#{redex-term}', conv_one(to, #true)], ...]))'
 
 // test_equal(expr, expr): both sides are Rhombus expressions
 expr.macro 'test_equal($(a :: Group), $(b :: Group))':
+  use_language(#false)
   '$(expr_meta.pack_s_exp(['#{test-equal}', esc(a), esc(b)]))'
 
 // test_judgment((name term ...))
 expr.macro 'test_judgment($(j :: Group))':
+  use_language(#false)
   '$(expr_meta.pack_s_exp(['#{test-judgment-holds}', conv_one(j, #true)]))'
 
 // surface_string(Lang, expr): the term as it would be written in `Lang`,
 // using the notation of the production that matches it
 expr.macro 'surface_string($(lang :: Identifier), $(e :: Group))':
+  use_language(lang)
   '(render_term($(expr_meta.pack_s_exp(['#{redex-language-value}', lang])), $e))'
 
 expr.macro 'print_surface($(lang :: Identifier), $(e :: Group))':
+  use_language(lang)
   '(println(render_term($(expr_meta.pack_s_exp(['#{redex-language-value}', lang])), $e)))'
 
 fun render_term(lang, t) :: String:
@@ -845,10 +1042,12 @@ fun render_term(lang, t) :: String:
 // Returns a term for which `expr` is false, or #false if none was found.
 expr.macro
 | 'find_counterexample($(lang :: Identifier), $(pat :: Group), $(prop :: Group))':
+    use_language(lang)
     let check:
       expr_meta.pack_s_exp(['#{redex-check/quiet}', lang, conv_one(pat, #false), esc(prop)])
     '(counterexample($check))'
 | 'find_counterexample($(lang :: Identifier), $(pat :: Group), $(prop :: Group), ~attempts: $(n :: Group))':
+    use_language(lang)
     let check:
       expr_meta.pack_s_exp(['#{redex-check/quiet}', lang, conv_one(pat, #false), esc(prop), esc(n)])
     '(counterexample($check))'
@@ -860,6 +1059,7 @@ fun counterexample(result):
 
 // generate_term(Lang, pattern, size): a random term matching `pattern`
 expr.macro 'generate_term($(lang :: Identifier), $(pat :: Group), $(size :: Group))':
+  use_language(lang)
   '$(expr_meta.pack_s_exp(['#{generate-term}', lang, conv_one(pat, #false), esc(size)]))'
 
 fun has_solution(results) :: Boolean:

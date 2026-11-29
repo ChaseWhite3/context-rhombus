@@ -41,6 +41,10 @@ language Lam:
   Γ: [x: t, ...]
   ~binding_forms:
     fun (x): e ~refers_to x
+  // infix operators, tightest first
+  ~operators:
+    ~left: +
+    ~right: ->
 
 metafunction add(Lam):
   ~contract: n n -> n

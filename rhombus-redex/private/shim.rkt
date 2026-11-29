@@ -17,7 +17,9 @@
          unquote
          rhombus-escape
          (for-syntax racket-ellipsis
-                     in-judgment-space)
+                     in-judgment-space
+                     language-info)
+         redex-define-language-info
          redex-rule-matcher
          matcher-name
          matcher-applies?
@@ -86,13 +88,34 @@
     (register-judgment-surface! (quote name) lang (quote contract))
     ms))
 
-;; (redex-surface-language lang (parent) (nonterminal layout ...) ...)
+;; (redex-surface-language lang (parent) (operator ...) (nonterminal layout ...) ...)
 ;; or with `()` when there is no parent;
 ;; records how the language's productions were written; see "surface.rkt".
+;; operator = (name level associativity)
 (define-syntax redex-surface-language
   (syntax-rules ()
-    [(_ lang () row ...) (register-language! lang #f (quote (row ...)))]
-    [(_ lang (parent) row ...) (register-language! lang parent (quote (row ...)))]))
+    [(_ lang () ops row ...)
+     (register-language! lang #f (quote ops) (quote (row ...)))]
+    [(_ lang (parent) ops row ...)
+     (register-language! lang parent (quote ops) (quote (row ...)))]))
+
+;; What the term notation needs to know about a language at compile time:
+;; its infix operators and their precedence, the identifiers that begin a
+;; keyword-headed production, and its nonterminals. Like a judgment form,
+;; this is bound to the language's name in a binding space of its own, so
+;; it travels with the name through `export` and `import`.
+;;   info = ((operator ...) (keyword ...) (nonterminal ...)), all strings
+(begin-for-syntax
+  (define language-introducer
+    (make-interned-syntax-introducer 'rhombus-redex/language))
+  ;; -> info, or #f if `id` is not a language defined by this front end
+  (define (language-info id)
+    (syntax-local-value (language-introducer id 'add) (lambda () #f))))
+
+(define-syntax (redex-define-language-info stx)
+  (syntax-case stx ()
+    [(_ name info)
+     #`(define-syntax #,(language-introducer #'name 'add) (quote info))]))
 
 ;; `redex-check` that reports a counterexample by returning it, not printing
 (define-syntax redex-check/quiet

@@ -1,0 +1,89 @@
+#lang rhombus/static
+
+// De Bruijn indices, read off a stack of binders.
+//
+// Converting a named lambda term walks under one binder at a time and
+// pushes each binder's name on a stack. A variable's index is its
+// position in that stack, counting from the top:
+//
+//   0 - the nearest enclosing binder (top of the stack)
+//   1 - one binder back
+//   2 - two binders back
+//
+// So the index is relative to where the variable occurs, not a fixed
+// position in the term.
+
+import:
+  "../redex.rhm" open
+
+export:
+  DB
+  debruijn
+  position
+
+language DB:
+  // named terms
+  e: x
+     λ x: e
+     e(e)
+  // de Bruijn terms: a binder has no name, a variable is an index
+  d: n
+     λ: d
+     d(d)
+  n: natural
+  x: variable_not_otherwise_mentioned
+  // the binders in scope, innermost first
+  s: [x, ...]
+
+// How far down the stack the nearest binder named `x` is
+metafunction position(DB):
+  ~contract: s x -> n
+  position([x, _, ...], x) = 0
+  position([_, x_2, ...], x) = $(1 + term(position([x_2, ...], x)))
+
+judgment debruijn(DB):
+  ~mode: I I O
+  ~contract: s e d
+  rule var:
+    ~where n: position(s, x)
+    ----------------------------
+    debruijn(s, x, n)
+  rule lam:
+    // going under a binder pushes its name
+    debruijn([x, x_s, ...], e, d)
+    ----------------------------------------
+    debruijn([x_s, ...], (λ x: e), (λ: d))
+  rule app:
+    debruijn(s, e_1, d_1)
+    debruijn(s, e_2, d_2)
+    ----------------------------------------
+    debruijn(s, e_1(e_2), d_1(d_2))
+
+// The stack with each binder's index, as seen from inside it
+fun show_stack(stack) :: String:
+  let PairList[name, ...] = stack
+  String.join(for List (n in [name, ...], i in 0 ..): to_string(i) ++ " = " ++ to_string(n),
+              ",  ")
+
+module main:
+  fun convert(named):
+    match named
+    | debruijn([], _, d): surface_string(DB, d)
+
+  println("named            de Bruijn")
+  for (t in [term(λ x: λ y: λ z: z),
+             term(λ x: λ y: λ z: y),
+             term(λ x: λ y: λ z: x)]):
+    println(surface_string(DB, t) ++ "   " ++ convert(t))
+
+  println("")
+  println("the binder stack under λ x: λ y: λ z:  (top first)")
+  println("  " ++ show_stack(term([z, y, x])))
+
+  println("")
+  println("how λ x: λ y: λ z: y gets its index:")
+  debruijn.explain([], λ x: λ y: λ z: y)
+
+  println("")
+  println("the same name at different depths gets different indices:")
+  debruijn.explain([], λ x: x(λ y: x(y)))

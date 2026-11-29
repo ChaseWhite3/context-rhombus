@@ -192,7 +192,7 @@ test_equal(for List (a in zeros.attempts): [term_string(a.call), a.holds(), a.ru
 // are round trips.
 test_equal(surface_string(Lam, term(fun (x): x + 1)), "fun (x): x + 1")
 test_equal(surface_string(Lam, term(f(1)(2))), "f(1)(2)")
-test_equal(surface_string(Lam, term((1 + 2) + 3)), "(1 + 2) + 3")
+test_equal(surface_string(Lam, term((1 + 2) + 3)), "1 + 2 + 3")
 test_equal(surface_string(Lam, term(1 + (2 + 3))), "1 + (2 + 3)")
 test_equal(surface_string(Lam, term((fun (x): x) + 1)), "(fun (x): x) + 1")
 test_equal(surface_string(Lam, term(fun (x): fun (y): x + y)), "fun (x): fun (y): x + y")
@@ -288,5 +288,79 @@ test_equal(find_counterexample(Lam, n, term(n) is_a Number), #false)
 test_equal(find_counterexample(Lam, e, redex_match(Lam, e, term(e)), ~attempts: 50), #false)
 test_equal(find_counterexample(Lam, n_1 + n_2, #false) is_a Lam.e, #true)
 test_equal(generate_term(Lam, t, 3) is_a Lam.t, #true)
+
+// ---- operator precedence ----
+
+language Arith:
+  e: n
+     e + e
+     e - e
+     e * e
+     e ^ e
+     neg(e)
+     if0 e | e | e
+  n: number
+  // tightest first; left-associative unless marked
+  ~operators:
+    ~right: ^
+    *
+    + -
+
+// forms that name the language read operators by precedence
+test_equal(term(Arith, 1 + 2 * 3), term((1 + (2 * 3))))
+test_equal(term(Arith, 1 * 2 + 3), term(((1 * 2) + 3)))
+test_equal(term(Arith, 1 - 2 - 3), term(((1 - 2) - 3)))
+test_equal(term(Arith, 1 - 2 + 3), term(((1 - 2) + 3)))
+test_equal(term(Arith, 2 ^ 3 ^ 4), term((2 ^ (3 ^ 4))))
+test_equal(term(Arith, (1 + 2) * 3), term(((1 + 2) * 3)))
+test_equal(term(Arith, 1 + neg(2 + 3 * 4)), term((1 + (neg (2 + (3 * 4))))))
+// blocks and alternatives are groups of their own
+test_equal(term(Arith, 1 + if0 2 | 3 * 4 + 5 | 6), term((1 + (if0 2 ((3 * 4) + 5) 6))))
+// an operator in front is still S-expression style
+test_equal(term(Arith, (+ 1 2)), term((+ 1 2)))
+// `term` without a language stays flat
+test_equal(term(1 + 2 * 3), term((1 + 2 * 3)))
+
+test_equal(redex_match(Arith, e, term(Arith, 1 + 2 * 3 - 4)), #true)
+test_equal(redex_match(Arith, n_1 + n_2 * n_3, term(Arith, 1 + 2 * 3)), #true)
+test_equal(redex_match(Arith, n_1 + n_2 * n_3, term(Arith, (1 + 2) * 3)), #false)
+
+reduction arith(Arith):
+  n_1 + n_2 * n_3 --> $(term(n_1) + term(n_2) * term(n_3))
+  (n_1 + n_2) * n_3 --> $((term(n_1) + term(n_2)) * term(n_3))
+
+test_equal(step(arith, term(Arith, 1 + 2 * 3)), [7])
+test_equal(step(arith, term(Arith, (1 + 2) * 3)), [9])
+
+// printing uses the same table, adding parentheses only where the term
+// would otherwise read back differently
+fun round_trip(t): surface_string(Arith, t)
+test_equal(round_trip(term(Arith, 1 + 2 * 3)), "1 + 2 * 3")
+test_equal(round_trip(term(Arith, (1 + 2) * 3)), "(1 + 2) * 3")
+test_equal(round_trip(term(Arith, 1 - 2 - 3)), "1 - 2 - 3")
+test_equal(round_trip(term(Arith, 1 - (2 - 3))), "1 - (2 - 3)")
+test_equal(round_trip(term(Arith, 2 ^ 3 ^ 4)), "2 ^ 3 ^ 4")
+test_equal(round_trip(term(Arith, (2 ^ 3) ^ 4)), "(2 ^ 3) ^ 4")
+test_equal(round_trip(term(Arith, (1 + 2) * neg(3 + 4 * 5))), "(1 + 2) * neg(3 + 4 * 5)")
+test_equal(round_trip(term(Arith, 1 + (if0 2 | 3 * 4 + 5 | 6))), "1 + (if0 2 | 3 * 4 + 5 | 6)")
+
+// an extension keeps its parent's operators unless it declares its own
+language Arith2:
+  ~extends: Arith
+  e: ....
+     e % e
+
+test_equal(term(Arith2, 1 + 2 * 3), term((1 + (2 * 3))))
+// an undeclared operator is an ordinary item, so `2 % 3` is one operand
+test_equal(term(Arith2, 1 + 2 % 3), term((1 + (2 % 3))))
+
+// the table travels with an imported language, and judgments use it:
+// `->` is right-associative in Lam, and `+` is left-associative
+test_equal(term(Lam, num -> num -> num), term((num -> (num -> num))))
+test_equal(types([], 1 + 2 + 3), #true)
+test_equal(types.solve([f: num -> num -> num], f(1)(2 + 3)), [#'num])
+test_equal(surface_string(Lam, term(Lam, (num -> num) -> num -> num)), "(num -> num) -> num -> num")
+test_equal(types.trace([], 1 + 2 + 3).stack_string().split("\n")[1],
+           "  types([], 1 + 2, _)    holds  num")
 
 test_results()

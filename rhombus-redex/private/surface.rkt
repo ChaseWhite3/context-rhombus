@@ -42,6 +42,7 @@
               nts      ; (listof symbol), all nonterminals including inherited
               order    ; (listof symbol), nonterminals with layouts, in order
               layouts  ; hasheq: nonterminal -> (listof layout)
+              ops      ; hasheq: operator -> (cons level associativity)
               compiled)) ; hasheq: nonterminal -> compiled pattern (cache)
 
 (define languages (make-weak-hasheq))
@@ -49,9 +50,18 @@
 (define (extension-marker? layout)
   (and (pair? layout) (eq? (car layout) 'A) (eq? (cadr layout) '....)))
 
+;; ops  : (listof (list operator level associativity)); a lower level
+;;        binds tighter. An extension with none inherits its parent's.
 ;; rows : (listof (cons nonterminal (listof layout)))
-(define (register-language! lang parent rows)
+(define (register-language! lang parent op-list rows)
   (define base (and parent (hash-ref languages parent #f)))
+  (define ops
+    (cond
+      [(pair? op-list)
+       (for/hasheq ([o (in-list op-list)])
+         (values (car o) (cons (cadr o) (caddr o))))]
+      [base (info-ops base)]
+      [else (hasheq)]))
   (define layouts (make-hasheq))
   (define order (if base (info-order base) '()))
   (when base
@@ -68,13 +78,13 @@
     (unless (memq nt order)
       (set! order (append order (list nt)))))
   (hash-set! languages lang
-             (info lang (language-nts lang) order layouts (make-hasheq)))
+             (info lang (language-nts lang) order layouts ops (make-hasheq)))
   lang)
 
 (define (info-of lang)
   (or (hash-ref languages lang #f)
       ;; a language defined in Racket: no layouts, so terms print as S-expressions
-      (info lang (language-nts lang) '() (make-hasheq) (make-hasheq))))
+      (info lang (language-nts lang) '() (make-hasheq) (hasheq) (make-hasheq))))
 
 (define (in-nonterminal? i nt t)
   (define compiled
@@ -120,7 +130,8 @@
 
 ;; ---- rendering ----
 ;;
-;; A rendering is (cons string kind), where kind is `atom` or a layout kind.
+;; A rendering is (cons string kind), where kind is `atom`, a layout kind,
+;; or `(infix . operator)` for a use of one of the language's operators.
 
 ;; The layouts to try for a term expected to be a `nt` (#f: anything).
 ;; A production that is just another nonterminal contributes that
@@ -160,15 +171,54 @@
          (cons (string-append
                 "("
                 (string-join (for/list ([e (in-list t)])
-                               (wrap (render-as i #f e) 'item #f))
+                               (wrap i (render-as i #f e) 'item #f))
                              " ")
                 ")")
                'closed))]))
 
 (define (match-node i node t)
   (and (list? t)
-       (let ([s (walk i (cddr node) t #f)])
-         (and s (cons s (cadr node))))))
+       (cond
+         [(infix-operator i node)
+          => (lambda (op) (render-infix i node op t))]
+         [else
+          (let ([s (walk i (cddr node) t #f)])
+            (and s (cons s (cadr node))))])))
+
+;; The operator of a production written `left op right`, if `op` has a
+;; declared precedence
+(define (infix-operator i node)
+  (define parts (cddr node))
+  (and (eq? (cadr node) 'bare)
+       (= (length parts) 3)
+       (andmap (lambda (p) (eq? (car p) 'I)) parts)
+       (let ([middle (cadddr (cadr parts))])
+         (and (eq? (car middle) 'A)
+              (symbol? (cadr middle))
+              (hash-ref (info-ops i) (cadr middle) #f)
+              (cadr middle)))))
+
+(define (render-infix i node op t)
+  (define parts (cddr node))
+  (and (= (length t) 3)
+       (eq? (cadr t) op)
+       (let ([l (render-item i (cadddr (car parts)) (car t) (cons 'left op) #f)]
+             [r (render-item i (cadddr (caddr parts)) (caddr t) (cons 'right op) #f)])
+         (and l r
+              (cons (string-append l " " (atom op) " " r)
+                    (cons 'infix op))))))
+
+;; Does an `inner` operator need parentheses as the `side` operand of `outer`?
+(define (infix-needs-parens? i inner outer side)
+  (define in (hash-ref (info-ops i) inner))
+  (define out (hash-ref (info-ops i) outer))
+  (cond
+    [(< (car in) (car out)) #f]   ; binds tighter
+    [(> (car in) (car out)) #t]
+    [else (not (eq? (cdr in) side))]))
+
+(define (open? kind)
+  (or (pair? kind) (memq kind '(bare blocky))))
 
 ;; Only closing punctuation remains, so nothing can follow on the line
 (define (last-part? parts)
@@ -217,7 +267,7 @@
       [(A) (render-leaf i (cadr layout) t)]
       [(L) (match-node i layout t)]
       [else #f]))
-  (and r (wrap r context last?)))
+  (and r (wrap i r context last?)))
 
 (define (render-leaf i d t)
   (cond
@@ -235,15 +285,22 @@
     [else
      (and (equal? d t) (cons (atom t) 'atom))]))
 
-(define (wrap r context last?)
+(define (wrap i r context last?)
   (define s (car r))
   (define kind (cdr r))
   (define parens?
-    (case context
-      [(item) (memq kind '(bare blocky))]
-      [(tail) (and (eq? kind 'blocky) (not last?))]
-      [(alt) (eq? kind 'blocky)]
-      [else #f]))
+    (cond
+      ;; an operand of an infix operator
+      [(pair? context)
+       (cond
+         [(pair? kind) (infix-needs-parens? i (cdr kind) (cdr context) (car context))]
+         [else (open? kind)])]
+      [else
+       (case context
+         [(item) (open? kind)]
+         [(tail) (and (eq? kind 'blocky) (not last?))]
+         [(alt) (eq? kind 'blocky)]
+         [else #f])]))
   (if parens? (string-append "(" s ")") s))
 
 (define (render-term lang t)
@@ -273,7 +330,7 @@
 (define (render-position i contract n t)
   (if (eq? t '_)
       "_"
-      (wrap (render-as i (position-nt i contract n) t) 'elem #f)))
+      (wrap i (render-as i (position-nt i contract n) t) 'elem #f)))
 
 ;; A use of a judgment, `(j term ...)`, as `j(term, ...)`. Anything else
 ;; prints as an S-expression.
@@ -315,5 +372,18 @@
      [j
       (define i (info-of (car j)))
       (define p (prefix-of (string->symbol name)))
-      (car (render-as i (and (memq p (info-nts i)) p) value))]
+      (define nt (and (memq p (info-nts i)) p))
+      (cond
+        ;; a variable under `...` stands for a sequence of terms
+        [(and nt
+              (list? value)
+              (not (in-nonterminal? i nt value))
+              (andmap (lambda (v) (in-nonterminal? i nt v)) value))
+         (string-append
+          "["
+          (string-join (for/list ([v (in-list value)])
+                         (wrap i (render-as i nt v) 'elem #f))
+                       ", ")
+          "]")]
+        [else (car (render-as i nt value))])]
      [else (atom value)])))

@@ -200,9 +200,10 @@ Three things to know:
   `f (x)` is the two items `f` and `(x)`. That is what lets `fun (x): e` and
   Racket-style `(λ (x) e)` keep their meaning. Rhombus itself does not make
   this distinction.
-- **There is no operator precedence.** A group is a flat sequence, so
-  `1 + 2 + 3` is the five-element list `(1 + 2 + 3)`. Write `(1 + 2) + 3`,
-  just as you would nest S-expressions.
+- **A group is a flat sequence unless the language declares operators.**
+  By default `1 + 2 + 3` is the five-element list `(1 + 2 + 3)`, and you
+  write `(1 + 2) + 3` as you would nest S-expressions. See "Operator
+  precedence" below to have `1 + 2 * 3` read the usual way.
 - **A block or `|` runs to the end of the line.** In a rule, write
   `(fun (x): e)(v) --> ...` or `E[if0 0 | e_1 | e_2] --> ...`, not
   `fun (x): e --> ...`.
@@ -215,6 +216,51 @@ freely and metafunction calls work either way: `subst(e, x, v)` and
 
 Inside a `$` escape, `term(x)` reads a pattern variable. An escape takes one
 shrubbery term, so write `$(f(x))`, not `$f(x)`.
+
+## Operator precedence
+
+A language can declare its infix operators, tightest-binding first. Each
+line is one precedence level, left-associative unless marked `~right`:
+
+```
+language Arith:
+  e: n
+     e + e
+     e - e
+     e * e
+     e ^ e
+     if0 e | e | e
+  n: number
+  ~operators:
+    ~right: ^
+    *
+    + -
+
+term(Arith, 1 + 2 * 3)    // (1 + (2 * 3))
+term(Arith, 1 - 2 - 3)    // ((1 - 2) - 3)
+term(Arith, 2 ^ 3 ^ 4)    // (2 ^ (3 ^ 4))
+```
+
+Every form that names the language reads terms and patterns this way:
+`reduction`, `metafunction`, `judgment` (including queries such as
+`types([], 1 + 2 + 3)`), `redex_match`, and `term(Lang, ...)`. The table is
+bound to the language's name in its own binding space, so it follows the
+language through `export` and `import`, and an extension keeps its parent's
+operators unless it declares its own. Printing uses the same table and adds
+parentheses only where needed: `(1 + 2) * 3` keeps them, `1 + 2 * 3` has none.
+
+The rules:
+
+- Only declared operators are grouped. Any other operator is an ordinary
+  item, so with `%` undeclared, `1 + 2 % 3` is `(1 + (2 % 3))`.
+- An operator at the front of a group, as in `(+ 1 2)`, leaves the group
+  flat, so S-expression style still works.
+- A production that starts with a keyword, such as `if0 e | e | e`, makes
+  `if0` a keyword. An operator directly after a keyword is an error rather
+  than a guess: write `if0 (a + b) | c | d`. Blocks and alternatives are
+  groups of their own, so `fun (x): x + 1` and `if0 a | b + c | d` are fine.
+- Forms that do not name a language stay flat: plain `term(...)`,
+  `test_step`, `test_reduces`, and `judgment_holds`.
 
 ## Printing terms back
 
@@ -247,6 +293,9 @@ language Name:
   nt ...: pattern                     // one alternative per line
   ~binding_forms:
     pattern-with-~refers_to ...
+  ~operators:                         // optional; tightest first
+    ~right: op ...
+    op ...                            // left-associative
 
 reduction name(Lang):
   ~domain: pattern
@@ -286,6 +335,7 @@ Expressions and functions:
 | Form | Meaning |
 | --- | --- |
 | `term(template)` | build a term |
+| `term(Lang, template)` | build a term, reading infix operators by `Lang`'s precedence |
 | `redex_match(Lang, pattern, expr)` | does the value match? (`redex-match?`) |
 | `j(term, ...)`, `j.holds(term, ...)` | does the judgment hold? All positions, or inputs only |
 | `j.solve(input, ...)` | list of outputs (a list of lists if several outputs) |
@@ -327,8 +377,12 @@ Expressions and functions:
 
 ## Limitations
 
-- The Rhombus-style notation is sugar for lists, not a parser for your
-  grammar: no operator precedence or associativity.
+- Precedence covers binary infix operators only: no prefix or postfix
+  operators, and a `term` or test form inside a `$` escape does not inherit
+  the enclosing form's language (use `term(Lang, ...)`).
+- A flat list such as `(1 + 2 * 3)`, built without a language, prints as
+  written and would read back grouped in a language that declares `+`
+  and `*`.
 - Printed terms use one space between items and print on one line, so
   spacing is not preserved (`e.first` prints as `e . first`) and long terms
   are not wrapped.
