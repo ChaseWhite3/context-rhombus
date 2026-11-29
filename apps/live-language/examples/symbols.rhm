@@ -1,0 +1,28 @@
+#lang rhombus
+import:
+  rhombus/meta open
+
+// Select add below to follow its variable binding.
+def add = 99
+add
+
+// Select #'add to inspect a symbol literal instead.
+#'add
+def description = [#'add, 7, 10]
+
+// Here the literal is part of a binding pattern.
+fun run(tree):
+  match tree
+  | [#'add, left, right]:
+      left + right
+
+run(description)
+
+// Here the literal form is inside quoted syntax.
+expr.macro 'MakeAdd($left, $right)':
+  '[#'add, $left, $right]'
+
+MakeAdd(7, 10)
+
+// The same prefix can also introduce a keyword literal.
+#'~mode

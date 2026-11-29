@@ -1,0 +1,16 @@
+#lang rhombus
+
+import:
+  "../../../tutorials/2-reduction-languages/events/event-space.rhm" open
+  "../../../tutorials/2-reduction-languages/events/redex-events.rkt" as model
+
+def alarm_1 = model.alarm_1
+def alarm_2 = model.alarm_2
+def simulator_1 = model.simulator_1
+def simulator_2 = model.simulator_2
+
+// Review: should this alarm be the object of the silencing event?
+def first = event silence[Subj: alarm_1, on: simulator_1]
+def second = event inspect[Acc: alarm_2, on: simulator_1]
+
+export: first second

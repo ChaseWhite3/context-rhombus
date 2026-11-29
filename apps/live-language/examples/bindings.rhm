@@ -1,0 +1,21 @@
+#lang rhombus
+import:
+  rhombus/meta open
+
+// The same spelling can refer to different bindings.
+def reading = 100
+
+fun acceptable(reading, limit):
+  reading < limit
+
+acceptable(7, 10)
+reading
+
+// A macro receives syntax; its expansion is evaluated later.
+expr.macro 'twice($value)':
+  'block:
+     def result = $value
+     result + result'
+
+def result = 21
+twice(result)

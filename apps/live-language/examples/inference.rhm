@@ -1,0 +1,9 @@
+#lang rhombus
+import: rhombus/meta open
+
+// Edit the template and compare the constraints in the Algebraic lab.
+expr.macro 'twice($f, $x)':
+  '$f($f($x))'
+
+def subject = fun (f, x):
+  twice(f, x)

@@ -1,0 +1,62 @@
+.algebraic-workspace { padding: 28px 38px 0; }
+.algebraic-grid { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(0, 1.14fr); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.algebraic-source { min-width: 0; background: #fcfcf8; border-right: 1px solid var(--border); }
+.algebraic-toolbar { display: flex; gap: 15px; align-items: center; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--border); }
+.algebraic-toolbar select { max-width: 280px; min-width: 0; background: #f4f7ef; }
+.algebraic-toolbar button { border: 0; background: transparent; font-size: 10px; color: #67816c; white-space: nowrap; padding: 6px 0; }
+.algebraic-editor-heading { display: flex; justify-content: space-between; gap: 12px; padding: 19px 22px 12px; font: 10px 'IBM Plex Mono', monospace; color: #647969; }
+.algebraic-editor-heading span:last-child { font: 8px 'DM Sans', sans-serif; letter-spacing: 1px; color: #8c9885; }
+.algebraic-editor { padding: 0 10px 0 18px; }
+.algebraic-editor textarea { display: block; width: 100%; min-height: 375px; height: 375px; max-height: 800px; padding: 12px 4px; border: 0; resize: vertical; font-size: 12px; line-height: 23px; color: #285a48; background: transparent; tab-size: 2; white-space: pre; overflow: auto; }
+.algebraic-editor textarea::selection { background: #d4e6b7; color: #213f31; }
+.algebraic-editor-footer { display: flex; justify-content: space-between; gap: 15px; padding: 12px 22px; font-size: 9px; color: #8b9782; border-top: 1px solid #e8ecdf; }
+.algebraic-lesson { padding: 24px 24px 22px; border-top: 1px solid var(--border); }
+.algebraic-lesson p { color: #6b7d68; font-size: 12px; line-height: 1.8; margin: 11px 0 18px; }
+.algebraic-experiment { background: #f5f0df; border-left: 2px solid #c5aa66; border-radius: 4px; padding: 13px 16px; }
+.algebraic-experiment strong { color: #8b743a; font-size: 10px; font-weight: 550; }
+.algebraic-experiment p { color: #8b7c57; font-size: 11px; margin: 6px 0 0; }
+.algebraic-lesson .algebraic-language-note { font-size: 10px; color: #8c9881; margin: 18px 0 0; }
+.algebraic-inspector { min-width: 0; background: #f8faf5; }
+.algebraic-inspector-heading { padding: 22px 25px 18px; border-bottom: 1px solid var(--border); }
+.algebraic-stages { display: flex; gap: 5px; margin-top: 15px; background: #ecf0e6; border-radius: 6px; padding: 4px; }
+.algebraic-stages button { flex: 1; background: transparent; border: 0; border-radius: 4px; padding: 10px 6px; color: #798975; font-size: 11px; white-space: nowrap; }
+.algebraic-stages button small { font: 9px 'IBM Plex Mono', monospace; margin-right: 8px; color: #97a28a; }
+.algebraic-stages button[aria-pressed=true] { background: #fcfdf9; color: #285f44; box-shadow: 0 1px 4px #1d3a2510; }
+.algebraic-types, .algebraic-expansion, .algebraic-run { padding: 24px 25px; }
+.algebraic-type-heading h2, .algebraic-expansion h2, .algebraic-run h2 { font-size: 22px; margin: 0 0 10px; }
+.algebraic-type-heading > p, .algebraic-expansion > p, .algebraic-run > p { color: #7d8a74; line-height: 1.8; font-size: 11px; margin: 0 0 22px; }
+.proposition-diagram { padding: 22px 0 19px; background-image: radial-gradient(#cddac7 .7px, transparent .7px); background-size: 20px 20px; }
+.proposition-test, .proposition-branch { display: flex; flex-direction: column; align-items: start; text-align: left; border: 1px solid #cddbc7; border-radius: 7px; background: #fcfdf8; color: #365d43; gap: 12px; padding: 17px 18px; min-width: 0; }
+.proposition-test { width: 86%; margin: auto; background: #edf3e7; }
+.proposition-test.selected, .proposition-branch.selected { border-color: #4b8967; box-shadow: 0 0 0 3px #50826212; }
+.proposition-test > span, .proposition-branch > span { font-size: 8px; letter-spacing: 1px; color: #7b9270; }
+.proposition-test code, .proposition-branch code { font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.proposition-test small, .proposition-branch small { font-size: 10px; color: #8d9b81; }
+.proposition-test .proposition-preview, .proposition-branch .proposition-preview { font-size: 10px; color: #4e7954; font-family: 'IBM Plex Mono', monospace; line-height: 1.7; overflow-wrap: anywhere; }
+.proposition-wires { height: 58px; position: relative; }
+.proposition-wires svg { height: 100%; width: 100%; display: block; }
+.proposition-wires path { stroke: #a3b99d; stroke-width: 1.3px; fill: none; }
+.proposition-wires span { position: absolute; top: 31px; background: #f8faf5; color: #6a8862; font: 11px 'IBM Plex Mono', monospace; padding: 0 6px; }
+.proposition-wires span:nth-of-type(1) { left: 25%; transform: translateX(-50%); }.proposition-wires span:nth-of-type(2) { left: 75%; transform: translateX(-50%); }
+.proposition-branches { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 15px; }
+.proposition-branch.no { background: #f9f6eb; border-color: #ded4b4; }.proposition-branch.no > span { color: #9d8952; }.proposition-branch.no.selected { border-color: #b09854; box-shadow: 0 0 0 3px #b0985412; }
+.occurrence-types-card { margin-top: 9px; border: 1px solid #d7e2d0; border-radius: 6px; background: #f1f5ec; padding: 17px; }
+.occurrence-types-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.occurrence-types-heading strong { font-weight: 500; font-size: 11px; color: #56704d; }.occurrence-types-heading span { font-size: 7px; letter-spacing: .8px; color: #91a083; }
+.occurrence-type-row { display: flex; align-items: center; gap: 9px; width: 100%; padding: 12px 0; background: transparent; border: 0; border-top: 1px solid #dce6d5; text-align: left; color: #44764b; font-size: 12px; }
+.occurrence-type-row code { overflow-wrap: anywhere; white-space: pre-wrap; }.occurrence-type-row code:first-child { color: #637d54; flex-shrink: 0; }.occurrence-type-row small { color: #8b9d7c; font-size: 9px; margin-left: auto; white-space: nowrap; }
+.occurrence-types-card > p { font-size: 10px; line-height: 1.8; margin: 8px 0 0; color: #8b987f; }
+.algebraic-rule { padding: 21px 0 0; margin-top: 19px; border-top: 1px solid var(--border); }
+.algebraic-rule > span { font-size: 8px; letter-spacing: 1px; color: #829375; }.algebraic-rule p { display: flex; flex-wrap: wrap; gap: 12px 24px; font-size: 10px; line-height: 1.8; color: #87977a; }.algebraic-rule code { color: #64805a; }
+.algebraic-expansion > pre { background: #edf3e7; border: 1px solid #d7e2cc; padding: 22px; border-radius: 6px; font-size: 12px; line-height: 1.9; color: #427341; margin: 24px 0 18px; max-height: 440px; overflow: auto; }
+.algebraic-next { border: 1px solid #cbdcc1; border-radius: 5px; background: #edf3e8; padding: 10px 15px; color: #517b46; font-size: 11px; }
+.algebraic-notice, .algebraic-error { margin: 18px 25px 0; padding: 16px; background: #f6efde; border: 1px solid #e7d6b4; border-radius: 5px; color: #90703a; font-size: 11px; line-height: 1.7; }
+.algebraic-error pre { font-size: 10px; max-height: 280px; overflow: auto; }.algebraic-error button { border: 0; background: transparent; padding: 5px 15px 0 0; font-size: 10px; color: #8d672a; }.algebraic-error strong { font-weight: 550; }
+.algebraic-placeholder { padding: 27px 0; color: #89967f; font-size: 12px; line-height: 1.8; }
+.algebraic-run label { display: block; color: #77916a; font-size: 11px; margin-top: 30px; }
+.algebraic-run-controls { display: flex; gap: 13px; margin: 12px 0 23px; }.algebraic-run-controls select { flex: 1; min-width: 0; font-family: 'IBM Plex Mono', monospace; }.algebraic-run-controls button { padding: 10px 22px; border: 0; border-radius: 5px; background: #2a684e; color: #f6faf2; font-size: 12px; white-space: nowrap; }
+.algebraic-runtime { padding: 24px; border-radius: 7px; border: 1px solid #cddfc3; background: #edf4e6; margin-bottom: 24px; }.algebraic-runtime > span { font-size: 9px; letter-spacing: 1.5px; color: #7b9670; }.algebraic-runtime pre { font-size: 28px; color: #37774f; margin: 12px 0; }.algebraic-runtime small { font: 10px 'IBM Plex Mono',monospace; color: #8ba17b; }.algebraic-runtime.failed { border-color: #e7d6b4; background: #f6efde; }.algebraic-runtime.failed pre { font-size: 10px; line-height: 1.8; color: #90703a; }.algebraic-runtime pre + pre { font-size: 11px; }
+.algebraic-workspace .workspace-footer a { color: #73866a; text-decoration: none; }
+@media (max-width: 1000px) { .algebraic-workspace { padding: 23px 20px 0; }.algebraic-grid { grid-template-columns: minmax(320px,1fr) minmax(0,1.1fr); }.algebraic-types, .algebraic-expansion, .algebraic-run, .algebraic-inspector-heading { padding-left: 18px; padding-right: 18px; }.proposition-branch { padding: 14px 12px; } }
+@media (max-width: 760px) { .algebraic-grid { grid-template-columns: minmax(0,1fr); }.algebraic-source { border-right: 0; border-bottom: 1px solid var(--border); }.algebraic-editor textarea { font-size: 11px; }.algebraic-workspace .workspace-intro { flex-direction: column; align-items: start; }.algebraic-stages button { font-size: 10px; }.algebraic-stages button small { margin-right: 5px; }.proposition-test { width: 96%; }.proposition-branch code { font-size: 10px; }.proposition-branches { gap: 10px; }.algebraic-toolbar { padding: 12px 16px; }.algebraic-editor-heading { font-size: 9px; }.algebraic-editor-heading span:last-child { font-size: 7px; }.algebraic-editor-footer { flex-wrap: wrap; }.algebraic-type-heading h2 { font-size: 20px; }.occurrence-type-row { font-size: 10px; gap: 6px; }.occurrence-type-row small { font-size: 8px; } }
+@media (max-width: 400px) { .workspace-tabs button { padding-left: 10px; padding-right: 10px; font-size: 11px; } }
