@@ -1,0 +1,8 @@
+# Rocq build output
+*.vo
+*.vok
+*.vos
+*.glob
+.*.aux
+.lia.cache
+.nia.cache
