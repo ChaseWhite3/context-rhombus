@@ -13,7 +13,7 @@ still has the derivations that put it there.
 
 | | |
 |---|---|
-| [stlc.rhm](stlc.rhm) | the model: the simply typed lambda calculus with `Nat`, `Bool` and records |
+| [stlc.rhm](stlc.rhm) | the model: the simply typed lambda calculus with `Nat`, `Bool`, records and subtyping |
 | [example.rhm](example.rhm) | the walk through, with its checks |
 | [rocq/](rocq/) | the same in Rocq: the algebra with its laws proved, the model exported, and preservation and progress proved for it |
 | [REPORT.md](REPORT.md) | which laws are proved, which are tested, which are not supported |

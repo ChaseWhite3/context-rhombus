@@ -626,6 +626,7 @@ What each thing becomes:
 | a nonterminal that is one list or tuple, `Γ: [x: T, ...]` | a `Definition`: `list (Lang_x * Lang_T)` |
 | a nonterminal that is a variable | `string` |
 | a nonterminal all of whose terms are terms of another, as `v` is within `t` | a predicate on the other type, `is_v : Lang_t -> Prop`; a variable `v₁` in a rule is a `Lang_t` with the premise `is_v v_1` |
+| ... including through another such nonterminal: `v ↑ W` is a `t ↑ T` once `W` is within `T` | the same predicate, with `is_W` as a premise |
 | a judgment | an `Inductive` relation with a constructor for each rule, named for the rule |
 | a metafunction of a `~strict` language | an `Inductive` relation `f_rel` between its arguments and its value, a constructor for each clause |
 | a metafunction call inside a rule | a new variable for its value and a premise `f_rel args value` |

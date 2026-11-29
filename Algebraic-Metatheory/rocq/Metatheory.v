@@ -81,13 +81,15 @@ Proof.
   - apply T_Zero.
 Qed.
 
-(* typing after a step: the pair is in ⟶ ; φ(Γ₂), through succ zero *)
+(* typing after a step: the pair is in ⟶ ; φ(Γ₂), through the term in
+   between. The argument goes into the body with its upcast to the
+   parameter's type. *)
 Example after_step :
   (reduces ;; phi Γ2) (t_app (t_lam "z" T_Nat (t_succ (t_x "z"))) t_zero) T_Nat.
 Proof.
-  exists (t_succ t_zero). split.
+  exists (t_succ (t_up t_zero T_Nat)). split.
   - eapply E_AppAbs.
     + apply v_nv. apply nv_zero.
     + apply subst_6. apply subst_1.
-  - apply T_Succ. apply T_Zero.
+  - apply T_Succ. eapply T_Up; [ apply T_Zero | apply S_Nat ].
 Qed.

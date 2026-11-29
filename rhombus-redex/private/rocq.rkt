@@ -85,7 +85,7 @@
 
 (define symbol-names
   (hash "→" "arrow" "->" "arrow" "×" "prod" "*" "times" "+" "plus" "-" "minus" "=" "eq"
-        "λ" "lam" "∀" "all" "∃" "ex" "↦" "mapsto" "⇒" "implies" "∧" "and" "∨" "or"
+        "↑" "up" "↓" "down" "λ" "lam" "∀" "all" "∃" "ex" "↦" "mapsto" "⇒" "implies" "∧" "and" "∨" "or"
         "¬" "not" "<" "lt" "≤" "le" "," "comma" "." "dot" ":" "colon" "⊢" "entails"))
 
 ;; a Rocq identifier for a name, or #f
@@ -149,25 +149,43 @@
           [(memq p from) to]
           [else p]))
   (define refines (make-hasheq)) ; nonterminal -> the one it is within
-  (for ([m (in-list nts)] #:when (and (eq? (kind m) 'inductive) (not (hash-ref refines m #f))))
-    (define candidates
-      (filter (lambda (n) (and (not (eq? n m)) (eq? (kind n) 'inductive)
-                               (not (hash-ref refines n #f))
-                               (not (for/or ([(k v) (in-hash refines)]) (eq? v n)))))
-              nts))
-    ;; grown from nothing: a nonterminal joins when each of its productions
-    ;; is one of m's, reading itself and those already in as m
-    (let loop ([in '()])
-      (define more
-        (for/first ([n (in-list candidates)]
-                    #:unless (memq n in)
-                    #:when (for/and ([p (in-list (prods-of n))])
-                             (or (and (symbol? p) (memq p in) #t)
-                                 (and (member (rename p (cons n in) m) (prods-of m)) #t))))
-          n))
-      (if more
-          (loop (cons more in))
-          (for ([n (in-list in)]) (hash-set! refines n m)))))
+  ;; a production with every nonterminal that is within another read as
+  ;; that other: `v as W`, where W is within T, is `t as T`
+  (define (normal p)
+    (cond [(pair? p) (map normal p)]
+          [(symbol? p) (hash-ref refines p p)]
+          [else p]))
+  (define (find-refinements!)
+    (for/fold ([changed? #f])
+              ([m (in-list nts)]
+               #:when (and (eq? (kind m) 'inductive) (not (hash-ref refines m #f))))
+      (define candidates
+        (filter (lambda (n) (and (not (eq? n m)) (eq? (kind n) 'inductive)
+                                 (not (hash-ref refines n #f))
+                                 (not (for/or ([(k v) (in-hash refines)]) (eq? v n)))))
+                nts))
+      ;; grown from nothing: a nonterminal joins when each of its productions
+      ;; is one of m's, reading itself and those already in as m
+      (let loop ([in '()])
+        (define more
+          (for/first ([n (in-list candidates)]
+                      #:unless (memq n in)
+                      #:when (for/and ([p (in-list (prods-of n))])
+                               (or (and (symbol? p)
+                                        (or (memq p in) (eq? (hash-ref refines p #f) m))
+                                        #t)
+                                   (and (member (normal (rename p (cons n in) m))
+                                                (map normal (prods-of m)))
+                                        #t))))
+            n))
+        (cond
+          [more (loop (cons more in))]
+          [else
+           (for ([n (in-list in)]) (hash-set! refines n m))
+           (or changed? (pair? in))]))))
+  ;; again while anything is found: v is within t only once W is known to
+  ;; be within T
+  (let again () (when (find-refinements!) (again)))
   (define (main-of n) (hash-ref refines n n))
 
   ;; ---- names ----
@@ -1347,7 +1365,7 @@
       (emit "  all: [> ~a ]."
             (string-join
              (for/list ([h (in-list hs)])
-               (format "eapply ~a; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]" h))
+               (format "eapply ~a; first [ eassumption | match goal with HF : Forall _ ?l |- Forall _ ?l => repeat match goal with HO : Forall _ l |- _ => assert_fails (constr_eq HO HF); clear HO end; induction HF; constructor; [ apply IH; assumption | assumption ] end | apply IH; assumption ]" h))
              "\n        | "))
       (emit "Qed.")
       (emit "")))
@@ -1362,7 +1380,9 @@
   ;; the predicates for nonterminals within another
   ;; Those within the same nonterminal can mention each other, so they are
   ;; one mutual definition.
-  (for ([m (in-list mains)])
+  ;; In the order the types were defined in, so that a predicate on terms
+  ;; can mention one on types (`v ↑ W`).
+  (for ([m (in-list (apply append groups))])
     (define within (filter (lambda (n) (eq? (hash-ref refines n #f) m)) nts))
     (for ([n (in-list within)] [k (in-naturals)])
       (define pred (hash-ref pred-names n))

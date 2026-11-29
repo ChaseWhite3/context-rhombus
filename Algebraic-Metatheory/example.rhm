@@ -280,7 +280,8 @@ module test:
   check after.solve(redex) ~is [Nat]
   // the evidence keeps the term in the middle and both derivations
   def [via :: Through] = after.derive(redex, Nat)
-  check via.middle ~is term(Stlc, succ zero)
+  // (the argument goes into the body with its upcast to the parameter's type)
+  check via.middle ~is term(Stlc, succ (zero ↑ Nat))
   check (via.first :~ Derived).derivation.rule ~is "E-AppAbs"
   check (via.second :~ Derived).derivation.rule ~is "T-Succ"
   // terms with a type in common: φ;φ°
@@ -336,7 +337,7 @@ module test:
   check reduces.solve(term(Stlc, $rec . a)) ~is [term(Stlc, zero)]
   // a field steps only once the fields before it are values
   def stepping = term(Stlc, (record (a ((λ z: Nat. z) zero)) (b ((λ z: Nat. z) zero))))
-  check reduces.solve(stepping) ~is [term(Stlc, (record (a zero) (b ((λ z: Nat. z) zero))))]
+  check reduces.solve(stepping) ~is [term(Stlc, (record (a (zero ↑ Nat)) (b ((λ z: Nat. z) zero))))]
   // preservation and progress on a few records
   def with_records:
     [rec, stepping, term(Stlc, $rec . a), term(Stlc, $stepping . b),
@@ -350,11 +351,56 @@ module test:
   check alpha_equivalent(Stlc, term(Stlc, subst(x, zero, (record (p x) (q (λ x: Nat. x))))),
                          term(Stlc, (record (p zero) (q (λ x: Nat. x))))) ~is #true
 
+  // SUBTYPING. A record is below any record whose fields it has, in any
+  // order, each at a subtype; functions are contravariant in their argument.
+  check sub((Fields (a Nat) (b Bool)), (Fields (b Bool))) ~is #true          // width
+  check sub((Fields (b Bool)), (Fields (a Nat) (b Bool))) ~is #false
+  check sub((Fields (a Nat) (b Bool)), (Fields (b Top) (a Nat))) ~is #true   // depth, permutation
+  check sub(Top → Nat, (Fields (a Nat)) → Top) ~is #true                     // contravariance
+  check sub((Fields (a Nat)) → Top, Top → Nat) ~is #false
+  check sub(Nat, Top) && !sub(Top, Nat) && !sub(Nat, Bool) ~is #true
+  // an argument may be at a subtype of what the function takes
+  def wants_b = term(Stlc, λ r: (Fields (b Bool)). r . b)
+  def has_ab = term(Stlc, (record (a zero) (b true)))
+  def empty = term(Stlc, [])
+  check phi.at(empty).solve(term(Stlc, $wants_b $has_ab)) ~is [Bool]
+  check phi.at(empty).solve(term(Stlc, $wants_b (record (a zero)))) ~is []
+  // and still a term has one type: subtyping is used, not guessed
+  check phi.at(empty).solve(has_ab) ~is [term(Stlc, (Fields (a Nat) (b Bool)))]
+  check phi.at(empty).solve(term(Stlc, $has_ab ↑ (Fields (b Bool)))) ~is [term(Stlc, (Fields (b Bool)))]
+  check phi.at(empty).solve(term(Stlc, $has_ab ↑ (Fields (c Bool)))) ~is []
+  // an upcast to a function or record type stays, as a value; to Bool or Nat it goes
+  check redex_match(Stlc, v, term(Stlc, $has_ab ↑ (Fields (b Bool)))) ~is #true
+  check redex_match(Stlc, v, term(Stlc, true ↑ Bool)) ~is #false
+  check reduces.solve(term(Stlc, true ↑ Bool)) ~is [term(Stlc, true)]
+  // every step keeps the type exactly, all the way to the value
+  fun types_along(t) :: List:
+    for List (u in reduces.star().solve(t)): phi.at(empty).solve(u)
+  check reduces.star().solve(term(Stlc, $wants_b $has_ab)).length() ~is 5
+  check Set(& types_along(term(Stlc, $wants_b $has_ab))) ~is Set([Bool])
+  check reduces.star().holds(term(Stlc, $wants_b $has_ab), term(Stlc, true)) ~is #true
+  // an upcast function passes the upcast to its argument and its result
+  def up_fun = term(Stlc, ((λ r: Top. zero) ↑ (Fields (a Nat)) → Top) (record (a zero) (c true)))
+  check Set(& types_along(up_fun)) ~is Set([term(Stlc, Top)])
+  check reduces.star().holds(up_fun, term(Stlc, zero ↑ Top)) ~is #true
+  // A conditional's branches have one type. Two records of different
+  // shapes are brought to it by upcasts, and still have it after a
+  // record with more fields has been put for r.
+  def chooses = term(Stlc, λ r: (Fields (a Nat)). if true then r else (record (a zero) (z true)) ↑ (Fields (a Nat)))
+  def branches = term(Stlc, $chooses (record (a (succ zero)) (b true)))
+  check Set(& types_along(branches)) ~is Set([term(Stlc, (Fields (a Nat)))])
+  // without the upcast the branches do not agree, and it has no type
+  check phi.at(empty).solve(term(Stlc, if true then (record (a zero)) else (record (a zero) (z true)))) ~is []
+  // progress on all of these: each is a value or steps
+  check (for all (t in [term(Stlc, $wants_b $has_ab), up_fun, branches]):
+           for all (u in reduces.star().solve(t)):
+             redex_match(Stlc, v, u) || reduces.solve(u) != []) ~is #true
+
   // CLOSURES of the homogeneous relation
   def program = term(Stlc, succ ((λ z: Nat. succ z) ((λ z: Nat. z) zero)))
-  check reduces.star().solve(program).length() ~is 3
+  check reduces.star().solve(program).length() ~is 5
   check reduces.star().holds(program, term(Stlc, succ (succ zero))) ~is #true
-  check (reduces.star().derive(program, term(Stlc, succ (succ zero)))[0] :~ Path).steps.length() ~is 2
+  check (reduces.star().derive(program, term(Stlc, succ (succ zero)))[0] :~ Path).steps.length() ~is 4
   check reduces.opt().holds(program, program) ~is #true
   // types are kept along the whole path: ⟶* then typing gives only Nat
   check reduces.star().compose(phi.at(term(Stlc, []))).solve(program) ~is [Nat]

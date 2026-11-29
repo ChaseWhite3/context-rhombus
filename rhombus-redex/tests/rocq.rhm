@@ -217,6 +217,20 @@ language F:
   ~operators:
     ~right: →
 
+// A nonterminal within another by way of a third: v ↑ W is a t ↑ T because
+// W is within T.
+language Up:
+  ~strict
+  t: true
+     t ↑ T
+  v: true
+     v ↑ W
+  T: Bool
+     Top
+  W: Top
+  ~operators:
+    ~left: ↑
+
 module test:
   def arith = rocq(Arith)
   fun has(text :: String, part :: String): text.contains(part)
@@ -379,3 +393,11 @@ module test:
   check has(rcd, "  forall i1 i2, has_type i1 i2 -> P i1 i2.") ~is #true
   // one without such a premise does not
   check has(rcd, "advance_ind'") ~is #false
+
+  // v is within t although its production says W where t's says T
+  def up = rocq(Up)
+  check has(up, "Inductive Up_v") ~is #false
+  check has(up, "Inductive is_W : Up_T -> Prop :=") ~is #true
+  check has(up, "  | v_up : forall (v_1 : Up_t) (W_2 : Up_T),\n      is_v v_1 ->\n      is_W W_2 ->\n      is_v (t_up v_1 W_2)") ~is #true
+  // the predicate on types comes before the one on terms that uses it
+  check up.split("Inductive is_W")[0].contains("Inductive is_v") ~is #false

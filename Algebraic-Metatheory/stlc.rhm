@@ -1,13 +1,31 @@
 #lang rhombus
-// The simply typed lambda calculus with Nat, Bool and records, as the model
-// the relational examples are about. It is TAPL's Chapter 9 with the
-// records of Chapter 11, written with rhombus-redex as in
-// "../TAPL/9-Simply-Typed-Lambda/stlc.rhm".
+// The simply typed lambda calculus with Nat, Bool, records and subtyping, as
+// the model the relational examples are about. It is TAPL's Chapter 9 with
+// the records of Chapter 11 and the subtyping of Chapter 15, written with
+// rhombus-redex as in "../TAPL/9-Simply-Typed-Lambda/stlc.rhm".
 //
-// A record's fields are in order and a label may be written twice; the
-// first field with a label is the one a projection takes, in evaluation
+// RECORDS. A record's fields are in order and a label may be written twice;
+// the first field with a label is the one a projection takes, in evaluation
 // and in typing alike. (The book takes labels to be distinct. Saying which
 // field is meant does the same job without a condition on every record.)
+//
+// SUBTYPING. S <: T is the book's: Top above everything, functions
+// contravariant in their argument, and a record below any record whose
+// fields it has, in any order, each at a subtype. What differs is where it
+// is used. The book's rule of subsumption, "if t : S and S <: T then
+// t : T", lets a typing derivation guess T, which a judgment that is run
+// cannot do. Here a term has one type, and a subtype is used in two places:
+//
+//   an argument           (λ x: T. t) v, where v : S and S <: T
+//   an upcast, written    t ↑ T,         where t : S and S <: T
+//
+// and the upcast stays in the term (the coercion semantics of 15.6): a
+// β-step puts v ↑ T for x, not v, so the body's type does not change, and
+// an upcast function or record is a value that passes the upcast on when it
+// is applied or projected from. So a step keeps a term's type exactly, and
+// a conditional's branches, which must have one type, still have it
+// afterwards. With subsumption they would not, and typing conditionals
+// would need joins of types (16.3).
 import:
   "../rhombus-redex/redex.rhm" open
 
@@ -15,6 +33,8 @@ export:
   Stlc
   evaluates
   types
+  sub
+  lookup
   subst
   fv
   extend
@@ -32,17 +52,27 @@ language Stlc:
      λ x: T. t
      (record (l t) ...)
      t . l
+     t ↑ T
   v: true
      false
      nv
      λ x: T. t
      (record (l v) ...)
+     v ↑ W
   nv: zero
       succ nv
   T: Bool
      Nat
      T → T
      (Fields (l T) ...)
+     Top
+  // the types an upcast to which is kept: a value upcast to Bool or Nat is
+  // that value
+  W: T → T
+     (Fields (l T) ...)
+     Top
+  // record types
+  R: (Fields (l T) ...)
   Γ: [x: T, ...]
   xs: [x, ...]
   ls: [l, ...]
@@ -52,6 +82,7 @@ language Stlc:
     λ x: T. t ~refers_to x
   ~operators:
     ~right: →
+    ~left: ↑
 
 // Γ, x:T
 metafunction extend(Stlc):
@@ -91,6 +122,7 @@ metafunction fv(Stlc):
     [x₃, ...] = fv(t₃)
   fv(λ x: T. t₁) = without(fv(t₁), x)
   fv(t . l) = fv(t)
+  fv(t ↑ T) = fv(t)
   case:
     fv((record (l t) ...)) = [x, ..., ...]
     [x, ...] = fv(t)
@@ -114,7 +146,46 @@ metafunction subst(Stlc):
     x₁ ≠ x
     x₁ ∉ fv(t₁)
   [x ↦ t₁] (t₂ . l) = ([x ↦ t₁] t₂) . l
+  [x ↦ t₁] (t₂ ↑ T) = ([x ↦ t₁] t₂) ↑ T
   [x ↦ t₁] (record (l t) ...) = (record (l [x ↦ t₁] t) ...)
+
+// the type of the first field with a label
+judgment lookup(Stlc):
+  ~mode: I I O
+  ~contract: T l T
+  rule "L-Here":
+    lookup((Fields (l T) (l₁ T₁) ...), l, T)
+  rule "L-There":
+    l₁ ≠ l
+    lookup((Fields (l₂ T₂) ...), l, T)
+    ──────────────────────────────────────────────────
+    lookup((Fields (l₁ T₁) (l₂ T₂) ...), l, T)
+
+// S <: T
+judgment sub(Stlc):
+  ~mode: I I
+  ~contract: T T
+  ~notation: T <: T
+  rule "S-Bool":
+    Bool <: Bool
+  rule "S-Nat":
+    Nat <: Nat
+  rule "S-Top":
+    T <: Top
+  rule "S-Arrow":
+    T₂₁ <: T₁₁
+    T₁₂ <: T₂₂
+    ──────────────────────────────
+    T₁₁ → T₁₂ <: T₂₁ → T₂₂
+  // width, depth and permutation at once: every field asked for is there,
+  // at a subtype
+  rule "S-Rcd":
+    lookup(R, l, T₁)
+    ...
+    T₁ <: T
+    ...
+    ──────────────────────────────
+    R <: (Fields (l T) ...)
 
 // t ⟶ t′, call by value
 judgment evaluates(Stlc):
@@ -131,7 +202,7 @@ judgment evaluates(Stlc):
     v₁ t₂ ⟶ v₁ t₂′
   rule "E-AppAbs":
     ─────────────────────────────────────
-    (λ x: T. t₁₂) v₂ ⟶ [x ↦ v₂] t₁₂
+    (λ x: T. t₁₂) v₂ ⟶ [x ↦ (v₂ ↑ T)] t₁₂
   rule "E-Succ":
     t₁ ⟶ t₁′
     ──────────────────
@@ -158,6 +229,27 @@ judgment evaluates(Stlc):
     t ⟶ t′
     ──────────────────────────────────────────────────
     (record (l₁ v₁) ... (l t) (l₂ t₂) ...) ⟶ (record (l₁ v₁) ... (l t′) (l₂ t₂) ...)
+  rule "E-Up":
+    t ⟶ t′
+    ──────────────────
+    t ↑ T ⟶ t′ ↑ T
+  rule "E-UpBool":
+    ──────────────────
+    v ↑ Bool ⟶ v
+  rule "E-UpNat":
+    ──────────────────
+    v ↑ Nat ⟶ v
+  // an upcast function, applied: the argument is upcast on the way in and
+  // the result on the way out
+  rule "E-AppUp":
+    ──────────────────────────────────────────────────
+    (v₁ ↑ (T₁ → T₂)) v₂ ⟶ (v₁ (v₂ ↑ T₁)) ↑ T₂
+  // an upcast record, projected from: the field is upcast to the type the
+  // upcast gave it
+  rule "E-ProjUp":
+    lookup((Fields (l₁ T₁) ...), l, T)
+    ──────────────────────────────────────────────────
+    (v ↑ (Fields (l₁ T₁) ...)) . l ⟶ (v . l) ↑ T
 
 // Γ ⊢ t : T
 judgment types(Stlc):
@@ -175,7 +267,8 @@ judgment types(Stlc):
     Γ ⊢ λ x: T₁. t₂ : T₁ → T₂
   rule "T-App":
     Γ ⊢ t₁ : T₁₁ → T₁₂
-    Γ ⊢ t₂ : T₁₁
+    Γ ⊢ t₂ : T₂
+    T₂ <: T₁₁
     ───────────────────
     Γ ⊢ t₁ t₂ : T₁₂
   rule "T-True":
@@ -203,7 +296,12 @@ judgment types(Stlc):
     ──────────────────────────────────────────────────
     Γ ⊢ (record (l t) ...) : (Fields (l T) ...)
   rule "T-Proj":
-    Γ ⊢ t : (Fields (l₁ T₁) ... (l T) (l₂ T₂) ...)
-    l ∉ [l₁, ...]
+    Γ ⊢ t : T₁
+    lookup(T₁, l, T)
     ──────────────────
     Γ ⊢ t . l : T
+  rule "T-Up":
+    Γ ⊢ t : T₁
+    T₁ <: T
+    ──────────────────
+    Γ ⊢ t ↑ T : T

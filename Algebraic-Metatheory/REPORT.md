@@ -48,8 +48,8 @@ not a proof, and the proofs do not depend on it.
 
 ## The calculus
 
-The calculus is the simply typed lambda calculus with `Nat`, `Bool` and
-records (TAPL chapters 9 and 11).
+The calculus is the simply typed lambda calculus with `Nat`, `Bool`,
+records and subtyping (TAPL chapters 9, 11 and 15).
 
 Preservation, progress, uniqueness of types and weakening are **proved**, in
 [rocq/Soundness.v](rocq/Soundness.v), for the calculus as it is exported:
@@ -112,6 +112,23 @@ of names, and each piece is a lemma in the file:
   field with its label, in typing and in evaluation alike, which is what
   makes preservation and uniqueness true of records that repeat a label
   (`first_field`, `first_unique`).
+- **Subtyping without subsumption.** The book's rule, "if t : S and S <: T
+  then t : T", lets a derivation guess T, and a judgment that is run
+  cannot. Here a subtype is used at an argument and at an explicit upcast
+  `t ↑ T`, and the upcast stays in the term: a β-step substitutes `v ↑ T`,
+  and an upcast function or record is a value that passes the upcast on
+  (TAPL 15.6, the coercion semantics). The consequence for the proofs is
+  that a step keeps a term's type *exactly*, so preservation, the
+  substitution lemma and uniqueness of types are the statements they were
+  before, each with new cases. With subsumption a conditional's branches
+  could stop agreeing after a step, and typing them would need joins of
+  types (16.3) and their theory.
+- **What is needed of subtyping is only what it is below.** Each rule that
+  takes an upcast apart reads `S <: T` backwards: below `Bool` is `Bool`
+  (`sub_bool`), below a function type a function type, contravariantly
+  (`sub_arrow`), and below a record type something with each of its fields
+  at a subtype (`sub_fields`). Reflexivity and transitivity of `<:` are
+  true but are not used, and are not proved here.
 - **The substitution lemma** (`subst_typing`), by induction on the size of
   the term, with the context of the body described as "Γ with x at type A,
   hiding any x Γ already had" (`extends`).

@@ -83,6 +83,7 @@ Fixpoint size (t : Stlc_t) : nat :=
   | t_lam _ _ b => S (size b)
   | t_record l => S (list_sum (map (fun e => size (snd e)) l))
   | t_dot a _ => S (size a)
+  | t_up a _ => S (size a)
   | _ => 1
   end.
 
@@ -124,6 +125,7 @@ Fixpoint fvs (t : Stlc_t) : list Stlc_x :=
   | t_lam x _ b => remove_x x (fvs b)
   | t_record l => flat_map (fun e => fvs (snd e)) l
   | t_dot a _ => fvs a
+  | t_up a _ => fvs a
   | _ => []
   end.
 
@@ -153,6 +155,7 @@ Proof.
     + intros [e [He Hy]]. exists (fst e, sw a c (snd e)). split.
       * apply in_map_iff. exists e. auto.
       * apply IH'; assumption.
+  - apply IHt.
   - apply IHt.
 Qed.
 
@@ -236,6 +239,7 @@ Proof.
     rewrite in_app_iff in Ha, Hc.
     constructor; [ split; [ reflexivity | apply Hu; tauto ] | apply IHr; tauto ].
   - constructor. auto.
+  - constructor. auto.
 Qed.
 
 (* and so a bound name can be any name that is not free in the term *)
@@ -273,7 +277,7 @@ Lemma is_v_aeq_n n : forall u, size u <= n -> is_v u -> forall t, aeq t u -> is_
 Proof.
   induction n as [| n IH]; intros u Hs Hv t A.
   - destruct u; simpl in Hs; lia.
-  - destruct Hv as [ | | m Hm | x U b | l Hl ].
+  - destruct Hv as [ | | m Hm | x U b | l Hl | v0 W Hv0 HW ].
     + inversion A; subst. constructor.
     + inversion A; subst. constructor.
     + apply v_nv. eapply is_nv_aeq; eauto.
@@ -282,6 +286,8 @@ Proof.
       match goal with HF : Forall2 _ _ l |- _ => eapply (fields_transfer _ _ _ _ _ HF Hl) end.
       apply Forall_forall. intros e He Hve d [_ Ad]. eapply (IH (snd e)); eauto.
       pose proof (size_field e l He). simpl in *. lia.
+    + inversion A; subst. apply v_up; [ | assumption ].
+      eapply (IH v0); eauto. simpl in Hs. lia.
 Qed.
 
 Lemma is_v_aeq u t : is_v u -> aeq t u -> is_v t.
@@ -303,7 +309,8 @@ Qed.
 Lemma fv_total t : exists xs, fv_rel t xs /\ forall y, In y xs -> In y (names t).
 Proof.
   induction t as [y | | | | a [xa [Ha Ia]] | a b c [xa [Ha Ia]] [xb [Hb Ib]] [xc [Hc Ic]]
-                 | a b [xa [Ha Ia]] [xb [Hb Ib]] | p U b [xb [Hb Ib]] | l IHl | a lb [xa [Ha Ia]]]
+                 | a b [xa [Ha Ia]] [xb [Hb Ib]] | p U b [xb [Hb Ib]] | l IHl | a lb [xa [Ha Ia]]
+                 | a U [xa [Ha Ia]]]
     using Stlc_t_ind'; simpl.
   - exists [y]. split; [ constructor | auto ].
   - exists []. split; [ constructor | intros ? [] ].
@@ -319,19 +326,20 @@ Proof.
   - (* a record: the free names of each field, end to end *)
     destruct (forall_exists _ _ IHl) as [ltxs [E F]]. subst l.
     exists (flat_map (fun e => snd e) ltxs). split.
-    + rewrite <- map_fields. apply fv_10.
+    + rewrite <- map_fields. apply fv_11.
       eapply Forall_impl; [ | exact F ]. intros e [He _]. exact He.
     + intros y Hy. apply in_flat_map in Hy. destruct Hy as [e [He Hy]].
       apply in_flat_map. exists (fst e). split; [ apply in_map; exact He | ].
       rewrite Forall_forall in F. apply (F e He). exact Hy.
   - exists xa. split; [ apply fv_9; auto | auto ].
+  - exists xa. split; [ apply fv_10; auto | auto ].
 Qed.
 
 Lemma subst_total_n n : forall t, size t <= n -> forall x v, exists r, subst_rel x v t r.
 Proof.
   induction n as [| n IH]; intros t Hs x v.
   - destruct t; simpl in Hs; lia.
-  - destruct t as [y | | | | a | a b c | a b | p U b | l | a lb]; simpl in Hs.
+  - destruct t as [y | | | | a | a b c | a b | p U b | l | a lb | a U]; simpl in Hs.
     + destruct (string_dec y x) as [E | N];
         [ subst; exists v; constructor | exists (t_x y); apply subst_2; auto ].
     + exists t_true. constructor.
@@ -366,8 +374,9 @@ Proof.
         pose proof (size_field e l He). simpl in *. lia. }
       destruct (forall_exists _ _ F) as [lts [E G]]. subst l.
       exists (t_record (map (fun e => (fst (fst e), snd e)) lts)).
-      rewrite <- map_fields. apply subst_11. exact G.
+      rewrite <- map_fields. apply subst_12. exact G.
     + destruct (IH a ltac:(lia) x v) as [r Hr]. exists (t_dot r lb). apply subst_10; auto.
+    + destruct (IH a ltac:(lia) x v) as [r Hr]. exists (t_up r U). apply subst_11; auto.
 Qed.
 
 Lemma subst_total x v t : exists r, subst_rel x v t r.
@@ -430,16 +439,32 @@ Proof.
     repeat split; eapply types_alpha; eauto.
 Qed.
 
+(* an application: the function's type, and the argument at a subtype of
+   what it takes *)
 Lemma inv_app Γ t1 t2 T :
-  types Γ (t_app t1 t2) T -> exists A, types Γ t1 (T_arrow A T) /\ types Γ t2 A.
+  types Γ (t_app t1 t2) T ->
+  exists A U, types Γ t1 (T_arrow A T) /\ types Γ t2 U /\ sub U A.
 Proof.
   intro H. remember (t_app t1 t2) as u eqn:E. revert t1 t2 E.
   induction H; intros u1 u2 E; try discriminate.
   - injection E as E1 E2. subst. eauto.
   - alpha_case.
     match goal with IH : forall a b, _ = t_app a b -> _ |- _ =>
-      destruct (IH _ _ eq_refl) as [A [H1 H2]] end.
-    exists A. split; eapply types_alpha; eauto.
+      destruct (IH _ _ eq_refl) as [A [U [H1 [H2 Hs]]]] end.
+    exists A, U. repeat split; [ eapply types_alpha; eauto | eapply types_alpha; eauto | exact Hs ].
+Qed.
+
+(* an upcast has the type it is upcast to, from a subtype *)
+Lemma inv_up Γ t U T :
+  types Γ (t_up t U) T -> T = U /\ exists S, types Γ t S /\ sub S U.
+Proof.
+  intro H. remember (t_up t U) as u eqn:E. revert t U E.
+  induction H; intros t0 U0 E; try discriminate.
+  - injection E as E1 E2. subst. eauto.
+  - alpha_case.
+    match goal with IH : forall a b, _ = t_up a b -> _ |- _ =>
+      destruct (IH _ _ eq_refl) as [E [S [H1 Hs]]] end.
+    split; [ exact E | ]. exists S. split; [ eapply types_alpha; eauto | exact Hs ].
 Qed.
 
 (* an abstraction has an arrow type from its annotation *)
@@ -490,17 +515,69 @@ Proof.
     exists ltTs. repeat split; [ assumption | congruence | assumption ].
 Qed.
 
-(* a projection: the record has the field, and it is the first with its label *)
+(* a projection: its type is the type of the first field with the label *)
 Lemma inv_dot Γ t l T : types Γ (t_dot t l) T ->
-  exists pre post, types Γ t (T_Fields (pre ++ (l, T) :: post)) /\ ~ In l (map fst pre).
+  exists R0, types Γ t R0 /\ lookup R0 l T.
 Proof.
   intro H. remember (t_dot t l) as u eqn:E. revert t l E.
   induction H; intros t0 l0 E; try discriminate.
   - injection E as E1 E2. subst. eauto.
   - alpha_case.
     match goal with IH : forall a b, _ = t_dot a b -> _ |- _ =>
-      destruct (IH _ _ eq_refl) as [pre [post [H1 H2]]] end.
-    exists pre, post. split; [ eapply types_alpha; eauto | assumption ].
+      destruct (IH _ _ eq_refl) as [R0 [H1 H2]] end.
+    exists R0. split; [ eapply types_alpha; eauto | assumption ].
+Qed.
+
+(* ---------------------------------------------------------------------- *)
+(* Looking a label up in a record type *)
+
+Lemma lookup_det R l T1 T2 : lookup R l T1 -> lookup R l T2 -> T1 = T2.
+Proof.
+  intro H. revert T2. induction H; intros T2' H2; inversion H2; subst; auto; congruence.
+Qed.
+
+(* it finds the first field with the label *)
+Lemma lookup_split F l T : lookup (T_Fields F) l T ->
+  exists pre post, (F = pre ++ (l, T) :: post)%list /\ ~ In l (map fst pre).
+Proof.
+  intro H. remember (T_Fields F) as R eqn:E. revert F E.
+  induction H; intros F E; injection E as E; subst.
+  - exists [], l_1T_1s. split; [ reflexivity | intros [] ].
+  - destruct (IHlookup _ eq_refl) as [pre [post [E N]]]. subst.
+    exists ((l_1, T_1) :: pre), post. split; [ reflexivity | ].
+    simpl. intros [E | H1]; [ congruence | contradiction ].
+Qed.
+
+Lemma lookup_in F l T : lookup (T_Fields F) l T -> In (l, T) F.
+Proof.
+  intro H. destruct (lookup_split _ _ _ H) as [pre [post [E _]]]. subst.
+  apply in_or_app. right. left. reflexivity.
+Qed.
+
+(* ---------------------------------------------------------------------- *)
+(* Subtyping, read backwards. S <: T has no rule that guesses, so what is
+   below a type of a given form is found by looking at the rules. *)
+
+Lemma sub_bool S : sub S T_Bool -> S = T_Bool.
+Proof. intro H. inversion H; subst; reflexivity. Qed.
+
+Lemma sub_nat S : sub S T_Nat -> S = T_Nat.
+Proof. intro H. inversion H; subst; reflexivity. Qed.
+
+Lemma sub_arrow S T1 T2 : sub S (T_arrow T1 T2) ->
+  exists S1 S2, S = T_arrow S1 S2 /\ sub T1 S1 /\ sub S2 T2.
+Proof. intro H. inversion H; subst. eauto. Qed.
+
+(* below a record type: every field it has is there, at a subtype *)
+Lemma sub_fields S F l T : sub S (T_Fields F) -> lookup (T_Fields F) l T ->
+  exists Sl, lookup S l Sl /\ sub Sl T.
+Proof.
+  intros H HL. apply lookup_in in HL. inversion H; subst.
+  apply in_map_iff in HL. destruct HL as [e [E He]]. injection E as E1 E2. subst.
+  match goal with
+  | F1 : Forall (fun e => lookup _ _ _) _, F2 : Forall (fun e => sub _ _) _ |- _ =>
+      rewrite Forall_forall in F1, F2; exists (snd e); split; [ apply (F1 e He) | apply (F2 e He) ]
+  end.
 Qed.
 
 (* ---------------------------------------------------------------------- *)
@@ -508,47 +585,56 @@ Qed.
 
 Lemma canonical_bool Γ t : is_v t -> types Γ t T_Bool -> t = t_true \/ t = t_false.
 Proof.
-  intros Hv Ht. destruct Hv as [ | | n Hn | x U b | l Hl ]; auto.
+  intros Hv Ht. destruct Hv as [ | | n Hn | x U b | l Hl | v0 W Hv0 HW ]; auto.
   - destruct Hn.
     + apply inv_zero in Ht. discriminate.
     + apply inv_succ in Ht. destruct Ht. discriminate.
   - apply inv_lam_type in Ht. destruct Ht. discriminate.
   - apply inv_rcd in Ht. destruct Ht as [? [_ [E _]]]. discriminate.
+  - apply inv_up in Ht. destruct Ht as [E _]. subst. inversion HW.
 Qed.
 
 Lemma canonical_nat Γ t : is_v t -> types Γ t T_Nat -> is_nv t.
 Proof.
-  intros Hv Ht. destruct Hv as [ | | n Hn | x U b | l Hl ]; auto.
+  intros Hv Ht. destruct Hv as [ | | n Hn | x U b | l Hl | v0 W Hv0 HW ]; auto.
   - apply inv_true in Ht. discriminate.
   - apply inv_false in Ht. discriminate.
   - apply inv_lam_type in Ht. destruct Ht. discriminate.
   - apply inv_rcd in Ht. destruct Ht as [? [_ [E _]]]. discriminate.
+  - apply inv_up in Ht. destruct Ht as [E _]. subst. inversion HW.
 Qed.
 
+(* a value of a function type is an abstraction, or a value upcast to that type *)
 Lemma canonical_arrow Γ t A B :
-  is_v t -> types Γ t (T_arrow A B) -> exists x U b, t = t_lam x U b.
+  is_v t -> types Γ t (T_arrow A B) ->
+  (exists x U b, t = t_lam x U b) \/ (exists v0, t = t_up v0 (T_arrow A B) /\ is_v v0).
 Proof.
-  intros Hv Ht. destruct Hv as [ | | n Hn | x U b | l Hl ]; eauto.
+  intros Hv Ht. destruct Hv as [ | | n Hn | x U b | l Hl | v0 W Hv0 HW ].
   - apply inv_true in Ht. discriminate.
   - apply inv_false in Ht. discriminate.
   - destruct Hn.
     + apply inv_zero in Ht. discriminate.
     + apply inv_succ in Ht. destruct Ht. discriminate.
+  - left. exists x, U, b. reflexivity.
   - apply inv_rcd in Ht. destruct Ht as [? [_ [E _]]]. discriminate.
+  - apply inv_up in Ht. destruct Ht as [E _]. subst. right. exists v0. auto.
 Qed.
 
-(* a value of a record type is a record of values *)
+(* a value of a record type is a record of values, or a value upcast to that type *)
 Lemma canonical_record Γ t F :
   is_v t -> types Γ t (T_Fields F) ->
-  exists l, t = t_record l /\ Forall (fun e => is_v (snd e)) l.
+  (exists l, t = t_record l /\ Forall (fun e => is_v (snd e)) l)
+  \/ (exists v0, t = t_up v0 (T_Fields F) /\ is_v v0).
 Proof.
-  intros Hv Ht. destruct Hv as [ | | n Hn | x U b | l Hl ]; eauto.
+  intros Hv Ht. destruct Hv as [ | | n Hn | x U b | l Hl | v0 W Hv0 HW ].
   - apply inv_true in Ht. discriminate.
   - apply inv_false in Ht. discriminate.
   - destruct Hn.
     + apply inv_zero in Ht. discriminate.
     + apply inv_succ in Ht. destruct Ht. discriminate.
   - apply inv_lam_type in Ht. destruct Ht. discriminate.
+  - left. exists l. auto.
+  - apply inv_up in Ht. destruct Ht as [E _]. subst. right. exists v0. auto.
 Qed.
 
 (* the labels of a record's fields and of its type's fields are the same *)
@@ -593,9 +679,9 @@ Theorem progress_holds : forall t T, types [] t T -> is_v t \/ exists t', evalua
 Proof.
   intros t T H. remember (@nil (Stlc_x * Stlc_T)) as G eqn:EG. revert EG.
   induction H as [Γ x T Hin | Γ x T1 t2 T2 r1 r2 Hd He Hn Ht IHt
-                 | Γ t1 t2 T12 T11 H1 IH1 H2 IH2 | Γ | Γ | Γ | Γ t1 H1 IH1
+                 | Γ t1 t2 T12 T11 U H1 IH1 H2 IH2 Hs | Γ | Γ | Γ | Γ t1 H1 IH1
                  | Γ t1 t2 t3 T H1 IH1 H2 IH2 H3 IH3 | ltTs Γ HF IHF
-                 | post pre Γ t l T H1 IH1 Hn | Γ a2 a2' T A H1 IH1]
+                 | Γ t l T R0 H1 IH1 HL | Γ t T S H1 IH1 Hs | Γ a2 a2' T A H1 IH1]
     using types_ind'; intro EG; subst.
   - (* T-Var *) contradiction.
   - (* T-Abs *) left. apply v_lam.
@@ -603,9 +689,10 @@ Proof.
     right.
     destruct (IH1 eq_refl) as [V1 | [u1 S1]]; [ | eexists; apply E_App1; eauto ].
     destruct (IH2 eq_refl) as [V2 | [u2 S2]]; [ | eexists; apply E_App2; eauto ].
-    destruct (canonical_arrow _ _ _ _ V1 H1) as [x [U [b ->]]].
-    destruct (subst_total x t2 b) as [r Hr].
-    exists r. apply E_AppAbs; assumption.
+    destruct (canonical_arrow _ _ _ _ V1 H1) as [[x [U0 [b ->]]] | [v0 [-> V0]]].
+    + destruct (subst_total x (t_up t2 U0) b) as [r Hr].
+      exists r. apply E_AppAbs; assumption.
+    + eexists. apply E_AppUp; assumption.
   - left. apply v_true.
   - left. apply v_false.
   - left. apply v_nv. apply nv_zero.
@@ -627,13 +714,27 @@ Proof.
   - (* T-Proj *)
     right.
     destruct (IH1 eq_refl) as [V | [u S]]; [ | eexists; apply E_Proj; eauto ].
-    destruct (canonical_record _ _ _ V H1) as [fl [-> Vs]].
-    destruct (inv_rcd _ _ _ H1) as [ltTs [E1 [E2 _]]]. injection E2 as E2.
-    symmetry in E2. destruct (split_fields _ _ _ _ _ E2) as [A [u [B [E3 [E4 E5]]]]].
-    subst. rewrite map_app in *. simpl in *.
-    apply Forall_app in Vs. destruct Vs as [Va Vb]. inversion Vb; subst.
-    exists u. apply E_ProjRcd; try assumption.
-    rewrite labels_same. exact Hn.
+    assert (EF : exists F, R0 = T_Fields F) by (inversion HL; subst; eauto).
+    destruct EF as [F ->].
+    destruct (canonical_record _ _ _ V H1) as [[fl [-> Vs]] | [v0 [-> V0]]].
+    + (* a record: the field is there *)
+      destruct (inv_rcd _ _ _ H1) as [ltTs [E1 [E2 _]]]. injection E2 as E2. subst.
+      destruct (lookup_split _ _ _ HL) as [pre [post [E3 Hn]]].
+      destruct (split_fields _ _ _ _ _ E3) as [A [u [B [E4 [E5 E6]]]]].
+      subst. rewrite map_app in *. simpl in *.
+      apply Forall_app in Vs. destruct Vs as [Va Vb]. inversion Vb; subst.
+      exists u. apply E_ProjRcd; try assumption.
+      rewrite labels_same. exact Hn.
+    + (* an upcast record: the upcast passes to the field *)
+      eexists. apply E_ProjUp; eassumption.
+  - (* T-Up: kept where it is to a function, a record or Top; gone at Bool and Nat *)
+    destruct (IH1 eq_refl) as [V | [u S']]; [ | right; eexists; apply E_Up; eauto ].
+    destruct T.
+    + right. eexists. apply E_UpBool. exact V.
+    + right. eexists. apply E_UpNat. exact V.
+    + left. apply v_up; [ exact V | constructor ].
+    + left. apply v_up; [ exact V | constructor ].
+    + left. apply v_up; [ exact V | constructor ].
   - (* up to bound names *)
     destruct (IH1 eq_refl) as [V | [u S]].
     + left. eapply is_v_aeq; eauto.
@@ -696,6 +797,8 @@ Proof.
 Qed.
 Lemma pmt_dot p t l : pmt p (t_dot t l) = t_dot (pmt p t) l.
 Proof. induction p as [| [a c] p IH]; simpl; [ | rewrite IH ]; reflexivity. Qed.
+Lemma pmt_up p t U : pmt p (t_up t U) = t_up (pmt p t) U.
+Proof. induction p as [| [a c] p IH]; simpl; [ | rewrite IH ]; reflexivity. Qed.
 
 Lemma aeq_pmt p t u : aeq t u -> aeq (pmt p t) (pmt p u).
 Proof.
@@ -711,9 +814,9 @@ Lemma typing_perm : forall Γ t T, types Γ t T ->
 Proof.
   intros Γ t T H.
   induction H as [Γ x T Hin | Γ x T1 t2 T2 r1 r2 Hd He Hn Ht IHt
-                 | Γ t1 t2 T12 T11 H1 IH1 H2 IH2 | Γ | Γ | Γ | Γ t1 H1 IH1
+                 | Γ t1 t2 T12 T11 U H1 IH1 H2 IH2 Hs | Γ | Γ | Γ | Γ t1 H1 IH1
                  | Γ t1 t2 t3 T H1 IH1 H2 IH2 H3 IH3 | ltTs Γ HF IHF
-                 | post pre Γ t l T H1 IH1 Hn | Γ a2 a2' T A H1 IH1]
+                 | Γ t l T R0 H1 IH1 HL | Γ t T S H1 IH1 Hs | Γ a2 a2' T A H1 IH1]
     using types_ind'; intros p Γ' Hc.
   - (* T-Var *)
     rewrite pmt_x. apply T_Var. apply Hc; [ assumption | simpl; auto ].
@@ -737,7 +840,7 @@ Proof.
       * intro E. apply pm_inj in E. contradiction.
       * intro E. apply Hz. left. rewrite <- E. eapply in_dom; eauto.
   - (* T-App *)
-    rewrite pmt_app. eapply T_App; [ apply IH1 | apply IH2 ];
+    rewrite pmt_app. eapply T_App; [ apply IH1 | apply IH2 | exact Hs ];
       intros; apply Hc; auto; simpl; rewrite in_app_iff; auto.
   - rewrite pmt_true. constructor.
   - rewrite pmt_false. constructor.
@@ -761,7 +864,10 @@ Proof.
     exists (fst (fst e), snd (fst e)). split; [ | exact Hfv ].
     apply in_map_iff. exists e. auto.
   - (* T-Proj *)
-    rewrite pmt_dot. eapply T_Proj; [ | exact Hn ].
+    rewrite pmt_dot. eapply T_Proj; [ | exact HL ].
+    apply IH1. intros. apply Hc; auto.
+  - (* T-Up *)
+    rewrite pmt_up. eapply T_Up; [ | exact Hs ].
     apply IH1. intros. apply Hc; auto.
   - (* up to bound names *)
     eapply types_alpha; [ apply aeq_pmt; exact A | ].
@@ -848,12 +954,13 @@ Proof.
   intro H.
   induction H as [x | | | | t xs H IH | x1 x2 t1 t2 H1 IH1 H2 IH2
                  | x1 x2 x3 t1 t2 t3 H1 IH1 H2 IH2 H3 IH3 | x T t1 r r1 H IH W
-                 | t l xs H IH | ltxs HF IHF | a1 a1' a2 A H IH]
+                 | t l xs H IH | t U xs H IH | ltxs HF IHF | a1 a1' a2 A H IH]
     using fv_rel_ind'; intro y; simpl; rewrite ?in_app_iff; try tauto.
   - apply IH.
   - rewrite IH1, IH2. tauto.
   - rewrite IH1, IH2, IH3. tauto.
   - rewrite (without_in _ _ _ W), in_remove_x, IH. tauto.
+  - apply IH.
   - apply IH.
   - (* a record *)
     rewrite Forall_forall in IHF. rewrite !in_flat_map. split.
@@ -876,7 +983,8 @@ Proof.
   induction H as [x t_1 | x t_1 x_1 N | x t_1 | x t_1 | x t_1 | x t_1 t_2 r1 H IH
                  | x t_1 t_2 t_3 t_4 r1 r2 r3 H1 IH1 H2 IH2 H3 IH3
                  | x t_1 t_2 t_3 r1 r2 H1 IH1 H2 IH2 | x t_1 x_1 T t_2 r1 r2 H IH F N1 N2
-                 | x t_1 t_2 l r1 H IH | lts x t_1 HF IHF | a1 a2 a2' a3 a3' a4 a4' A2 A3 A4 H IH]
+                 | x t_1 t_2 l r1 H IH | x t_1 t_2 U r1 H IH | lts x t_1 HF IHF
+                 | a1 a2 a2' a3 a3' a4 a4' A2 A3 A4 H IH]
     using subst_rel_ind'; intro y; simpl; rewrite ?in_app_iff, ?in_remove_x;
     repeat match goal with IH : forall y, In y _ -> _ |- _ => specialize (IH y) end;
     try (intuition congruence; fail).
@@ -898,7 +1006,8 @@ Proof.
   induction H as [x t_1 | x t_1 x_1 N | x t_1 | x t_1 | x t_1 | x t_1 t_2 r1 H IH
                  | x t_1 t_2 t_3 t_4 r1 r2 r3 H1 IH1 H2 IH2 H3 IH3
                  | x t_1 t_2 t_3 r1 r2 H1 IH1 H2 IH2 | x t_1 x_1 T t_2 r1 r2 H IH F N1 N2
-                 | x t_1 t_2 l r1 H IH | lts x t_1 HF IHF | a1 a2 a2' a3 a3' a4 a4' A2 A3 A4 H IH]
+                 | x t_1 t_2 l r1 H IH | x t_1 t_2 U r1 H IH | lts x t_1 HF IHF
+                 | a1 a2 a2' a3 a3' a4 a4' A2 A3 A4 H IH]
     using subst_rel_ind'; intros a c; simpl.
   - apply subst_1.
   - apply subst_2. intro E. apply sx_inj in E. contradiction.
@@ -916,6 +1025,7 @@ Proof.
       rewrite Stlc_x_swap_invol in Hin.
       apply N2. apply (fv_rel_fvs _ _ F). exact Hin.
   - apply subst_10. auto.
+  - apply subst_11. auto.
   - (* a record: field by field *)
     set (lts2 := map (fun e => (fst (fst e), sw a c (snd (fst e)), sw a c (snd e))) lts).
     assert (E1 : map (fun e => (fst e, sw a c (snd e))) (map (fun e => (fst (fst e), snd (fst e))) lts)
@@ -924,7 +1034,7 @@ Proof.
     assert (E2 : map (fun e => (fst e, sw a c (snd e))) (map (fun e => (fst (fst e), snd e)) lts)
                  = map (fun e => (fst (fst e), snd e)) lts2)
       by (unfold lts2; rewrite !map_map; reflexivity).
-    rewrite E1, E2. apply subst_11.
+    rewrite E1, E2. apply subst_12.
     apply Forall_forall. intros e2 He2. unfold lts2 in He2.
     apply in_map_iff in He2. destruct He2 as [e [Ee He]]. subst e2. simpl.
     rewrite Forall_forall in IHF. apply (IHF e He).
@@ -1024,6 +1134,20 @@ Proof.
     match goal with A : Stlc_t_aeq (t_dot b0 l0) _ |- _ => inversion A; subst end.
     destruct (IHsubst_rel _ _ eq_refl) as [r1 [Er D1]]. subst.
     match goal with A : Stlc_t_aeq _ (t_dot r1 l0) |- _ => inversion A; subst end.
+    eexists. split; [ reflexivity | ].
+    eapply subst_rel_alpha; eauto.
+Qed.
+
+Lemma sinv_up x v b U r : subst_rel x v (t_up b U) r ->
+  exists r1, r = t_up r1 U /\ subst_rel x v b r1.
+Proof.
+  intro H. remember (t_up b U) as u eqn:E. revert b U E.
+  induction H; intros b0 U0 E; try discriminate.
+  - injection E as E1 E2. subst. eauto.
+  - subst.
+    match goal with A : Stlc_t_aeq (t_up b0 U0) _ |- _ => inversion A; subst end.
+    destruct (IHsubst_rel _ _ eq_refl) as [r1 [Er D1]]. subst.
+    match goal with A : Stlc_t_aeq _ (t_up r1 U0) |- _ => inversion A; subst end.
     eexists. split; [ reflexivity | ].
     eapply subst_rel_alpha; eauto.
 Qed.
@@ -1161,7 +1285,7 @@ Lemma subst_typing_n n : forall b, size b <= n ->
 Proof.
   induction n as [| n IH]; intros b Hs x v r Γ Δ A T D Hv Hb He.
   - destruct b; simpl in Hs; lia.
-  - destruct b as [y | | | | a | a1 a2 a3 | a1 a2 | p U b | l | a lb]; simpl in Hs.
+  - destruct b as [y | | | | a | a1 a2 a3 | a1 a2 | p U b | l | a lb | a U]; simpl in Hs.
     + (* a variable *)
       apply inv_var in Hb. destruct (He _ _ Hb) as [[E1 E2] | [N Hin]];
         destruct (sinv_var _ _ _ _ D) as [[E Hr] | [N' Er]]; subst; try contradiction.
@@ -1177,8 +1301,8 @@ Proof.
       destruct (inv_if _ _ _ _ _ Hb) as [H1 [H2 H3]].
       constructor; [ eapply (IH a1) | eapply (IH a2) | eapply (IH a3) ]; eauto; lia.
     + destruct (sinv_app _ _ _ _ _ D) as [r1 [r2 [-> [D1 D2]]]].
-      destruct (inv_app _ _ _ _ Hb) as [B [H1 H2]].
-      eapply T_App; [ eapply (IH a1) | eapply (IH a2) ]; eauto; lia.
+      destruct (inv_app _ _ _ _ Hb) as [B [U [H1 [H2 Hsub]]]].
+      eapply T_App; [ eapply (IH a1) | eapply (IH a2) | exact Hsub ]; eauto; lia.
     + (* under a binder, by way of a name fresh for everything *)
       destruct (Stlc_x_fresh (x :: names v ++ names (t_lam p U b) ++ map fst Δ ++ map fst Γ))
         as [z Hz].
@@ -1206,8 +1330,12 @@ Proof.
       rewrite <- Ea, <- Eb. apply T_Rcd. exact F.
     + (* a projection *)
       destruct (sinv_dot _ _ _ _ _ D) as [r1 [-> D1]].
-      destruct (inv_dot _ _ _ _ Hb) as [pre [post [H1 Hn]]].
-      eapply T_Proj; [ | exact Hn ]. eapply (IH a); eauto. lia.
+      destruct (inv_dot _ _ _ _ Hb) as [R0 [H1 HL]].
+      eapply T_Proj; [ | exact HL ]. eapply (IH a); eauto. lia.
+    + (* an upcast *)
+      destruct (sinv_up _ _ _ _ _ D) as [r1 [-> D1]].
+      destruct (inv_up _ _ _ _ Hb) as [-> [S [H1 Hsub]]].
+      eapply T_Up; [ | exact Hsub ]. eapply (IH a); eauto. lia.
 Qed.
 
 Lemma subst_typing x v b r Γ Δ A T :
@@ -1240,16 +1368,19 @@ Proof.
   induction H as [t_1 t_2 t_1' H IH | v_1 t_2 t_2' V H IH | x T t_12 v_2 r1 V S
                  | t_1 t_1' H IH | t_2 t_3 | t_2 t_3 | t_1 t_2 t_3 t_1' H IH
                  | l2 l1 l v V2 V1 V Hn | t_1 l t_1' H IH | l1 l2 l t t_' V1 H IH
+                 | t U t_' H IH | v V | v V | v_1 T_1 T_2 v_2 V1 V2 | F v l T V HLr
                  | a1 a1' a2 a2' A1 A2 H IH];
     intros Γ T0 Ht.
   - (* E-App1 *)
-    destruct (inv_app _ _ _ _ Ht) as [A [H1 H2]]. eapply T_App; eauto.
+    destruct (inv_app _ _ _ _ Ht) as [A [U [H1 [H2 Hs]]]]. eapply T_App; eauto.
   - (* E-App2 *)
-    destruct (inv_app _ _ _ _ Ht) as [A [H1 H2]]. eapply T_App; eauto.
-  - (* E-AppAbs *)
-    destruct (inv_app _ _ _ _ Ht) as [A [Hl Hv]].
+    destruct (inv_app _ _ _ _ Ht) as [A [U [H1 [H2 Hs]]]]. eapply T_App; eauto.
+  - (* E-AppAbs: the argument goes in upcast to the parameter's type, so
+       what replaces x has exactly the type x had *)
+    destruct (inv_app _ _ _ _ Ht) as [A [U [Hl [Hv Hs]]]].
     destruct (inv_lam _ _ _ _ _ Hl) as [B [Earr Hall]].
     injection Earr as E1 E2. subst.
+    assert (Hup : types Γ (t_up v_2 T) T) by (eapply T_Up; eauto).
     destruct (Stlc_x_fresh (map fst Γ ++ names (t_lam x T t_12))) as [z Hz].
     assert (Tz : types ((z, T) :: Γ) (sw x z t_12) B) by (apply Hall; apart).
     (* the context for the body itself: x at its type, and Γ without x *)
@@ -1267,7 +1398,7 @@ Proof.
         rewrite Stlc_x_swap_fresh by assumption.
         right. apply filter_In. split; [ exact Hin | ].
         simpl. apply Bool.negb_true_iff. apply String.eqb_neq. exact Hyx. }
-    eapply subst_typing; [ eassumption | exact Hv | exact Tb | ].
+    eapply subst_typing; [ eassumption | exact Hup | exact Tb | ].
     intros y V' [Eq | Hin].
     + injection Eq as E1 E2. subst. left. auto.
     + apply filter_In in Hin. destruct Hin as [Hin Hneq]. simpl in Hneq.
@@ -1282,13 +1413,14 @@ Proof.
   - (* E-If *)
     destruct (inv_if _ _ _ _ _ Ht) as [H1 [H2 H3]]. constructor; auto.
   - (* E-ProjRcd: the field taken has the type the record's type gives it *)
-    destruct (inv_dot _ _ _ _ Ht) as [pre [post [H1 Hp]]].
-    destruct (inv_rcd _ _ _ H1) as [ltTs [E1 [E2 F]]]. injection E2 as E2.
-    pose proof (first_field _ _ _ _ _ _ _ _ E1 E2 Hn Hp) as Hin.
+    destruct (inv_dot _ _ _ _ Ht) as [R0 [H1 HL]].
+    destruct (inv_rcd _ _ _ H1) as [ltTs [E1 [-> F]]].
+    destruct (lookup_split _ _ _ HL) as [pre [post [E2 Hp]]].
+    pose proof (first_field _ _ _ _ _ _ _ _ E1 (eq_sym E2) Hn Hp) as Hin.
     rewrite Forall_forall in F. apply (F _ Hin).
   - (* E-Proj *)
-    destruct (inv_dot _ _ _ _ Ht) as [pre [post [H1 Hp]]].
-    eapply T_Proj; [ apply IH; exact H1 | exact Hp ].
+    destruct (inv_dot _ _ _ _ Ht) as [R0 [H1 HL]].
+    eapply T_Proj; [ apply IH; exact H1 | exact HL ].
   - (* E-Rcd: one field steps, and keeps its type *)
     destruct (inv_rcd _ _ _ Ht) as [ltTs [E1 [-> F]]].
     symmetry in E1. apply map_eq_app in E1. destruct E1 as [A [R [-> [Ea Er]]]].
@@ -1303,6 +1435,29 @@ Proof.
       by (rewrite !map_app; reflexivity).
     apply T_Rcd. apply Forall_app. split; [ assumption | ].
     constructor; [ simpl; auto | assumption ].
+  - (* E-Up *)
+    destruct (inv_up _ _ _ _ Ht) as [-> [S0 [H1 Hs]]].
+    eapply T_Up; [ apply IH; exact H1 | exact Hs ].
+  - (* E-UpBool: nothing is below Bool but Bool *)
+    destruct (inv_up _ _ _ _ Ht) as [-> [S0 [H1 Hs]]].
+    apply sub_bool in Hs. subst. exact H1.
+  - (* E-UpNat *)
+    destruct (inv_up _ _ _ _ Ht) as [-> [S0 [H1 Hs]]].
+    apply sub_nat in Hs. subst. exact H1.
+  - (* E-AppUp: the argument is upcast to what the function takes, and
+       the result to what the upcast promised *)
+    destruct (inv_app _ _ _ _ Ht) as [A [U [Hf [Hv Hs]]]].
+    destruct (inv_up _ _ _ _ Hf) as [Earr [S0 [H1 Hs1]]].
+    injection Earr as E1 E2. subst.
+    destruct (sub_arrow _ _ _ Hs1) as [S1 [S2 [-> [Hdom Hcod]]]].
+    eapply T_Up; [ | exact Hcod ].
+    eapply T_App; [ exact H1 | eapply T_Up; [ exact Hv | exact Hs ] | exact Hdom ].
+  - (* E-ProjUp: the field, at the type the upcast gave it *)
+    destruct (inv_dot _ _ _ _ Ht) as [R0 [H1 HL]].
+    destruct (inv_up _ _ _ _ H1) as [-> [S0 [Hv Hs]]].
+    pose proof (lookup_det _ _ _ _ HL HLr) as E. subst.
+    destruct (sub_fields _ _ _ _ Hs HLr) as [Sl [HLs Hsl]].
+    eapply T_Up; [ | exact Hsl ]. eapply T_Proj; eassumption.
   - (* up to bound names *)
     eapply types_alpha; [ exact A2 | ].
     apply IH. eapply types_alpha; [ symmetry; exact A1 | exact Ht ].
@@ -1360,27 +1515,14 @@ Proof.
 Qed.
 
 (* In a context that gives each name one type, a term has at most one type. *)
-(* two splittings of one list at the first field with a label agree on it *)
-Lemma first_unique {Y : Type} :
-  forall (pre pre2 : list (Stlc_l * Y)) (l : Stlc_l) (T T2 : Y) (post post2 : list (Stlc_l * Y)),
-  (pre ++ (l, T) :: post = pre2 ++ (l, T2) :: post2)%list ->
-  ~ In l (map fst pre) -> ~ In l (map fst pre2) -> T = T2.
-Proof.
-  induction pre as [| p pre IH]; intros [| p2 pre2] l T T2 post post2 E N1 N2; simpl in *.
-  - congruence.
-  - injection E as E1 E2. subst. simpl in N2. tauto.
-  - injection E as E1 E2. subst. simpl in N1. tauto.
-  - injection E as E1 E2. eapply IH; eauto.
-Qed.
-
 Lemma unique_types_holds : forall Γ t T1, types Γ t T1 ->
   functional Γ -> forall T2, types Γ t T2 -> T1 = T2.
 Proof.
   intros Γ t T1 H.
   induction H as [Γ x T Hin | Γ x T1 t2 T2 r1 r2 Hd He Hn Ht IHt
-                 | Γ t1 t2 T12 T11 H1 IH1 H2 IH2 | Γ | Γ | Γ | Γ t1 H1 IH1
+                 | Γ t1 t2 T12 T11 U H1 IH1 H2 IH2 Hs | Γ | Γ | Γ | Γ t1 H1 IH1
                  | Γ t1 t2 t3 T H1 IH1 H2 IH2 H3 IH3 | ltTs Γ HF IHF
-                 | post pre Γ t l T H1 IH1 Hn | Γ a2 a2' T A H1 IH1]
+                 | Γ t l T R0 H1 IH1 HL | Γ t T S H1 IH1 Hs | Γ a2 a2' T A H1 IH1]
     using types_ind'; intros F T2' Hsnd.
   - (* T-Var *)
     apply inv_var in Hsnd. eapply F; eauto.
@@ -1399,7 +1541,7 @@ Proof.
       * intro Eq. rewrite Eq in Hin. apply Hn. eapply in_dom; eauto.
       * intro Eq. rewrite Eq in Hin. apply Hz. apply in_or_app. left. eapply in_dom; eauto.
   - (* T-App *)
-    destruct (inv_app _ _ _ _ Hsnd) as [A [H1' H2'']].
+    destruct (inv_app _ _ _ _ Hsnd) as [A [U' [H1' [H2'' _]]]].
     specialize (IH1 F _ H1'). injection IH1 as E1 E2. assumption.
   - symmetry. eapply inv_true; eauto.
   - symmetry. eapply inv_false; eauto.
@@ -1414,9 +1556,10 @@ Proof.
     injection E1 as Ea Eb Ec. subst. inversion F2; subst. simpl in *.
     f_equal; [ f_equal; apply Hh; assumption | apply IHr; assumption ].
   - (* T-Proj: the record's type is unique, and so is its first field with the label *)
-    destruct (inv_dot _ _ _ _ Hsnd) as [pre2 [post2 [H2 Hn2]]].
-    specialize (IH1 F _ H2). injection IH1 as E.
-    eapply first_unique; eauto.
+    destruct (inv_dot _ _ _ _ Hsnd) as [R2 [H2 HL2]].
+    specialize (IH1 F _ H2). subst. eapply lookup_det; eauto.
+  - (* T-Up: the type it is upcast to *)
+    destruct (inv_up _ _ _ _ Hsnd) as [E _]. auto.
   - (* up to bound names *)
     apply IH1; [ assumption | ].
     eapply types_alpha; [ symmetry; exact A | exact Hsnd ].
