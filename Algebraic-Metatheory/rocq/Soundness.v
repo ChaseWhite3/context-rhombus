@@ -387,7 +387,10 @@ Proof. apply (subst_total_n (size t)). lia. Qed.
 
    A derivation need not end in the rule for the term's form: it can end
    in the rule that typing holds up to bound names. So each of these goes
-   through the whole derivation. *)
+   through the whole derivation. For the forms that neither bind nor hold
+   a list the export has done that, as `types_inv_t_app` and the like, and
+   these are those lemmas under the names the proofs below use. The two
+   that are left, an abstraction and a record, are proved here. *)
 
 Ltac alpha_case :=
   subst;
@@ -396,75 +399,36 @@ Ltac alpha_case :=
   end.
 
 Lemma inv_true Γ T : types Γ t_true T -> T = T_Bool.
-Proof.
-  intro H. remember t_true as t eqn:E. induction H; try discriminate; auto. alpha_case. auto.
-Qed.
+Proof. apply types_inv_t_true. Qed.
 
 Lemma inv_false Γ T : types Γ t_false T -> T = T_Bool.
-Proof.
-  intro H. remember t_false as t eqn:E. induction H; try discriminate; auto. alpha_case. auto.
-Qed.
+Proof. apply types_inv_t_false. Qed.
 
 Lemma inv_zero Γ T : types Γ t_zero T -> T = T_Nat.
-Proof.
-  intro H. remember t_zero as t eqn:E. induction H; try discriminate; auto. alpha_case. auto.
-Qed.
+Proof. apply types_inv_t_zero. Qed.
 
 Lemma inv_var Γ x T : types Γ (t_x x) T -> In (x, T) Γ.
-Proof.
-  intro H. remember (t_x x) as t eqn:E. induction H; try discriminate.
-  - injection E as E. subst. assumption.
-  - alpha_case. auto.
-Qed.
+Proof. apply types_inv_t_x. Qed.
 
 Lemma inv_succ Γ t T : types Γ (t_succ t) T -> T = T_Nat /\ types Γ t T_Nat.
-Proof.
-  intro H. remember (t_succ t) as u eqn:E. revert t E.
-  induction H; intros t0 E; try discriminate.
-  - injection E as E. subst. auto.
-  - alpha_case.
-    match goal with IH : forall t, _ = t_succ t -> _ |- _ => destruct (IH _ eq_refl) as [E Ht] end.
-    split; [ exact E | eapply types_alpha; eauto ].
-Qed.
+Proof. apply types_inv_t_succ. Qed.
 
 Lemma inv_if Γ t1 t2 t3 T :
   types Γ (t_if t1 t2 t3) T -> types Γ t1 T_Bool /\ types Γ t2 T /\ types Γ t3 T.
-Proof.
-  intro H. remember (t_if t1 t2 t3) as u eqn:E. revert t1 t2 t3 E.
-  induction H; intros u1 u2 u3 E; try discriminate.
-  - injection E as E1 E2 E3. subst. auto.
-  - alpha_case.
-    match goal with IH : forall a b c, _ = t_if a b c -> _ |- _ =>
-      destruct (IH _ _ _ eq_refl) as [H1 [H2 H3]] end.
-    repeat split; eapply types_alpha; eauto.
-Qed.
+Proof. apply types_inv_t_if. Qed.
 
 (* an application: the function's type, and the argument at a subtype of
    what it takes *)
 Lemma inv_app Γ t1 t2 T :
   types Γ (t_app t1 t2) T ->
   exists A U, types Γ t1 (T_arrow A T) /\ types Γ t2 U /\ sub U A.
-Proof.
-  intro H. remember (t_app t1 t2) as u eqn:E. revert t1 t2 E.
-  induction H; intros u1 u2 E; try discriminate.
-  - injection E as E1 E2. subst. eauto.
-  - alpha_case.
-    match goal with IH : forall a b, _ = t_app a b -> _ |- _ =>
-      destruct (IH _ _ eq_refl) as [A [U [H1 [H2 Hs]]]] end.
-    exists A, U. repeat split; [ eapply types_alpha; eauto | eapply types_alpha; eauto | exact Hs ].
-Qed.
+Proof. apply types_inv_t_app. Qed.
 
 (* an upcast has the type it is upcast to, from a subtype *)
 Lemma inv_up Γ t U T :
   types Γ (t_up t U) T -> T = U /\ exists S, types Γ t S /\ sub S U.
 Proof.
-  intro H. remember (t_up t U) as u eqn:E. revert t U E.
-  induction H; intros t0 U0 E; try discriminate.
-  - injection E as E1 E2. subst. eauto.
-  - alpha_case.
-    match goal with IH : forall a b, _ = t_up a b -> _ |- _ =>
-      destruct (IH _ _ eq_refl) as [E [S [H1 Hs]]] end.
-    split; [ exact E | ]. exists S. split; [ eapply types_alpha; eauto | exact Hs ].
+  intro H. destruct (types_inv_t_up _ _ _ _ H) as [S [E [H1 Hs]]]. eauto.
 Qed.
 
 (* an abstraction has an arrow type from its annotation *)
@@ -518,15 +482,7 @@ Qed.
 (* a projection: its type is the type of the first field with the label *)
 Lemma inv_dot Γ t l T : types Γ (t_dot t l) T ->
   exists R0, types Γ t R0 /\ lookup R0 l T.
-Proof.
-  intro H. remember (t_dot t l) as u eqn:E. revert t l E.
-  induction H; intros t0 l0 E; try discriminate.
-  - injection E as E1 E2. subst. eauto.
-  - alpha_case.
-    match goal with IH : forall a b, _ = t_dot a b -> _ |- _ =>
-      destruct (IH _ _ eq_refl) as [R0 [H1 H2]] end.
-    exists R0. split; [ eapply types_alpha; eauto | assumption ].
-Qed.
+Proof. apply types_inv_t_dot. Qed.
 
 (* ---------------------------------------------------------------------- *)
 (* Looking a label up in a record type *)
@@ -1048,109 +1004,54 @@ Qed.
    a derivation can end in the rule for bound names, so each goes through
    the whole derivation. *)
 
+(* The export's lemmas say what the result is up to bound names. A result
+   that is equal up to bound names to a term of some form is of that form,
+   so here each is said with an equation. *)
+Ltac of_that_form A :=
+  inversion A; subst; repeat eexists; repeat split;
+  first [ reflexivity
+        | eapply subst_rel_alpha; [ reflexivity | reflexivity | eassumption | eassumption ] ].
+
 Lemma sinv_var x v y r : subst_rel x v (t_x y) r ->
   (y = x /\ aeq r v) \/ (y <> x /\ r = t_x y).
 Proof.
-  intro H. remember (t_x y) as b eqn:E. revert y E.
-  induction H; intros y0 E; try discriminate.
-  - injection E as E. subst. left. split; reflexivity.
-  - injection E as E. subst. right. auto.
-  - subst.
-    match goal with A : Stlc_t_aeq (t_x y0) _ |- _ => inversion A; subst end.
-    destruct (IHsubst_rel _ eq_refl) as [[E Hr] | [N Er]].
-    + left. split; [ exact E | ].
-      etransitivity; [ eassumption | ]. etransitivity; [ exact Hr | ]. symmetry. assumption.
-    + right. split; [ exact N | ]. subst.
-      match goal with A : Stlc_t_aeq _ (t_x y0) |- _ => inversion A; subst end. reflexivity.
+  intro H. destruct (subst_rel_inv_t_x _ _ _ _ H) as [[E A] | [A N]].
+  - left. split; [ congruence | exact A ].
+  - right. split; [ exact N | inversion A; reflexivity ].
 Qed.
 
-Ltac sinv_const :=
-  let H := fresh "H" in
-  intro H;
-  match type of H with subst_rel _ _ ?c _ => remember c as b eqn:E end;
-  induction H; try discriminate; auto;
-  subst;
-  match goal with A : Stlc_t_aeq ?c _ |- _ => is_constructor c; inversion A; subst end;
-  match goal with IH : ?c = ?c -> _ |- _ => specialize (IH eq_refl); subst end;
-  match goal with A : Stlc_t_aeq _ _ |- _ => inversion A; subst end; reflexivity.
-
 Lemma sinv_true x v r : subst_rel x v t_true r -> r = t_true.
-Proof. sinv_const. Qed.
+Proof. intro H. apply subst_rel_inv_t_true in H. inversion H. reflexivity. Qed.
 Lemma sinv_false x v r : subst_rel x v t_false r -> r = t_false.
-Proof. sinv_const. Qed.
+Proof. intro H. apply subst_rel_inv_t_false in H. inversion H. reflexivity. Qed.
 Lemma sinv_zero x v r : subst_rel x v t_zero r -> r = t_zero.
-Proof. sinv_const. Qed.
+Proof. intro H. apply subst_rel_inv_t_zero in H. inversion H. reflexivity. Qed.
 
 Lemma sinv_succ x v b r : subst_rel x v (t_succ b) r ->
   exists r1, r = t_succ r1 /\ subst_rel x v b r1.
-Proof.
-  intro H. remember (t_succ b) as u eqn:E. revert b E.
-  induction H; intros b0 E; try discriminate.
-  - injection E as E. subst. eauto.
-  - subst.
-    match goal with A : Stlc_t_aeq (t_succ b0) _ |- _ => inversion A; subst end.
-    destruct (IHsubst_rel _ eq_refl) as [r1 [Er D1]]. subst.
-    match goal with A : Stlc_t_aeq _ (t_succ r1) |- _ => inversion A; subst end.
-    eexists. split; [ reflexivity | ].
-    eapply subst_rel_alpha; eauto.
-Qed.
+Proof. intro H. destruct (subst_rel_inv_t_succ _ _ _ _ H) as [r1 [A D]]. of_that_form A. Qed.
 
 Lemma sinv_if x v b1 b2 b3 r : subst_rel x v (t_if b1 b2 b3) r ->
   exists r1 r2 r3, r = t_if r1 r2 r3 /\
     subst_rel x v b1 r1 /\ subst_rel x v b2 r2 /\ subst_rel x v b3 r3.
 Proof.
-  intro H. remember (t_if b1 b2 b3) as u eqn:E. revert b1 b2 b3 E.
-  induction H; intros c1 c2 c3 E; try discriminate.
-  - injection E as E1 E2 E3. subst. eauto 8.
-  - subst.
-    match goal with A : Stlc_t_aeq (t_if c1 c2 c3) _ |- _ => inversion A; subst end.
-    destruct (IHsubst_rel _ _ _ eq_refl) as [r1 [r2 [r3 [Er [D1 [D2 D3]]]]]]. subst.
-    match goal with A : Stlc_t_aeq _ (t_if r1 r2 r3) |- _ => inversion A; subst end.
-    do 3 eexists. split; [ reflexivity | ].
-    repeat split; eapply subst_rel_alpha; eauto.
+  intro H. destruct (subst_rel_inv_t_if _ _ _ _ _ _ H) as [r1 [r2 [r3 [A [D1 [D2 D3]]]]]].
+  of_that_form A.
 Qed.
 
 Lemma sinv_app x v b1 b2 r : subst_rel x v (t_app b1 b2) r ->
   exists r1 r2, r = t_app r1 r2 /\ subst_rel x v b1 r1 /\ subst_rel x v b2 r2.
 Proof.
-  intro H. remember (t_app b1 b2) as u eqn:E. revert b1 b2 E.
-  induction H; intros c1 c2 E; try discriminate.
-  - injection E as E1 E2. subst. eauto 6.
-  - subst.
-    match goal with A : Stlc_t_aeq (t_app c1 c2) _ |- _ => inversion A; subst end.
-    destruct (IHsubst_rel _ _ eq_refl) as [r1 [r2 [Er [D1 D2]]]]. subst.
-    match goal with A : Stlc_t_aeq _ (t_app r1 r2) |- _ => inversion A; subst end.
-    do 2 eexists. split; [ reflexivity | ].
-    split; eapply subst_rel_alpha; eauto.
+  intro H. destruct (subst_rel_inv_t_app _ _ _ _ _ H) as [r1 [r2 [A [D1 D2]]]]. of_that_form A.
 Qed.
 
 Lemma sinv_dot x v b l r : subst_rel x v (t_dot b l) r ->
   exists r1, r = t_dot r1 l /\ subst_rel x v b r1.
-Proof.
-  intro H. remember (t_dot b l) as u eqn:E. revert b l E.
-  induction H; intros b0 l0 E; try discriminate.
-  - injection E as E1 E2. subst. eauto.
-  - subst.
-    match goal with A : Stlc_t_aeq (t_dot b0 l0) _ |- _ => inversion A; subst end.
-    destruct (IHsubst_rel _ _ eq_refl) as [r1 [Er D1]]. subst.
-    match goal with A : Stlc_t_aeq _ (t_dot r1 l0) |- _ => inversion A; subst end.
-    eexists. split; [ reflexivity | ].
-    eapply subst_rel_alpha; eauto.
-Qed.
+Proof. intro H. destruct (subst_rel_inv_t_dot _ _ _ _ _ H) as [r1 [A D]]. of_that_form A. Qed.
 
 Lemma sinv_up x v b U r : subst_rel x v (t_up b U) r ->
   exists r1, r = t_up r1 U /\ subst_rel x v b r1.
-Proof.
-  intro H. remember (t_up b U) as u eqn:E. revert b U E.
-  induction H; intros b0 U0 E; try discriminate.
-  - injection E as E1 E2. subst. eauto.
-  - subst.
-    match goal with A : Stlc_t_aeq (t_up b0 U0) _ |- _ => inversion A; subst end.
-    destruct (IHsubst_rel _ _ eq_refl) as [r1 [Er D1]]. subst.
-    match goal with A : Stlc_t_aeq _ (t_up r1 U0) |- _ => inversion A; subst end.
-    eexists. split; [ reflexivity | ].
-    eapply subst_rel_alpha; eauto.
-Qed.
+Proof. intro H. destruct (subst_rel_inv_t_up _ _ _ _ _ H) as [r1 [A D]]. of_that_form A. Qed.
 
 (* A record's substitution goes field by field. If the derivation went
    through other records, equal up to bound names, the fields are these. *)

@@ -302,7 +302,9 @@
   ;; `goal` is given the translator and returns the conclusion; `patterns`
   ;; are everything the rule mentions. Returns the constructor's type, as
   ;; lines.
-  (define (translate-rule patterns premises goal)
+  ;; `info`, if given, is called with the rule's variables, each with its
+  ;; type, and its premises.
+  (define (translate-rule patterns premises goal [info #f])
     (define vars '())                 ; (name . type-string), newest first
     (define conditions '())           ; premises this translation adds, newest first
     ;; Variables under `...`. Those that stand under the same ellipsis
@@ -719,6 +721,7 @@
                (define type (cdar vs))
                (define-values (same rest) (splitf-at vs (lambda (v) (equal? (cdr v) type))))
                (cons (format "(~a : ~a)" (string-join (map car same) " ") type) (group rest))])))
+    (when info (info (reverse vars) (append (reverse conditions) hyps)))
     (append (if (null? binders) '() (list (format "forall ~a," (string-join binders " "))))
             (map (lambda (h) (format "~a ->" h)) (append (reverse conditions) hyps))
             (list conclusion)))
@@ -859,6 +862,7 @@
 
   ;; what is known about names of one kind: the exchange of two names, and
   ;; the lemma that a fresh one exists. Stated once however many types use it.
+  (define binding-constructors (make-hash)) ; the constructors that bind
   (define atoms (make-hasheq)) ; atom nonterminal -> (list swap-x fresh)
   (define list-lemmas? #f)
   (define (names-of-kind atom)
@@ -1185,7 +1189,9 @@
               (append aeq-cases
                       (list (list binders hyps (format "~a ~a" (papp ctor ps) (papp ctor qs))))))
         (define rule (fresh-name (format "aeq_~a" ctor)))
-        (when binding (set! binder-rules (append binder-rules (list rule))))
+        (when binding
+          (hash-set! binding-constructors ctor #t)
+          (set! binder-rules (append binder-rules (list rule))))
         (emit "  | ~a : ~a~a" rule
               (if (null? binders) "" (format "forall ~a,~a" (string-join binders " ")
                                              (if (null? hyps) " " "")))
@@ -1408,6 +1414,207 @@
                   #:keyword (if (zero? k) "Inductive" "with")
                   #:end? (= k (sub1 (length within))))))
 
+  ;; ---- what a derivation says about a term of a given form ----
+  ;;
+  ;; For a relation that holds up to bound names, `inversion` on a
+  ;; derivation does not give the rule for the term's form: the derivation
+  ;; may end in the rule for bound names. So for each constructor C there is
+  ;; a lemma, `rel_inv_C`: a derivation about `C p ...` gives the premises
+  ;; of one of the rules for C, said of p ... themselves. It is proved
+  ;; through the whole derivation, moving each premise from a term that
+  ;; differs in bound names back to the one asked about.
+  ;;
+  ;; That move is only possible where a premise is itself a relation that
+  ;; holds up to bound names, about the constructor's parts as they are. A
+  ;; constructor that binds, or holds a list, or a rule that says more of a
+  ;; part (that it is a value, or what it is inside a larger term), is left
+  ;; to be done by hand, and no lemma is written for it.
+  (define alpha-rules (make-hash)) ; relation -> its rule for bound names
+  (define (identifier-tokens str) (regexp-match* #px"(?:\\p{L}|_)(?:\\p{L}|\\p{N}|_|')*" str))
+  (define (rename-tokens str names) ; names: hash from identifier to identifier
+    (regexp-replace* #px"(?:\\p{L}|_)(?:\\p{L}|\\p{N}|_|')*" str (lambda (tok) (hash-ref names tok tok))))
+  ;; "f a (g b) c" -> '("f" "a" "(g b)" "c"), with one pair of outer parentheses taken off first
+  (define (application-parts str)
+    (define inner
+      (if (and (> (string-length str) 1) (char=? (string-ref str 0) #\()
+               (char=? (string-ref str (sub1 (string-length str))) #\))
+               ;; the first parenthesis closes at the end
+               (let loop ([i 1] [depth 1])
+                 (cond [(= i (sub1 (string-length str))) #t]
+                       [(char=? (string-ref str i) #\() (loop (add1 i) (add1 depth))]
+                       [(char=? (string-ref str i) #\)) (and (> depth 1) (loop (add1 i) (sub1 depth)))]
+                       [else (loop (add1 i) depth)])))
+          (substring str 1 (sub1 (string-length str)))
+          str))
+    (let loop ([chars (string->list inner)] [depth 0] [current '()] [parts '()])
+      (define (flush) (if (null? current) parts (cons (list->string (reverse current)) parts)))
+      (cond
+        [(null? chars) (reverse (flush))]
+        [(and (char=? (car chars) #\space) (zero? depth)) (loop (cdr chars) depth '() (flush))]
+        [else
+         (loop (cdr chars)
+               (cond [(memv (car chars) '(#\( #\[)) (add1 depth)]
+                     [(memv (car chars) '(#\) #\])) (sub1 depth)]
+                     [else depth])
+               (cons (car chars) current) parts)])))
+  (define (emit-inversions rel types rules rule-parts)
+    (define alpha-type-names
+      (for/list ([(m a) (in-hash aeq-names)]) (type-name m)))
+    (define (alpha-position? t)
+      (match t [`(nt ,n) (and (hash-ref aeq-names (main-of n) #f) #t)] [_ #f]))
+    (define all-exported? (for/and ([r (in-list rules)]) (not (eq? (car r) 'skip))))
+    (define parts ; (list constructor variables premises arguments), without the rule for bound names
+      (for/list ([r (in-list rules)] #:when (hash-ref rule-parts (car r) #f))
+        (cons (car r) (hash-ref rule-parts (car r)))))
+    ;; the constructors of a type that neither bind nor hold a list: name and number of parts
+    (define (plain-constructors m)
+      (for/list ([p (in-list (prods-of m))]
+                 #:unless (hash-ref binding-constructors (hash-ref constructors (cons m p)) #f)
+                 #:unless (for/or ([a (in-list (if (pair? p) (shape-args p) '()))])
+                            (match a [`(list ,_) #t] [_ #f])))
+        (cons (hash-ref constructors (cons m p))
+              (cond [(pair? p) (length (shape-args p))]
+                    [(literal? p) 0]
+                    [else 1]))))
+    ;; the position the rules are about: the first that holds up to bound
+    ;; names where every rule has a constructor
+    (define principal
+      (for/first ([t (in-list types)] [i (in-naturals)]
+                  #:when (alpha-position? t)
+                  #:when (let ([cs (map (lambda (p) (hash-ref constructors (cons (main-of (cadr t)) p)))
+                                        (prods-of (main-of (cadr t))))])
+                           (for/and ([r (in-list parts)])
+                             (member (car (application-parts (list-ref (fourth r) i))) cs))))
+        i))
+    (when (and all-exported? principal (pair? parts))
+      (define n (length types))
+      (define m (main-of (cadr (list-ref types principal))))
+      (define aeq (hash-ref aeq-names m))
+      (define others (for/list ([i (in-range n)] #:unless (= i principal)) i))
+      (define (a i) (format "a~a" (add1 i)))
+      (for ([c+k (in-list (plain-constructors m))])
+        (define C (car c+k))
+        (define ps (for/list ([j (in-range 1 (add1 (cdr c+k)))]) (format "p~a" j)))
+        (define term (if (null? ps) C (format "(~a ~a)" C (string-join ps " "))))
+        ;; one case for each rule about C, or #f if a rule is not of the shape the proof handles
+        (define cases
+          (let/ec return
+            (for/list ([r (in-list parts)]
+                       #:when (equal? (car (application-parts (list-ref (fourth r) principal))) C))
+              (match-define (list _ vars hyps args) r)
+              (define names (make-hash))
+              (define (bound? v) (hash-ref names v #f))
+              (define (variable? str) (and (assoc str vars) #t))
+              ;; the constructor's parts are distinct variables
+              (define own (cdr (application-parts (list-ref args principal))))
+              (unless (and (= (length own) (length ps)) (andmap variable? own)
+                           (= (length (remove-duplicates own)) (length own)))
+                (return #f))
+              (for ([v (in-list own)] [p (in-list ps)]) (hash-set! names v p))
+              ;; each other position: a variable not met yet is that position;
+              ;; anything else is an equation
+              (define equations
+                (filter values
+                        (for/list ([i (in-list others)])
+                          (define pattern (list-ref args i))
+                          (cond
+                            [(and (variable? pattern) (not (bound? pattern)))
+                             (hash-set! names pattern (a i))
+                             #f]
+                            [else (cons i pattern)]))))
+              ;; the variables that stand for terms equal only up to bound names
+              (define moved
+                (for/list ([(v _) (in-hash names)]
+                           #:when (member (cdr (assoc v vars)) alpha-type-names))
+                  v))
+              (for ([e (in-list equations)])
+                (unless (alpha-position? (list-ref types (car e)))
+                  (when (for/or ([tok (in-list (identifier-tokens (cdr e)))]) (member tok moved))
+                    (return #f))))
+              (for ([h (in-list hyps)])
+                (when (for/or ([tok (in-list (identifier-tokens h))]) (member tok moved))
+                  (define parts-of-h (application-parts h))
+                  (unless (and (hash-ref alpha-rules (car parts-of-h) #f)
+                               (for/and ([arg (in-list (cdr parts-of-h))])
+                                 (or (member arg moved)
+                                     (not (for/or ([tok (in-list (identifier-tokens arg))])
+                                            (member tok moved))))))
+                    (return #f))))
+              (define existentials
+                (for/list ([v (in-list vars)] #:unless (bound? (car v)))
+                  (format "(~a : ~a)" (car v) (cdr v))))
+              (define conjuncts
+                (append
+                 (for/list ([e (in-list equations)])
+                   (if (alpha-position? (list-ref types (car e)))
+                       (format "~a ~a ~a" (hash-ref aeq-names (main-of (cadr (list-ref types (car e)))))
+                               (a (car e)) (rename-tokens (cdr e) names))
+                       (format "~a = ~a" (a (car e)) (rename-tokens (cdr e) names))))
+                 (for/list ([h (in-list hyps)]) (rename-tokens h names))))
+              (format "~a~a"
+                      (if (null? existentials) "" (format "exists ~a, " (string-join existentials " ")))
+                      (if (null? conjuncts) "True" (string-join conjuncts " /\\ "))))))
+        (when cases
+          (define lemma (fresh-name (format "~a_inv_~a" rel C)))
+          (define lemma-args
+            (for/list ([i (in-range n)]) (if (= i principal) term (a i))))
+          (define k (length cases))
+          ;; picks the j-th of k alternatives
+          (define (pick j)
+            (string-join (append (for/list ([_ (in-range j)]) "right")
+                                 (if (< j (sub1 k)) '("left") '())
+                                 '("idtac"))
+                         "; "))
+          (define (each-alternative finish)
+            (if (zero? k)
+                "fail"
+                (string-join (for/list ([j (in-range k)]) (format "~a; solve [ ~a ]" (pick j) finish))
+                             "\n              | ")))
+          (define transfers
+            (string-join
+             (for/list ([(r rule) (in-hash alpha-rules)])
+               (format "| solve [ eapply ~a; [ first [ eassumption | reflexivity ] .. | eassumption ] ]" rule))
+             "\n                              "))
+          (if (null? (append others ps))
+              (emit "Lemma ~a :" lemma)
+              (emit "Lemma ~a : forall ~a," lemma
+                    (string-join (append (map a others) ps) " ")))
+          (emit "  ~a ->" (string-join (cons rel lemma-args) " "))
+          (if (null? cases)
+              (emit "  False.")
+              (emit "  ~a."
+                    (string-join (for/list ([c (in-list cases)]) (format "(~a)" c)) "\n  \\/ ")))
+          (emit "Proof.")
+          (emit "  intros ~a H. remember ~a as u eqn:E. revert ~aE."
+                (string-join (append (map a others) ps) " ") term
+                (apply string-append (map (lambda (p) (string-append p " ")) ps)))
+          (emit "  induction H; intros ~aE; try discriminate."
+                (apply string-append (map (lambda (p) (string-append p " ")) ps)))
+          (emit "  all: first")
+          (emit "    [ (* a derivation that ends in the rule for bound names *)")
+          (emit "      subst;")
+          (emit "      match goal with A : ~a ~a _ |- _ => inversion A; subst; clear A end;" aeq
+                (if (null? ps) C (format "(~a ~a)" C (string-join (map (lambda (_) "_") ps) " "))))
+          (emit "      specialize (IH~a ~aeq_refl);" rel
+                (apply string-append (map (lambda (_) "_ ") ps)))
+          (emit "      repeat match goal with")
+          (emit "             | D : False |- _ => destruct D")
+          (emit "             | D : _ \\/ _ |- _ => destruct D")
+          (emit "             | D : exists _, _ |- _ => destruct D")
+          (emit "             | D : _ /\\ _ |- _ => destruct D")
+          (emit "             end;")
+          (emit "      subst;")
+          (emit "      first [ ~a ]"
+                (each-alternative
+                 (format "repeat eexists; repeat split;\n                      first [ eassumption | reflexivity\n                            | solve [ repeat first [ eassumption | reflexivity | symmetry; eassumption\n                                                   | etransitivity; [ eassumption | ] ] ]\n                              ~a ]"
+                         transfers)))
+          (emit "    | (* a derivation that ends in a rule for this form *)")
+          (emit "      inversion E; subst;")
+          (emit "      first [ ~a ] ]."
+                (each-alternative "repeat eexists; repeat split; first [ eassumption | reflexivity ]"))
+          (emit "Qed.")
+          (emit "")))))
+
   ;; judgments and metafunctions, in the order they were defined
   (for ([s (in-list sets)])
     (match-define (list name kind _ contract rules) s)
@@ -1416,6 +1623,7 @@
       (with-handlers ([unsupported? (lambda (e) e)])
         (string-join (append (map (lambda (t) (type->string t #t)) (contract-types s)) '("Prop"))
                      " -> ")))
+    (define rule-parts (make-hash)) ; a rule's constructor -> (list variables premises arguments)
     (cond
       [(unsupported? type)
        (set! skipped (add1 skipped))
@@ -1435,8 +1643,17 @@
                     [else (format "~a_~a" (if (eq? kind 'judgment) rel (ident kind)) k)])))
            (attempt (if label (format "rule ~s" label) (format "rule ~a" k)) c
                     (lambda ()
-                      (translate-rule (cons conclusion premises) premises
-                                      (lambda (tr tr-premise) (tr-premise conclusion)))))))
+                      (define position-types (contract-types s))
+                      (define args #f)
+                      (translate-rule
+                       (cons conclusion premises) premises
+                       (lambda (tr tr-premise)
+                         (unless (= (length (cdr conclusion)) (length position-types))
+                           (give-up "~a is given ~a terms" name (length (cdr conclusion))))
+                         (set! args (map tr (cdr conclusion) position-types))
+                         (string-join (cons rel args) " "))
+                       (lambda (vars hyps)
+                         (hash-set! rule-parts c (list vars hyps args))))))))
        ;; it holds of a term when it holds of one that differs in bound names
        (define types (contract-types s))
        (define alpha
@@ -1466,7 +1683,10 @@
                     (string-join (cons rel as) " "))))]
            [else '()]))
        (emit-rules rel type (append lines alpha))
-       (emit-induction rel type (length types) (append lines alpha))]))
+       (emit-induction rel type (length types) (append lines alpha))
+       (unless (null? alpha)
+         (hash-set! alpha-rules rel (car (car alpha)))
+         (emit-inversions rel types lines rule-parts))]))
   (when (> skipped 0)
     (emit "(* ~a part~a of the model ~a not exported; see the comments above. *)"
           skipped (if (= skipped 1) "" "s") (if (= skipped 1) "is" "are")))

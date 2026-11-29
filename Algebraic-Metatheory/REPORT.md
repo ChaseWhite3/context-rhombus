@@ -90,7 +90,10 @@ of names, and each piece is a lemma in the file:
   for the term's form; it can end in the rule for bound names. So what a
   typing or a substitution says about a term of a given form
   (`inv_app`, `inv_lam`, `sinv_lam`, ...) is each proved through the whole
-  derivation.
+  derivation. For the forms that neither bind nor hold a list the
+  export now writes and proves these (`types_inv_t_app`,
+  `subst_rel_inv_t_succ`, ...: 32 of them for this model), and the
+  file uses them; an abstraction and a record are still done by hand.
 - **Substitution is total** (`subst_total`), which progress needs to take
   the β step, and **commutes with an exchange of names** (`subst_swap`).
 - **Uniqueness of types needs a condition** that the statement first

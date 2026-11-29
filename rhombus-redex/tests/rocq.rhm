@@ -84,6 +84,17 @@ judgment closed(Lam):
     ─────────────────
     closed(t t)
 
+judgment wf(Lam):
+  ~mode: I
+  ~contract: t
+  rule "var":
+    wf(x)
+  rule "app":
+    wf(t₁)
+    wf(t₂)
+    ─────────────────
+    wf(t₁ t₂)
+
 // Two binding forms on one type, one with a subscripted binder that is not
 // the first name of its form.
 language Two:
@@ -401,3 +412,18 @@ module test:
   check has(up, "  | v_up : forall (v_1 : Up_t) (W_2 : Up_T),\n      is_v v_1 ->\n      is_W W_2 ->\n      is_v (t_up v_1 W_2)") ~is #true
   // the predicate on types comes before the one on terms that uses it
   check up.split("Inductive is_W")[0].contains("Inductive is_v") ~is #false
+
+  // For a judgment that holds up to bound names, a lemma for each form of
+  // term: what a derivation about a term of that form gives, said of the
+  // term's own parts.
+  check has(lam, "Lemma wf_inv_t_app : forall p1 p2,\n  wf (t_app p1 p2) ->\n  (wf p1 /\\ wf p2).") ~is #true
+  check has(lam, "Lemma wf_inv_t_x : forall p1,\n  wf (t_x p1) ->\n  (True).") ~is #true
+  // a form no rule is about: there is no derivation
+  check has(lam, "Lemma closed_inv_t_x : forall p1,\n  closed (t_x p1) ->\n  False.") ~is #true
+  // None where the generic proof would not go through: a rule that says
+  // the two parts of an application are the same term, and the form that
+  // binds, which needs a fresh name. Those are left to be done by hand.
+  check has(lam, "closed_inv_t_app") ~is #false
+  check has(lam, "wf_inv_t_lam") ~is #false
+  // and none for a judgment about terms with no binding in them
+  check has(arith, "_inv_") ~is #false

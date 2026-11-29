@@ -744,6 +744,31 @@ proofs. What is left out, with a comment saying so:
   of the kind bound;
 - a `~refers_to` that names more than one binder.
 
+**Inversion.** For a relation that holds up to bound names, Rocq's
+`inversion` on a derivation is little use: the derivation may end in the
+rule for bound names, about some other term that differs in them. So for
+each such relation and each form of term the export states and proves what
+a derivation about a term of that form gives, as `rel_inv_C`:
+
+```coq
+Lemma types_inv_t_app : forall a1 a3 p1 p2,
+  types a1 (t_app p1 p2) a3 ->
+  (exists (T_11 : Stlc_T) (T_2 : Stlc_T),
+     types a1 p1 (T_arrow T_11 a3) /\ types a1 p2 T_2 /\ sub T_2 T_11).
+```
+
+The premises are about `p1` and `p2` themselves, not about terms equal to
+them up to bound names: the proof moves each premise back. Where several
+rules are about one form the lemma is their disjunction, and where none is
+it concludes `False`. A position that holds up to bound names and is not
+the one the lemma is about is given up to bound names too (`aeq a4 (t_succ
+r1)`, not `a4 = t_succ r1`).
+
+A lemma is written only where the generic proof is known to go through.
+None is written for a constructor that binds or that holds a list, or
+where a rule says more of a part of the term than a relation that itself
+holds up to bound names: those need an argument of their own.
+
 **Modes** are not carried over. A judgment's inputs and outputs are all
 just positions of a relation. That a metafunction has one value for its
 arguments is a theorem to prove about `f_rel`, not something the definition
