@@ -1,5 +1,5 @@
 (* The language Stlc, exported from Redex by rhombus-redex. *)
-From Stdlib Require Import String Ascii List PeanoNat Lia RelationClasses.
+From Stdlib Require Import String Ascii List PeanoNat Lia RelationClasses Setoid.
 Import ListNotations.
 
 Definition Stlc_x : Type := string.
@@ -108,6 +108,27 @@ Proof. intros. Stlc_x_cases. Qed.
 Lemma Stlc_x_swap_left : forall a b, Stlc_x_swap a b a = b.
 Proof. intros. Stlc_x_cases. Qed.
 #[export] Hint Resolve Stlc_x_swap_invol Stlc_x_swap_comm Stlc_x_swap_swap : redex.
+Lemma Stlc_x_swap_same : forall a c, Stlc_x_swap a a c = c.
+Proof. intros. Stlc_x_cases. Qed.
+Lemma Stlc_x_swap_right : forall a b, Stlc_x_swap a b b = a.
+Proof. intros. Stlc_x_cases. Qed.
+Lemma Stlc_x_swap_inj : forall a b c d, Stlc_x_swap a b c = Stlc_x_swap a b d -> c = d.
+Proof. intros a b c d H. rewrite <- (Stlc_x_swap_invol a b c), H. apply Stlc_x_swap_invol. Qed.
+Lemma Stlc_x_swap_flip : forall a b c d, Stlc_x_swap a b c = d <-> c = Stlc_x_swap a b d.
+Proof. intros; split; intro; subst; rewrite Stlc_x_swap_invol; reflexivity. Qed.
+(* exchanging two names sends a name to one of the two, or leaves it *)
+Lemma Stlc_x_swap_cases : forall a b c,
+  Stlc_x_swap a b c = b /\ c = a \/ Stlc_x_swap a b c = a /\ c = b \/ Stlc_x_swap a b c = c /\ c <> a /\ c <> b.
+Proof.
+  intros a b c. unfold Stlc_x_swap.
+  destruct (String.eqb_spec c a); [ left; auto | ].
+  destruct (String.eqb_spec c b); [ right; left; auto | right; right; auto ].
+Qed.
+Lemma Stlc_x_swap_in_map : forall a b w l, In w (map (Stlc_x_swap a b) l) -> w = a \/ w = b \/ In w l.
+Proof.
+  intros a b w l H. apply in_map_iff in H. destruct H as [y [E Hy]]. subst.
+  destruct (Stlc_x_swap_cases a b y) as [[E _] | [[E _] | [E _]]]; rewrite E; auto.
+Qed.
 
 (* Names in t, which binds: λ x (T . t). *)
 Fixpoint Stlc_t_swap (a b : Stlc_x) (u : Stlc_t) : Stlc_t :=
@@ -421,6 +442,186 @@ Proof.
   - exact Stlc_t_aeq_refl.
   - exact Stlc_t_aeq_sym.
   - intros t u v H1 H2. exact (Stlc_t_aeq_trans t u H1 v H2).
+Qed.
+
+(* A list of names without one of them. *)
+Fixpoint Stlc_x_remove (x : Stlc_x) (l : list Stlc_x) : list Stlc_x :=
+  match l with
+  | [] => []
+  | y :: l => if String.eqb y x then Stlc_x_remove x l else y :: Stlc_x_remove x l
+  end.
+Lemma Stlc_x_remove_in : forall y x l, In y (Stlc_x_remove x l) <-> In y l /\ y <> x.
+Proof.
+  intros y x l. induction l as [| h l IH]; simpl; [ tauto | ].
+  destruct (String.eqb_spec h x); simpl; rewrite IH; intuition congruence.
+Qed.
+(* what it is for a name to be in a list, spelled out *)
+Ltac Stlc_x_ins :=
+  repeat first [ progress simpl | rewrite in_app_iff | rewrite Stlc_x_remove_in ].
+Ltac Stlc_x_ins_all :=
+  repeat first [ progress simpl in * | rewrite in_app_iff in * | rewrite Stlc_x_remove_in in * ].
+
+(* Free names in t. *)
+Fixpoint Stlc_t_fv (u : Stlc_t) : list Stlc_x :=
+  match u with
+  | t_x p1 => [p1]
+  | t_true => []
+  | t_false => []
+  | t_zero => []
+  | t_succ p1 => Stlc_t_fv p1
+  | t_if p1 p2 p3 => Stlc_t_fv p1 ++ Stlc_t_fv p2 ++ Stlc_t_fv p3
+  | t_app p1 p2 => Stlc_t_fv p1 ++ Stlc_t_fv p2
+  | t_lam p1 p2 p3 => Stlc_x_remove p1 (Stlc_t_fv p3)
+  | t_record p1 => flat_map (fun e => Stlc_t_fv (snd e)) p1
+  | t_dot p1 p2 => Stlc_t_fv p1
+  | t_up p1 p2 => Stlc_t_fv p1
+  end.
+
+Ltac Stlc_t_fv_ands :=
+  repeat match goal with D : _ /\ _ |- _ => destruct D end.
+Ltac Stlc_t_fv_at y :=
+  repeat match goal with IH : forall _ : Stlc_x, _ <-> _ |- _ => specialize (IH y) end.
+Ltac Stlc_t_fv_flips a c y :=
+  repeat match goal with
+         | p : Stlc_x |- _ =>
+             lazymatch goal with
+             | _ : Stlc_x_swap a c p = y <-> _ |- _ => fail
+             | _ => pose proof (Stlc_x_swap_flip a c p y); pose proof (Stlc_x_swap_flip a c y p)
+             end
+         end.
+(* a free name is a name *)
+Lemma Stlc_t_fv_names : forall u y, In y (Stlc_t_fv u) -> In y (Stlc_t_names u).
+Proof.
+  intros u y. induction u using Stlc_t_ind'; Stlc_x_ins;
+    first [ solve [ intuition ]
+          | match goal with
+            | IH : Forall _ _ |- _ =>
+                induction IH; Stlc_t_pairs; Stlc_x_ins_all; solve [ intuition ]
+            end ].
+Qed.
+Lemma Stlc_t_fv_swap : forall a c u y, In y (Stlc_t_fv (Stlc_t_swap a c u)) <-> In (Stlc_x_swap a c y) (Stlc_t_fv u).
+Proof.
+  intros a c u. induction u using Stlc_t_ind'; intro y; Stlc_x_ins;
+    repeat match goal with
+           | IH : Forall _ ?l |- context [flat_map ?F (map ?S ?l)] =>
+               let K := fresh "K" in
+               assert (K : forall y, In y (flat_map F (map S l)) <-> In (Stlc_x_swap a c y) (flat_map F l))
+                 by (clear - IH; induction IH; intro y'; Stlc_t_pairs; Stlc_x_ins_all;
+                     [ tauto | Stlc_t_fv_ands; Stlc_t_fv_at y'; Stlc_t_fv_flips a c y'; tauto ]);
+               clear IH
+           end;
+    Stlc_t_fv_at y; Stlc_t_fv_flips a c y; tauto.
+Qed.
+(* the free names of a body, seen through a fresh name for its binder *)
+Lemma Stlc_t_fv_open : forall p z u y, ~ In z (Stlc_t_names u) ->
+  (In y (Stlc_x_remove p (Stlc_t_fv u)) <-> In y (Stlc_t_fv (Stlc_t_swap p z u)) /\ y <> z).
+Proof.
+  intros p z u y Hz. rewrite Stlc_x_remove_in, Stlc_t_fv_swap.
+  assert (Hzu : ~ In z (Stlc_t_fv u)) by (intro K; apply Hz; apply Stlc_t_fv_names; exact K).
+  split.
+  - intros [Hy Hp]. assert (y <> z) by congruence. rewrite Stlc_x_swap_fresh; auto.
+  - intros [Hy Hyz].
+    destruct (Stlc_x_swap_cases p z y) as [[E F] | [[E F] | [E [F G]]]]; rewrite E in Hy; tauto.
+Qed.
+(* terms that differ only in bound names have the same free names *)
+Lemma Stlc_t_aeq_fv : forall t u, Stlc_t_aeq t u -> forall y, In y (Stlc_t_fv t) <-> In y (Stlc_t_fv u).
+Proof.
+  intros t u H. induction H using Stlc_t_aeq_ind'; intro y; simpl; rewrite ?in_app_iff;
+    repeat match goal with
+           | F : ~ In ?z (Stlc_t_names _) |- context [In ?y' (Stlc_x_remove ?p (Stlc_t_fv ?b))] =>
+               rewrite (Stlc_t_fv_open p z b y') by (clear - F; Stlc_x_ins_all; tauto)
+           end;
+    repeat match goal with
+           | HF : Forall2 _ ?l1 ?l2 |- context [flat_map ?F ?l1] =>
+               let K := fresh "K" in
+               assert (K : forall y, In y (flat_map F l1) <-> In y (flat_map F l2))
+                 by (clear - HF; induction HF; intro y'; Stlc_t_pairs; Stlc_x_ins_all;
+                     [ tauto | Stlc_t_fv_ands; subst; Stlc_t_fv_at y'; tauto ]);
+               clear HF
+           end;
+    Stlc_t_fv_at y; simpl; tauto.
+Qed.
+Lemma Stlc_t_swap_same : forall a u, Stlc_t_swap a a u = u.
+Proof.
+  intros a u. induction u using Stlc_t_ind'; simpl; rewrite ?Stlc_x_swap_same; f_equal;
+    first [ match goal with
+            | IH : Forall _ _ |- _ =>
+                induction IH; Stlc_t_pairs; simpl in *; rewrite ?Stlc_x_swap_same; congruence
+            end
+          | congruence | auto ].
+Qed.
+(* exchanging a name that is not free for one that does not occur changes
+   only bound names *)
+Lemma Stlc_t_aeq_swap_notfree : forall a c u,
+  ~ In a (Stlc_t_fv u) -> ~ In c (Stlc_t_names u) -> Stlc_t_aeq (Stlc_t_swap a c u) u.
+Proof.
+  intros a c u. induction u using Stlc_t_ind'; intros Ha Hc; Stlc_x_ins_all;
+    repeat match goal with
+           | |- context [Stlc_x_swap a c ?n] =>
+               rewrite (Stlc_x_swap_fresh a c n) by (clear - Ha Hc; intuition congruence)
+           end;
+    first
+      [ apply Stlc_t_aeq_refl
+      | (* a form that does not bind *)
+        constructor;
+        first [ match goal with IH : _ -> _ -> ?G |- ?G => apply IH; clear - Ha Hc; tauto end
+              | match goal with
+                | IH : Forall _ ?l |- Forall2 _ (map _ ?l) ?l =>
+                    induction IH; Stlc_t_pairs; Stlc_x_ins_all;
+                    [ constructor
+                    | Stlc_t_fv_ands; constructor;
+                      [ repeat split;
+                        first [ reflexivity
+                              | apply Stlc_x_swap_fresh; clear - Ha Hc; intuition congruence
+                              | match goal with IHe : _ -> _ -> ?G |- ?G => apply IHe; clear - Ha Hc; tauto end ]
+                      | match goal with IHl : _ -> _ -> ?G |- ?G => apply IHl; clear - Ha Hc; tauto end ] ]
+                end ]
+      | (* a form that binds: the bodies are compared at a fresh name *)
+        try match goal with
+            | |- context [Stlc_x_swap a c ?p] =>
+                destruct (String.eqb_spec p a);
+                [ subst p; rewrite Stlc_x_swap_left
+                | rewrite (Stlc_x_swap_fresh a c p) by (clear - Ha Hc n; intuition congruence) ]
+            end;
+        match goal with
+        | |- Stlc_t_aeq ?L ?R =>
+            let w := fresh "w" in
+            let Hw := fresh "Hw" in
+            destruct (Stlc_x_fresh (a :: c :: Stlc_t_names L ++ Stlc_t_names R)) as [w Hw];
+            assert (HwL : ~ In w (Stlc_t_names L))
+              by (intro K; apply Hw; do 2 apply in_cons; apply in_or_app; left; exact K);
+            assert (HwR : ~ In w (Stlc_t_names R))
+              by (intro K; apply Hw; do 2 apply in_cons; apply in_or_app; right; exact K);
+            Stlc_t_aeq_binder w;
+            first [ exact HwL | exact HwR
+                  | rewrite Stlc_t_swap_cancel by (Stlc_x_ins_all; intuition congruence); apply Stlc_t_aeq_refl
+                  | apply Stlc_t_aeq_swap;
+                    match goal with IH : _ -> _ -> ?G |- ?G => apply IH; intuition congruence end
+                  | match goal with IH : _ -> _ -> ?G |- ?G => apply IH; intuition congruence end ]
+        end ].
+Qed.
+
+Lemma aeq_t_lam_rename : forall z (p1 : Stlc_x) (p2 : Stlc_T) (p3 : Stlc_t),
+  ~ In z (Stlc_x_remove p1 (Stlc_t_fv p3)) ->
+  Stlc_t_aeq (t_lam p1 p2 p3) (t_lam z p2 (Stlc_t_swap p1 z p3)).
+Proof.
+  intros z p1 p2 p3; intros; Stlc_x_ins_all.
+  destruct (String.eqb_spec z p1); [ subst; rewrite ?Stlc_t_swap_same; apply Stlc_t_aeq_refl | ].
+  match goal with
+  | |- Stlc_t_aeq ?L _ =>
+      destruct (Stlc_x_fresh (z :: p1 :: Stlc_t_names L)) as [w Hw]
+  end.
+  Stlc_t_aeq_binder w;
+    first
+      [ apply Stlc_t_aeq_refl
+      | rewrite Stlc_t_swap_swap, (Stlc_x_swap_fresh z w p1), Stlc_x_swap_left by (Stlc_x_ins_all; intuition congruence);
+        apply Stlc_t_aeq_sym; apply Stlc_t_aeq_swap; apply Stlc_t_aeq_swap_notfree; Stlc_x_ins_all; intuition congruence
+      | Stlc_x_ins_all; rewrite ?Stlc_t_names_swap; intro K;
+        repeat match goal with
+               | D : _ \/ _ |- _ => destruct D
+               | D : In _ (map _ _) |- _ => apply Stlc_x_swap_in_map in D
+               end;
+        intuition congruence ].
 Qed.
 
 Inductive is_W : Stlc_T -> Prop :=

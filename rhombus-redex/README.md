@@ -744,6 +744,30 @@ proofs. What is left out, with a comment saying so:
   of the kind bound;
 - a `~refers_to` that names more than one binder.
 
+**Free names.** For a type that binds names of one kind, the export
+defines the free names of a term, `Lang_t_fv`: the names of a body without
+its binder. It proves what a proof about substitution or typing then needs:
+
+```coq
+Lemma Lam_t_fv_names : forall u y, In y (Lam_t_fv u) -> In y (Lam_t_names u).
+Lemma Lam_t_fv_swap : forall a c u y,
+  In y (Lam_t_fv (Lam_t_swap a c u)) <-> In (Lam_x_swap a c y) (Lam_t_fv u).
+Lemma Lam_t_aeq_fv : forall t u,
+  Lam_t_aeq t u -> forall y, In y (Lam_t_fv t) <-> In y (Lam_t_fv u).
+Lemma Lam_t_aeq_swap_notfree : forall a c u,
+  ~ In a (Lam_t_fv u) -> ~ In c (Lam_t_names u) -> Lam_t_aeq (Lam_t_swap a c u) u.
+Lemma aeq_t_lam_rename : forall z (p1 : Lam_x) (p2 : Lam_t),
+  ~ In z (Lam_x_remove p1 (Lam_t_fv p2)) ->
+  Lam_t_aeq (t_lam p1 p2) (t_lam z (Lam_t_swap p1 z p2)).
+```
+
+The last, one for each form that binds, is that a bound name can be any
+name not free in the body. With these come the small facts about
+exchanging two names (`Lam_x_swap_cases`, `_flip`, `_inj`, `_in_map`) and
+`Lam_t_swap_same`. Free names are not defined for a type that holds two
+kinds of name, or terms of another type with names in them; the file says
+so in a comment.
+
 **Inversion.** For a relation that holds up to bound names, Rocq's
 `inversion` on a derivation is little use: the derivation may end in the
 rule for bound names, about some other term that differs in them. So for

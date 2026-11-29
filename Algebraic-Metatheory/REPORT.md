@@ -75,12 +75,17 @@ closed).
 What the proofs needed beyond the argument in the book is the bookkeeping
 of names, and each piece is a lemma in the file:
 
-- **Free names** (`fvs`) and that terms equal up to bound names have the
-  same ones (`aeq_fvs`); that the exported free-names metafunction computes
-  them (`fv_rel_fvs`).
+- **Free names** (`Stlc_t_fv`) and that terms equal up to bound names have
+  the same ones (`Stlc_t_aeq_fv`); that the exported free-names
+  metafunction computes them (`fv_rel_fvs`).
 - **Renaming a bound name** to any name not free in the term
-  (`aeq_rename_bound_fv`), and that exchanging a name that is not free for
-  one that does not occur changes only bound names (`aeq_swap_notfree`).
+  (`aeq_t_lam_rename`), and that exchanging a name that is not free for
+  one that does not occur changes only bound names
+  (`Stlc_t_aeq_swap_notfree`).
+
+  These two pieces, except `fv_rel_fvs`, are no longer in the file: the
+  export defines the free names of a term and proves these about them, in
+  `Stlc.v`, as it does for any language that binds one kind of name.
 - **Typing under a change of names and context** (`typing_perm`): one
   lemma that is weakening, strengthening and renaming at once. It is stated
   for a sequence of exchanges of names because of the binder: going under

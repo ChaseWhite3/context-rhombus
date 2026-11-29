@@ -736,7 +736,7 @@
         (if (let any? ([l lang])
               (define e (exported-grammar l))
               (or (pair? (cadddr e)) (and (cadr e) (any? (cadr e)))))
-            "String Ascii List PeanoNat Lia RelationClasses"
+            "String Ascii List PeanoNat Lia RelationClasses Setoid"
             "String List"))
   (emit "Import ListNotations.")
   (emit "")
@@ -895,8 +895,21 @@
                                   (cons "«CASES»" (fresh-name (format "~a_cases" X)))
                                   (cons "«X»" X) (cons "«EQB»" eqb)))
                    out)
-          (hash-set! atoms atom (list swap-x fresh))
-          (list swap-x fresh))))
+          (hash-set! atoms atom (list swap-x fresh eqb))
+          (list swap-x fresh eqb))))
+  ;; a list of names without one of them: defined where free names first are
+  (define removes (make-hasheq))
+  (define (remove-of atom)
+    (or (hash-ref removes atom #f)
+        (let ()
+          (define X (type-name atom))
+          (define rm (fresh-name (format "~a_remove" X)))
+          (display (fill-in lemmas-remove
+                            (list (cons "«RM»" rm) (cons "«X»" X)
+                                  (cons "«EQB»" (third (names-of-kind atom)))))
+                   out)
+          (hash-set! removes atom rm)
+          rm)))
   ;; a template ends without the newline before its closing mark
   (define (fill-in text names)
     (string-append
@@ -1002,15 +1015,15 @@
                            [(name-of? k a) (format "~a a b ~a" (swap-x a) c)]
                            [else c]))
                    ", "))))
-    (define (element-names ks a)
+    (define (element-names ks a [names-fn (names-for a)])
       (if (single? ks)
-          (names-for a)
+          names-fn
           (format "(fun e => ~a)"
                   (string-join
                    (for/list ([k (in-list ks)] [i (in-naturals)]
                               #:when (or (eq? k 'rec) (name-of? k a)))
                      (define c (part "e" i (length ks)))
-                     (if (eq? k 'rec) (format "~a ~a" (names-for a) c) (format "[~a]" c)))
+                     (if (eq? k 'rec) (format "~a ~a" names-fn c) (format "[~a]" c)))
                    " ++ "))))
     ;; the relation between two elements, with `rel` between their terms
     (define (element-related ks rel)
@@ -1299,6 +1312,98 @@
                               common))
                out)
       (emit "")
+      ;; ---- free names ----
+      ;; Written for a type with one kind of name, where the proofs are
+      ;; known to go through.
+      (define free-why
+        (cond
+          [(null? forms) "nothing is bound in it itself"]
+          [(> (length kinds) 1) "it holds more than one kind of name"]
+          [(for*/or ([c (in-list cases)] [k (in-list (second c))]) (sub? k))
+           "it holds terms of another type with names"]
+          [(for/or ([c (in-list cases)]) (> (length (filter elems? (second c))) 1))
+           "a form of it holds more than one list"]
+          [else #f]))
+      (cond
+        [free-why (emit "(* The free names of ~a are not defined: ~a. *)" m free-why) (emit "")]
+        [else
+         (define a (car kinds))
+         (define X (type-name a))
+         (define rm (remove-of a))
+         (define eqb (third (names-of-kind a)))
+         (define fv (fresh-name (format "~a_fv" T)))
+         (emit "(* Free names in ~a. *)" m)
+         (emit "Fixpoint ~a (u : ~a) : list ~a :=" fv T X)
+         (emit "  match u with")
+         (for ([c (in-list cases)])
+           (match-define (list ctor ks _ binding) c)
+           (define ps (vars "p" (length ks)))
+           (define (in-scope? i)
+             (and binding (>= i (second binding)) (< i (+ (second binding) (third binding)))))
+           (define parts
+             (filter values
+                     (for/list ([p (in-list ps)] [k (in-list ks)] [i (in-naturals)])
+                       (cond
+                         [(elems? k)
+                          (and (ormap (lambda (x) (or (eq? x 'rec) (name-of? x a))) (cdr k))
+                               (format "flat_map ~a ~a" (element-names (cdr k) a fv) p))]
+                         [(and (eq? k 'rec) (in-scope? i))
+                          (format "~a ~a (~a ~a)" rm (list-ref ps (first binding)) fv p)]
+                         [(eq? k 'rec) (format "~a ~a" fv p)]
+                         [(and binding (= i (first binding))) #f]
+                         [(name-of? k a) (format "[~a]" p)]
+                         [else #f]))))
+           (emit "  | ~a => ~a" (app ctor ps) (if (null? parts) "[]" (string-join parts " ++ "))))
+         (emit "  end.")
+         (emit "")
+         (define filled
+           (append (list (cons "«FV»" fv) (cons "«RM»" rm) (cons "«SW»" (swap a))
+                         (cons "«NM»" (names-for a)) (cons "«SX»" (swap-x a)) (cons "«X»" X)
+                         (cons "«FRESH»" (second (names-of-kind a)))
+                         (cons "«EQB»" eqb))
+                   common))
+         (display (fill-in lemmas-free filled) out)
+         ;; a bound name can be any name that is not free in what it is bound in
+         (for ([c (in-list cases)] #:when (fourth c))
+           (match-define (list ctor ks types binding) c)
+           (define ps (vars "p" (length ks)))
+           (define binder (list-ref ps (first binding)))
+           (define (in-scope? i)
+             (and (>= i (second binding)) (< i (+ (second binding) (third binding)))))
+           (define renamed
+             (for/list ([p (in-list ps)] [k (in-list ks)] [i (in-naturals)])
+               (cond [(= i (first binding)) "z"]
+                     [(and (eq? k 'rec) (in-scope? i)) (format "(~a ~a z ~a)" (swap a) binder p)]
+                     [else p])))
+           (emit "Lemma ~a : forall z ~a," (fresh-name (format "aeq_~a_rename" ctor))
+                 (string-join (for/list ([p (in-list ps)] [t (in-list types)]) (format "(~a : ~a)" p t)) " "))
+           (for ([p (in-list ps)] [k (in-list ks)] [i (in-naturals)]
+                 #:when (and (eq? k 'rec) (in-scope? i)))
+             (emit "  ~~ In z (~a ~a (~a ~a)) ->" rm binder fv p))
+           (emit "  ~a ~a ~a." aeq (papp ctor ps) (papp ctor renamed))
+           (emit "Proof.")
+           (emit "  intros z ~a; intros; ~a_ins_all." (string-join ps " ") X)
+           (emit "  destruct (~a_spec z ~a); [ subst; rewrite ?~a_same; apply ~a_refl | ]."
+                 eqb binder (swap a) aeq)
+           (emit "  match goal with")
+           (emit "  | |- ~a ?L _ =>" aeq)
+           (emit "      destruct (~a (z :: ~a :: ~a L)) as [w Hw]" (second (names-of-kind a)) binder (names-for a))
+           (emit "  end.")
+           (emit "  ~a w;" bind)
+           (emit "    first")
+           (emit "      [ apply ~a_refl" aeq)
+           (emit "      | rewrite ~a_swap, (~a_fresh z w ~a), ~a_left by (~a_ins_all; intuition congruence);"
+                 (swap a) (swap-x a) binder (swap-x a) X)
+           (emit "        apply ~a_sym; apply ~a_swap; apply ~a_swap_notfree; ~a_ins_all; intuition congruence"
+                 aeq aeq aeq X)
+           (emit "      | ~a_ins_all; rewrite ?~a_swap; intro K;" X (names-for a))
+           (emit "        repeat match goal with")
+           (emit "               | D : _ \\/ _ |- _ => destruct D")
+           (emit "               | D : In _ (map _ _) |- _ => apply ~a_in_map in D" (swap-x a))
+           (emit "               end;")
+           (emit "        intuition congruence ].")
+           (emit "Qed.")
+           (emit ""))])
       (hash-set! aeq-names m aeq))
     (hash-set! defined m (list kinds swaps names aeq)))
 

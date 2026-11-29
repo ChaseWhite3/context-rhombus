@@ -297,6 +297,18 @@ module test:
   check has(lam, "  | aeq_t_lam : forall (z : Lam_x) (p1 q1 : Lam_x) (p2 q2 : Lam_t),\n      ~ In z (Lam_t_names (t_lam p1 p2)) ->\n      ~ In z (Lam_t_names (t_lam q1 q2)) ->\n      Lam_t_aeq (Lam_t_swap p1 z p2) (Lam_t_swap q1 z q2) ->\n      Lam_t_aeq (t_lam p1 p2) (t_lam q1 q2)") ~is #true
   // and a judgment on such terms holds up to bound names
   check has(lam, "  | closed_alpha : forall (a1 a1' : Lam_t),\n      Lam_t_aeq a1 a1' ->\n      closed a1' ->\n      closed a1") ~is #true
+  // The free names of a term: the names of a body without its binder. With
+  // them, that a free name is a name, what exchanging names does to them,
+  // that terms equal up to bound names have the same ones, and that a bound
+  // name can be any name not free in the body.
+  check has(lam, "Fixpoint Lam_x_remove (x : Lam_x) (l : list Lam_x) : list Lam_x :=") ~is #true
+  check has(lam, "  | t_x p1 => [p1]\n  | t_app p1 p2 => Lam_t_fv p1 ++ Lam_t_fv p2\n  | t_lam p1 p2 => Lam_x_remove p1 (Lam_t_fv p2)") ~is #true
+  check has(lam, "Lemma Lam_t_fv_names : forall u y, In y (Lam_t_fv u) -> In y (Lam_t_names u).") ~is #true
+  check has(lam, "Lemma Lam_t_fv_swap : forall a c u y, In y (Lam_t_fv (Lam_t_swap a c u)) <-> In (Lam_x_swap a c y) (Lam_t_fv u).") ~is #true
+  check has(lam, "Lemma Lam_t_aeq_fv : forall t u, Lam_t_aeq t u -> forall y, In y (Lam_t_fv t) <-> In y (Lam_t_fv u).") ~is #true
+  check has(lam, "Lemma Lam_t_aeq_swap_notfree : forall a c u,\n  ~ In a (Lam_t_fv u) -> ~ In c (Lam_t_names u) -> Lam_t_aeq (Lam_t_swap a c u) u.") ~is #true
+  check has(lam, "Lemma aeq_t_lam_rename : forall z (p1 : Lam_x) (p2 : Lam_t),\n  ~ In z (Lam_x_remove p1 (Lam_t_fv p2)) ->\n  Lam_t_aeq (t_lam p1 p2) (t_lam z (Lam_t_swap p1 z p2)).") ~is #true
+  check has(lam, "Lemma Lam_x_swap_cases") ~is #true
   // a language without binding forms gets none of this
   check has(arith, "_alpha") || has(arith, "_swap") ~is #false
   // the binding form itself, written on one line without a colon, binds
@@ -396,6 +408,9 @@ module test:
   check has(f, "Fixpoint F_T_swap (a b : F_X) (u : F_T) : F_T :=") ~is #true
   check has(f, "Fixpoint F_t_swap_x (a b : F_x) (u : F_t) : F_t :=") ~is #true
   check has(f, "Fixpoint F_t_swap_X (a b : F_X) (u : F_t) : F_t :=") ~is #true
+  // free names are defined where there is one kind of name
+  check has(f, "Fixpoint F_T_fv (u : F_T) : list F_X :=") ~is #true
+  check has(f, "(* The free names of t are not defined: it holds more than one kind of name. *)") ~is #true
   // exchanging type variables in a term reaches into its annotations
   check has(f, "  | t_lam p1 p2 p3 => t_lam p1 (F_T_swap a b p2) (F_t_swap_X a b p3)") ~is #true
   check has(f, "  | t_lam p1 p2 p3 => F_T_names p2 ++ F_t_names_X p3") ~is #true

@@ -18,9 +18,13 @@
 ;;   lemmas-aeq-swap      for a type with binding and each kind of name
 ;;   lemmas-aeq-rename    ... and each kind of name it binds
 ;;   lemmas-aeq-refl-sym, lemmas-aeq-trans   for a type with binding
+;;   lemmas-remove        about names of one kind, once, where free names are defined
+;;   lemmas-free          for a type with binding and one kind of name, after
+;;                        "rocq.rkt" has defined the free names «FV» of a term
 ;; Proved lemmas go into the hint database `redex`, which is how a proof
 ;; about one type uses the lemmas of the types it holds.
-(provide lemmas-fresh-string lemmas-fresh-nat lemmas-names lemmas-lists lemmas-tactics lemmas-swap lemmas-cross lemmas-aeq-swap lemmas-aeq-refl-sym lemmas-aeq-rename lemmas-aeq-trans)
+(provide lemmas-fresh-string lemmas-fresh-nat lemmas-names lemmas-lists lemmas-tactics lemmas-swap lemmas-cross lemmas-aeq-swap lemmas-aeq-refl-sym lemmas-aeq-rename lemmas-aeq-trans
+         lemmas-remove lemmas-free)
 
 (define lemmas-fresh-string #<<EOT
 Fixpoint «PAD» (n : nat) : string :=
@@ -73,6 +77,27 @@ Proof. intros. «CASES». Qed.
 Lemma «SX»_left : forall a b, «SX» a b a = b.
 Proof. intros. «CASES». Qed.
 #[export] Hint Resolve «SX»_invol «SX»_comm «SX»_swap : redex.
+Lemma «SX»_same : forall a c, «SX» a a c = c.
+Proof. intros. «CASES». Qed.
+Lemma «SX»_right : forall a b, «SX» a b b = a.
+Proof. intros. «CASES». Qed.
+Lemma «SX»_inj : forall a b c d, «SX» a b c = «SX» a b d -> c = d.
+Proof. intros a b c d H. rewrite <- («SX»_invol a b c), H. apply «SX»_invol. Qed.
+Lemma «SX»_flip : forall a b c d, «SX» a b c = d <-> c = «SX» a b d.
+Proof. intros; split; intro; subst; rewrite «SX»_invol; reflexivity. Qed.
+(* exchanging two names sends a name to one of the two, or leaves it *)
+Lemma «SX»_cases : forall a b c,
+  «SX» a b c = b /\ c = a \/ «SX» a b c = a /\ c = b \/ «SX» a b c = c /\ c <> a /\ c <> b.
+Proof.
+  intros a b c. unfold «SX».
+  destruct («EQB»_spec c a); [ left; auto | ].
+  destruct («EQB»_spec c b); [ right; left; auto | right; right; auto ].
+Qed.
+Lemma «SX»_in_map : forall a b w l, In w (map («SX» a b) l) -> w = a \/ w = b \/ In w l.
+Proof.
+  intros a b w l H. apply in_map_iff in H. destruct H as [y [E Hy]]. subst.
+  destruct («SX»_cases a b y) as [[E _] | [[E _] | [E _]]]; rewrite E; auto.
+Qed.
 
 EOT
   )
@@ -353,3 +378,151 @@ Qed.
 EOT
   )
 
+(define lemmas-remove #<<EOT
+(* A list of names without one of them. *)
+Fixpoint «RM» (x : «X») (l : list «X») : list «X» :=
+  match l with
+  | [] => []
+  | y :: l => if «EQB» y x then «RM» x l else y :: «RM» x l
+  end.
+Lemma «RM»_in : forall y x l, In y («RM» x l) <-> In y l /\ y <> x.
+Proof.
+  intros y x l. induction l as [| h l IH]; simpl; [ tauto | ].
+  destruct («EQB»_spec h x); simpl; rewrite IH; intuition congruence.
+Qed.
+(* what it is for a name to be in a list, spelled out *)
+Ltac «X»_ins :=
+  repeat first [ progress simpl | rewrite in_app_iff | rewrite «RM»_in ].
+Ltac «X»_ins_all :=
+  repeat first [ progress simpl in * | rewrite in_app_iff in * | rewrite «RM»_in in * ].
+
+EOT
+  )
+
+(define lemmas-free #<<EOT
+Ltac «FV»_ands :=
+  repeat match goal with D : _ /\ _ |- _ => destruct D end.
+Ltac «FV»_at y :=
+  repeat match goal with IH : forall _ : «X», _ <-> _ |- _ => specialize (IH y) end.
+Ltac «FV»_flips a c y :=
+  repeat match goal with
+         | p : «X» |- _ =>
+             lazymatch goal with
+             | _ : «SX» a c p = y <-> _ |- _ => fail
+             | _ => pose proof («SX»_flip a c p y); pose proof («SX»_flip a c y p)
+             end
+         end.
+(* a free name is a name *)
+Lemma «FV»_names : forall u y, In y («FV» u) -> In y («NM» u).
+Proof.
+  intros u y. induction u«TIND»; «X»_ins;
+    first [ solve [ intuition ]
+          | match goal with
+            | IH : Forall _ _ |- _ =>
+                induction IH; «T»_pairs; «X»_ins_all; solve [ intuition ]
+            end ].
+Qed.
+Lemma «FV»_swap : forall a c u y, In y («FV» («SW» a c u)) <-> In («SX» a c y) («FV» u).
+Proof.
+  intros a c u. induction u«TIND»; intro y; «X»_ins;
+    repeat match goal with
+           | IH : Forall _ ?l |- context [flat_map ?F (map ?S ?l)] =>
+               let K := fresh "K" in
+               assert (K : forall y, In y (flat_map F (map S l)) <-> In («SX» a c y) (flat_map F l))
+                 by (clear - IH; induction IH; intro y'; «T»_pairs; «X»_ins_all;
+                     [ tauto | «FV»_ands; «FV»_at y'; «FV»_flips a c y'; tauto ]);
+               clear IH
+           end;
+    «FV»_at y; «FV»_flips a c y; tauto.
+Qed.
+(* the free names of a body, seen through a fresh name for its binder *)
+Lemma «FV»_open : forall p z u y, ~ In z («NM» u) ->
+  (In y («RM» p («FV» u)) <-> In y («FV» («SW» p z u)) /\ y <> z).
+Proof.
+  intros p z u y Hz. rewrite «RM»_in, «FV»_swap.
+  assert (Hzu : ~ In z («FV» u)) by (intro K; apply Hz; apply «FV»_names; exact K).
+  split.
+  - intros [Hy Hp]. assert (y <> z) by congruence. rewrite «SX»_fresh; auto.
+  - intros [Hy Hyz].
+    destruct («SX»_cases p z y) as [[E F] | [[E F] | [E [F G]]]]; rewrite E in Hy; tauto.
+Qed.
+(* terms that differ only in bound names have the same free names *)
+Lemma «AEQ»_fv : forall t u, «AEQ» t u -> forall y, In y («FV» t) <-> In y («FV» u).
+Proof.
+  intros t u H. induction H«AIND»; intro y; simpl; rewrite ?in_app_iff;
+    repeat match goal with
+           | F : ~ In ?z («NM» _) |- context [In ?y' («RM» ?p («FV» ?b))] =>
+               rewrite («FV»_open p z b y') by (clear - F; «X»_ins_all; tauto)
+           end;
+    repeat match goal with
+           | HF : Forall2 _ ?l1 ?l2 |- context [flat_map ?F ?l1] =>
+               let K := fresh "K" in
+               assert (K : forall y, In y (flat_map F l1) <-> In y (flat_map F l2))
+                 by (clear - HF; induction HF; intro y'; «T»_pairs; «X»_ins_all;
+                     [ tauto | «FV»_ands; subst; «FV»_at y'; tauto ]);
+               clear HF
+           end;
+    «FV»_at y; simpl; tauto.
+Qed.
+Lemma «SW»_same : forall a u, «SW» a a u = u.
+Proof.
+  intros a u. induction u«TIND»; simpl; rewrite ?«SX»_same; f_equal;
+    first [ match goal with
+            | IH : Forall _ _ |- _ =>
+                induction IH; «T»_pairs; simpl in *; rewrite ?«SX»_same; congruence
+            end
+          | congruence | auto ].
+Qed.
+(* exchanging a name that is not free for one that does not occur changes
+   only bound names *)
+Lemma «AEQ»_swap_notfree : forall a c u,
+  ~ In a («FV» u) -> ~ In c («NM» u) -> «AEQ» («SW» a c u) u.
+Proof.
+  intros a c u. induction u«TIND»; intros Ha Hc; «X»_ins_all;
+    repeat match goal with
+           | |- context [«SX» a c ?n] =>
+               rewrite («SX»_fresh a c n) by (clear - Ha Hc; intuition congruence)
+           end;
+    first
+      [ apply «AEQ»_refl
+      | (* a form that does not bind *)
+        constructor;
+        first [ match goal with IH : _ -> _ -> ?G |- ?G => apply IH; clear - Ha Hc; tauto end
+              | match goal with
+                | IH : Forall _ ?l |- Forall2 _ (map _ ?l) ?l =>
+                    induction IH; «T»_pairs; «X»_ins_all;
+                    [ constructor
+                    | «FV»_ands; constructor;
+                      [ repeat split;
+                        first [ reflexivity
+                              | apply «SX»_fresh; clear - Ha Hc; intuition congruence
+                              | match goal with IHe : _ -> _ -> ?G |- ?G => apply IHe; clear - Ha Hc; tauto end ]
+                      | match goal with IHl : _ -> _ -> ?G |- ?G => apply IHl; clear - Ha Hc; tauto end ] ]
+                end ]
+      | (* a form that binds: the bodies are compared at a fresh name *)
+        try match goal with
+            | |- context [«SX» a c ?p] =>
+                destruct («EQB»_spec p a);
+                [ subst p; rewrite «SX»_left
+                | rewrite («SX»_fresh a c p) by (clear - Ha Hc n; intuition congruence) ]
+            end;
+        match goal with
+        | |- «AEQ» ?L ?R =>
+            let w := fresh "w" in
+            let Hw := fresh "Hw" in
+            destruct («FRESH» (a :: c :: «NM» L ++ «NM» R)) as [w Hw];
+            assert (HwL : ~ In w («NM» L))
+              by (intro K; apply Hw; do 2 apply in_cons; apply in_or_app; left; exact K);
+            assert (HwR : ~ In w («NM» R))
+              by (intro K; apply Hw; do 2 apply in_cons; apply in_or_app; right; exact K);
+            «BIND» w;
+            first [ exact HwL | exact HwR
+                  | rewrite «SW»_cancel by («X»_ins_all; intuition congruence); apply «AEQ»_refl
+                  | apply «AEQ»_swap;
+                    match goal with IH : _ -> _ -> ?G |- ?G => apply IH; intuition congruence end
+                  | match goal with IH : _ -> _ -> ?G |- ?G => apply IH; intuition congruence end ]
+        end ].
+Qed.
+
+EOT
+  )

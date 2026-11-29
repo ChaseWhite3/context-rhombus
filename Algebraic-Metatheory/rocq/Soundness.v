@@ -21,41 +21,26 @@ Local Notation names := Stlc_t_names.
 Local Notation aeq := Stlc_t_aeq.
 
 (* ---------------------------------------------------------------------- *)
-(* Names *)
+(* Names
 
-Lemma sx_inj a c y1 y2 : sx a c y1 = sx a c y2 -> y1 = y2.
-Proof. intro H. rewrite <- (Stlc_x_swap_invol a c y1), H. apply Stlc_x_swap_invol. Qed.
+   What exchanging two names does, the free names of a term, and that a
+   bound name can be any name not free in the body, are stated and proved
+   by the export, in Stlc.v. *)
 
-Lemma sx_right a c : sx a c c = a.
-Proof. rewrite Stlc_x_swap_comm. apply Stlc_x_swap_left. Qed.
+Local Notation fvs := Stlc_t_fv.
 
-Lemma sx_flip a c x y : sx a c x = y <-> x = sx a c y.
+(* a bound name can be any name the term does not use *)
+Lemma aeq_rename_bound p z U b :
+  ~ In z (names (t_lam p U b)) -> aeq (t_lam p U b) (t_lam z U (sw p z b)).
 Proof.
-  split; intro H; [ rewrite <- H | rewrite H ]; rewrite Stlc_x_swap_invol; reflexivity.
+  intro Hz. apply aeq_t_lam_rename. intro H. apply Stlc_x_remove_in in H.
+  apply Hz. simpl. right. apply Stlc_t_fv_names. tauto.
 Qed.
 
-(* exchanging two names sends a name to one of the two, or leaves it *)
-Lemma sx_cases a c y : sx a c y = c /\ y = a \/ sx a c y = a /\ y = c \/ sx a c y = y /\ y <> a /\ y <> c.
-Proof.
-  unfold Stlc_x_swap.
-  destruct (String.eqb_spec y a); [ left; auto | ].
-  destruct (String.eqb_spec y c); [ right; left; auto | right; right; auto ].
-Qed.
-
-Lemma in_map_sx a c w l : In w (map (sx a c) l) -> w = a \/ w = c \/ In w l.
-Proof.
-  intro H. apply in_map_iff in H. destruct H as [y [E Hy]]. subst.
-  destruct (sx_cases a c y) as [[E _] | [[E _] | [E _]]]; rewrite E; auto.
-Qed.
-
-Lemma sw_same a t : sw a a t = t.
-Proof.
-  assert (S : forall y, sx a a y = y).
-  { intro y. destruct (sx_cases a a y) as [[E F] | [[E F] | [E _]]]; congruence. }
-  induction t using Stlc_t_ind'; simpl; rewrite ?S; try congruence.
-  f_equal. match goal with IH : Forall _ _ |- _ => induction IH as [| [l u] r Hu _ IHr] end;
-    simpl in *; congruence.
-Qed.
+(* or any name that is not free in it *)
+Lemma aeq_rename_bound_fv p z U b :
+  ~ In z (fvs (t_lam p U b)) -> aeq (t_lam p U b) (t_lam z U (sw p z b)).
+Proof. apply aeq_t_lam_rename. Qed.
 
 (* ---------------------------------------------------------------------- *)
 (* Lists of fields *)
@@ -99,164 +84,6 @@ Lemma size_field (e : Stlc_l * Stlc_t) l : In e l -> size (snd e) < size (t_reco
 Proof.
   simpl. induction l as [| h l IH]; simpl; [ intros [] | ].
   intros [E | H]; [ subst; lia | apply IH in H; lia ].
-Qed.
-
-(* ---------------------------------------------------------------------- *)
-(* Free names *)
-
-Fixpoint remove_x (x : Stlc_x) (l : list Stlc_x) : list Stlc_x :=
-  match l with
-  | [] => []
-  | y :: l => if String.eqb y x then remove_x x l else y :: remove_x x l
-  end.
-
-Lemma in_remove_x y x l : In y (remove_x x l) <-> In y l /\ y <> x.
-Proof.
-  induction l as [| h l IH]; simpl; [ tauto | ].
-  destruct (String.eqb_spec h x); simpl; rewrite IH; intuition congruence.
-Qed.
-
-Fixpoint fvs (t : Stlc_t) : list Stlc_x :=
-  match t with
-  | t_x x => [x]
-  | t_succ a => fvs a
-  | t_if a b c => fvs a ++ fvs b ++ fvs c
-  | t_app a b => fvs a ++ fvs b
-  | t_lam x _ b => remove_x x (fvs b)
-  | t_record l => flat_map (fun e => fvs (snd e)) l
-  | t_dot a _ => fvs a
-  | t_up a _ => fvs a
-  | _ => []
-  end.
-
-Lemma fvs_names t y : In y (fvs t) -> In y (names t).
-Proof.
-  induction t using Stlc_t_ind'; simpl; rewrite ?in_app_iff; try (intuition; fail).
-  - intro H. apply in_remove_x in H. right. apply IHt. tauto.
-  - match goal with IH : Forall _ _ |- _ => rewrite Forall_forall in IH; rename IH into IH' end.
-    rewrite !in_flat_map. intros [e [He Hy]]. exists e. auto.
-Qed.
-
-Lemma fvs_swap a c t y : In y (fvs (sw a c t)) <-> In (sx a c y) (fvs t).
-Proof.
-  revert y. induction t using Stlc_t_ind'; intro y; simpl; rewrite ?in_app_iff; try tauto.
-  - pose proof (sx_flip a c p1 y). intuition.
-  - apply IHt.
-  - rewrite IHt1, IHt2, IHt3. tauto.
-  - rewrite IHt1, IHt2. tauto.
-  - rewrite !in_remove_x, IHt.
-    assert (K : y = sx a c p1 <-> sx a c y = p1).
-    { split; intro E; subst; rewrite Stlc_x_swap_invol; reflexivity. }
-    tauto.
-  - match goal with IH : Forall _ _ |- _ => rewrite Forall_forall in IH; rename IH into IH' end.
-    rewrite !in_flat_map. split.
-    + intros [e [He Hy]]. apply in_map_iff in He. destruct He as [e0 [E He0]]. subst e.
-      exists e0. split; [ exact He0 | ]. apply IH'; assumption.
-    + intros [e [He Hy]]. exists (fst e, sw a c (snd e)). split.
-      * apply in_map_iff. exists e. auto.
-      * apply IH'; assumption.
-  - apply IHt.
-  - apply IHt.
-Qed.
-
-(* the free names of a body, seen through a fresh name for its binder *)
-Lemma fvs_open p z U b y :
-  ~ In z (names (t_lam p U b)) ->
-  (In y (remove_x p (fvs b)) <-> In y (fvs (sw p z b)) /\ y <> z).
-Proof.
-  simpl. intro Hz. rewrite in_remove_x, fvs_swap.
-  assert (Hzb : ~ In z (fvs b)) by (intro H; apply Hz; right; apply fvs_names; exact H).
-  split.
-  - intros [Hy Hp]. assert (y <> z) by congruence.
-    rewrite Stlc_x_swap_fresh; auto.
-  - intros [Hy Hyz].
-    destruct (sx_cases p z y) as [[E F] | [[E F] | [E [F G]]]]; rewrite E in Hy; tauto.
-Qed.
-
-(* terms that differ only in bound names have the same free names *)
-Lemma aeq_fvs t u : aeq t u -> forall y, In y (fvs t) <-> In y (fvs u).
-Proof.
-  intro H. induction H using Stlc_t_aeq_ind'; intro y; simpl; rewrite ?in_app_iff;
-    try (repeat match goal with IH : forall y : Stlc_x, _ <-> _ |- _ => specialize (IH y) end;
-         tauto).
-  - (* an abstraction: through the fresh name the two bodies were compared at *)
-    match goal with
-    | F1 : ~ In ?z (names (t_lam ?p1 ?U ?p3)), F2 : ~ In ?z (names (t_lam ?q1 ?U ?q3)) |- _ =>
-        rewrite (fvs_open p1 z U p3 y F1), (fvs_open q1 z U q3 y F2)
-    end.
-    match goal with IH : forall y : Stlc_x, _ <-> _ |- _ => rewrite IH end. tauto.
-  - (* a record: field by field *)
-    match goal with H0 : Forall2 (fun e f => _ /\ Stlc_t_aeq _ _) _ _ |- _ => clear H0 end.
-    match goal with HF : Forall2 _ _ _ |- _ => induction HF as [| e f l1 l2 [_ Hh] _ IHl] end;
-      simpl; [ tauto | rewrite !in_app_iff, (Hh y), IHl; tauto ].
-Qed.
-
-(* ---------------------------------------------------------------------- *)
-(* Equality up to bound names *)
-
-Lemma aeq_lam_cong p U b b' : aeq b b' -> aeq (t_lam p U b) (t_lam p U b').
-Proof.
-  intro H.
-  destruct (Stlc_x_fresh (names (t_lam p U b) ++ names (t_lam p U b'))) as [z Hz].
-  rewrite in_app_iff in Hz.
-  apply aeq_t_lam with (z := z); [ tauto | tauto | apply Stlc_t_aeq_swap; exact H ].
-Qed.
-
-(* a bound name can be any name the term does not use *)
-Lemma aeq_rename_bound p z U b :
-  ~ In z (names (t_lam p U b)) -> aeq (t_lam p U b) (t_lam z U (sw p z b)).
-Proof.
-  intro Hz. simpl in Hz.
-  destruct (Stlc_x_fresh (z :: p :: names b)) as [w Hw]. simpl in Hw.
-  apply aeq_t_lam with (z := w).
-  - simpl. intuition congruence.
-  - simpl. rewrite Stlc_t_names_swap. intros [E | H]; [ intuition congruence | ].
-    apply in_map_sx in H. intuition congruence.
-  - rewrite Stlc_t_swap_cancel; [ reflexivity | | | | ]; intuition congruence.
-Qed.
-
-(* exchanging a name that is not free for one that does not occur changes
-   only bound names *)
-Lemma aeq_swap_notfree a c t : ~ In a (fvs t) -> ~ In c (names t) -> aeq (sw a c t) t.
-Proof.
-  induction t using Stlc_t_ind'; simpl; rewrite ?in_app_iff; intros Ha Hc.
-  - rewrite Stlc_x_swap_fresh; [ reflexivity | | ]; intuition congruence.
-  - reflexivity.
-  - reflexivity.
-  - reflexivity.
-  - constructor. auto.
-  - constructor; [ apply IHt1 | apply IHt2 | apply IHt3 ]; intuition congruence.
-  - constructor; [ apply IHt1 | apply IHt2 ]; intuition congruence.
-  - rewrite in_remove_x in Ha.
-    destruct (string_dec p1 a) as [E | N].
-    + subst p1. rewrite Stlc_x_swap_left. symmetry. apply aeq_rename_bound. simpl. intuition congruence.
-    + rewrite Stlc_x_swap_fresh; [ | congruence | intuition congruence ].
-      apply aeq_lam_cong. apply IHt; [ intro Hin; apply Ha; split; [ exact Hin | congruence ] | intuition congruence ].
-  - (* a record: field by field *)
-    constructor.
-    match goal with IH : Forall _ _ |- _ => induction IH as [| [l u] r Hu _ IHr] end;
-      simpl in *; [ constructor | ].
-    rewrite in_app_iff in Ha, Hc.
-    constructor; [ split; [ reflexivity | apply Hu; tauto ] | apply IHr; tauto ].
-  - constructor. auto.
-  - constructor. auto.
-Qed.
-
-(* and so a bound name can be any name that is not free in the term *)
-Lemma aeq_rename_bound_fv p z U b :
-  ~ In z (fvs (t_lam p U b)) -> aeq (t_lam p U b) (t_lam z U (sw p z b)).
-Proof.
-  simpl. rewrite in_remove_x. intro Hz.
-  destruct (string_dec z p) as [E | N]; [ subst; rewrite sw_same; reflexivity | ].
-  assert (Hzb : ~ In z (fvs b)) by intuition congruence.
-  destruct (Stlc_x_fresh (z :: p :: names b)) as [w Hw]. simpl in Hw.
-  apply aeq_t_lam with (z := w).
-  - simpl. intuition congruence.
-  - simpl. rewrite Stlc_t_names_swap. intros [E | H]; [ intuition congruence | ].
-    apply in_map_sx in H. intuition congruence.
-  - rewrite Stlc_t_swap_swap.
-    rewrite (Stlc_x_swap_fresh z w p), Stlc_x_swap_left; [ | congruence | intuition congruence ].
-    symmetry. apply Stlc_t_aeq_swap. apply aeq_swap_notfree; intuition congruence.
 Qed.
 
 (* ---------------------------------------------------------------------- *)
@@ -696,7 +523,7 @@ Fixpoint pmt (p : perm) (t : Stlc_t) : Stlc_t :=
 Lemma pm_inj p y1 y2 : pm p y1 = pm p y2 -> y1 = y2.
 Proof.
   induction p as [| [a c] p IH]; simpl; auto.
-  intro H. apply IH. eapply sx_inj; eauto.
+  intro H. apply IH. eapply Stlc_x_swap_inj; eauto.
 Qed.
 
 Lemma pmt_x p x : pmt p (t_x x) = t_x (pm p x).
@@ -763,7 +590,7 @@ Proof.
       assert (Hyx : y <> x).
       { intro E. subst. apply Hn. eapply in_dom; eauto. }
       assert (Hy : In (pm p y, V) Γ').
-      { apply Hc; [ assumption | ]. simpl. apply in_remove_x. auto. }
+      { apply Hc; [ assumption | ]. simpl. apply Stlc_x_remove_in. auto. }
       rewrite Stlc_x_swap_fresh; [ assumption | | ].
       * intro E. apply pm_inj in E. contradiction.
       * intro E. apply Hz. left. rewrite <- E. eapply in_dom; eauto.
@@ -800,7 +627,7 @@ Proof.
   - (* up to bound names *)
     eapply types_alpha; [ apply aeq_pmt; exact A | ].
     apply IH1. intros y U Hin Hfv. apply Hc; [ assumption | ].
-    apply (proj2 (aeq_fvs _ _ A y)). exact Hfv.
+    apply (proj2 (Stlc_t_aeq_fv _ _ A y)). exact Hfv.
 Qed.
 
 (* weakening, and more: any context that agrees on the free names *)
@@ -887,7 +714,7 @@ Proof.
   - apply IH.
   - rewrite IH1, IH2. tauto.
   - rewrite IH1, IH2, IH3. tauto.
-  - rewrite (without_in _ _ _ W), in_remove_x, IH. tauto.
+  - rewrite (without_in _ _ _ W), Stlc_x_remove_in, IH. tauto.
   - apply IH.
   - apply IH.
   - (* a record *)
@@ -897,7 +724,7 @@ Proof.
       * simpl. apply (IHF e He). exact Hy.
     + intros [e2 [He2 Hy]]. apply in_map_iff in He2. destruct He2 as [e [Ee He]]. subst e2.
       exists e. split; [ exact He | ]. apply (IHF e He). exact Hy.
-  - rewrite IH. symmetry. apply aeq_fvs. exact A.
+  - rewrite IH. symmetry. apply Stlc_t_aeq_fv. exact A.
 Qed.
 
 (* ---------------------------------------------------------------------- *)
@@ -913,7 +740,7 @@ Proof.
                  | x t_1 t_2 t_3 r1 r2 H1 IH1 H2 IH2 | x t_1 x_1 T t_2 r1 r2 H IH F N1 N2
                  | x t_1 t_2 l r1 H IH | x t_1 t_2 U r1 H IH | lts x t_1 HF IHF
                  | a1 a2 a2' a3 a3' a4 a4' A2 A3 A4 H IH]
-    using subst_rel_ind'; intro y; simpl; rewrite ?in_app_iff, ?in_remove_x;
+    using subst_rel_ind'; intro y; simpl; rewrite ?in_app_iff, ?Stlc_x_remove_in;
     repeat match goal with IH : forall y, In y _ -> _ |- _ => specialize (IH y) end;
     try (intuition congruence; fail).
   - (* a record *)
@@ -923,7 +750,7 @@ Proof.
     split; [ | exact N ]. exists (fst (fst e), snd (fst e)). split; [ | exact R ].
     apply in_map_iff. exists e. auto.
   - (* up to bound names *)
-    rewrite (aeq_fvs _ _ A2 y), (aeq_fvs _ _ A3 y), (aeq_fvs _ _ A4 y). tauto.
+    rewrite (Stlc_t_aeq_fv _ _ A2 y), (Stlc_t_aeq_fv _ _ A3 y), (Stlc_t_aeq_fv _ _ A4 y). tauto.
 Qed.
 
 (* substitution commutes with an exchange of names *)
@@ -938,7 +765,7 @@ Proof.
                  | a1 a2 a2' a3 a3' a4 a4' A2 A3 A4 H IH]
     using subst_rel_ind'; intros a c; simpl.
   - apply subst_1.
-  - apply subst_2. intro E. apply sx_inj in E. contradiction.
+  - apply subst_2. intro E. apply Stlc_x_swap_inj in E. contradiction.
   - apply subst_3.
   - apply subst_4.
   - apply subst_5.
@@ -947,9 +774,9 @@ Proof.
   - apply subst_8; auto.
   - destruct (fv_total (sw a c t_1)) as [r2' [F' _]].
     apply subst_9 with (r2 := r2'); auto.
-    + intro E. apply sx_inj in E. contradiction.
+    + intro E. apply Stlc_x_swap_inj in E. contradiction.
     + intro Hin. apply (fv_rel_fvs _ _ F') in Hin.
-      apply (proj1 (fvs_swap a c t_1 (sx a c x_1))) in Hin.
+      apply (proj1 (Stlc_t_fv_swap a c t_1 (sx a c x_1))) in Hin.
       rewrite Stlc_x_swap_invol in Hin.
       apply N2. apply (fv_rel_fvs _ _ F). exact Hin.
   - apply subst_10. auto.
@@ -1045,14 +872,14 @@ Proof.
   - (* the clause for an abstraction *)
     injection E as E1 E2 E3. subst. intros z Hzx Hzv Hzb.
     exists (sw q0 z r1). split.
-    + apply aeq_rename_bound_fv. simpl. rewrite in_remove_x. intros [Hz _].
+    + apply aeq_rename_bound_fv. simpl. rewrite Stlc_x_remove_in. intros [Hz _].
       apply (subst_fvs _ _ _ _ H) in Hz. destruct Hz as [Hz | [Hz _]].
-      * apply Hzv. apply fvs_names. exact Hz.
-      * apply Hzb. simpl. right. apply fvs_names. exact Hz.
+      * apply Hzv. apply Stlc_t_fv_names. exact Hz.
+      * apply Hzb. simpl. right. apply Stlc_t_fv_names. exact Hz.
     + pose proof (subst_swap _ _ _ _ H q0 z) as S.
       rewrite (Stlc_x_swap_fresh q0 z x) in S by (simpl in Hzb; intuition congruence).
       eapply subst_rel_alpha; [ | reflexivity | reflexivity | exact S ].
-      symmetry. apply aeq_swap_notfree; [ | exact Hzv ].
+      symmetry. apply Stlc_t_aeq_swap_notfree; [ | exact Hzv ].
       intro Hq. match goal with F : fv_rel t_1 ?r2, N : ~ In q0 ?r2 |- _ =>
         apply N; apply (fv_rel_fvs _ _ F); exact Hq end.
   - (* up to bound names *)
@@ -1074,12 +901,12 @@ Proof.
         exists (sw z2 zn r1); split; [ | exact S3 ];
         etransitivity; [ eassumption | ];
         etransitivity; [ exact Ar | ];
-        apply aeq_rename_bound_fv; simpl; rewrite in_remove_x; intros [Hz _];
+        apply aeq_rename_bound_fv; simpl; rewrite Stlc_x_remove_in; intros [Hz _];
         apply (subst_fvs _ _ _ _ S2) in Hz; destruct Hz as [Hz | [Hz _]];
-        [ apply fvs_names in Hz; apart
-        | apply (proj1 (fvs_swap q0 z2 b0 zn)) in Hz;
-          destruct (sx_cases q0 z2 zn) as [[Es _] | [[Es Ez] | [Es _]]];
-          rewrite Es in Hz; apply fvs_names in Hz; apart ]
+        [ apply Stlc_t_fv_names in Hz; apart
+        | apply (proj1 (Stlc_t_fv_swap q0 z2 b0 zn)) in Hz;
+          destruct (Stlc_x_swap_cases q0 z2 zn) as [[Es _] | [[Es Ez] | [Es _]]];
+          rewrite Es in Hz; apply Stlc_t_fv_names in Hz; apart ]
     end.
 Qed.
 
@@ -1226,12 +1053,12 @@ Proof.
     { rewrite <- (Stlc_t_swap_invol x z t_12).
       eapply typing_swap; [ exact Tz | ].
       intros y V' [Eq | Hin] Hfv.
-      - injection Eq as E1 E2. subst. rewrite sx_right. left. reflexivity.
-      - apply (proj1 (fvs_swap x z t_12 y)) in Hfv.
+      - injection Eq as E1 E2. subst. rewrite Stlc_x_swap_right. left. reflexivity.
+      - apply (proj1 (Stlc_t_fv_swap x z t_12 y)) in Hfv.
         assert (Hyz : y <> z).
         { intro E. subst. apply Hz. apply in_or_app. left. eapply in_dom; eauto. }
         assert (Hyx : y <> x).
-        { intro E. subst. rewrite Stlc_x_swap_left in Hfv. apply fvs_names in Hfv. apart. }
+        { intro E. subst. rewrite Stlc_x_swap_left in Hfv. apply Stlc_t_fv_names in Hfv. apart. }
         rewrite Stlc_x_swap_fresh by assumption.
         right. apply filter_In. split; [ exact Hin | ].
         simpl. apply Bool.negb_true_iff. apply String.eqb_neq. exact Hyx. }
@@ -1373,7 +1200,7 @@ Proof.
     rewrite <- (Stlc_t_swap_invol x z t2).
     eapply typing_swap; [ exact Tz | ].
     intros y V [Eq | Hin] _.
-    + injection Eq as E1 E2. subst. rewrite sx_right. left. reflexivity.
+    + injection Eq as E1 E2. subst. rewrite Stlc_x_swap_right. left. reflexivity.
     + right. rewrite Stlc_x_swap_fresh; [ assumption | | ].
       * intro Eq. rewrite Eq in Hin. apply Hn. eapply in_dom; eauto.
       * intro Eq. rewrite Eq in Hin. apply Hz. apply in_or_app. left. eapply in_dom; eauto.
