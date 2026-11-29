@@ -85,6 +85,7 @@ export:
   print_surface
   print_term
   rocq
+  rocq_problems
 
 meta:
   // Names that Redex leaves unbound and recognizes as literals. Giving
@@ -197,6 +198,13 @@ meta:
   fun start_pos(t :: Syntax):
     let s = Syntax.srcloc(t)
     s && Srcloc.position(s!!)
+
+  // where a piece of the program is, as an error message begins: file:line:column
+  fun loc_string(t :: Syntax) :: String:
+    let s = Syntax.srcloc(t)
+    if s && Srcloc.line(s!!)
+    | to_string(Srcloc.source(s!!)) ++ ":" +& Srcloc.line(s!!) ++ ":" +& (Srcloc.column(s!!) || 0)
+    | ""
 
   fun end_pos(t :: Syntax):
     let s = Syntax.srcloc(t)
@@ -1265,6 +1273,7 @@ defn.macro 'language $(name :: Identifier):
   // First pass: what the notation needs before any production is read
   let mutable parent = #false
   let mutable strict_here = #false
+  let mutable exportable_here = #false
   let mutable op_lines :~ List = []
   let mutable own_nts :~ List = []
   let mutable all_rhs :~ List = []
@@ -1274,6 +1283,11 @@ defn.macro 'language $(name :: Identifier):
         parent := p
     | '~strict':
         strict_here := #true
+    | '~exportable':
+        // for proofs in Rocq: strict, and every definition checked against
+        // what the export can carry
+        strict_here := #true
+        exportable_here := #true
     | '~operators:
          $line
          ...':
@@ -1287,7 +1301,7 @@ defn.macro 'language $(name :: Identifier):
         own_nts := own_nts ++ [to_string(nt), ...]
         all_rhs := all_rhs ++ [rhs, ...]
     | ~else:
-        syntax_meta.error("expected `nonterminal ...: pattern`, `~extends: lang`, `~strict`, `~operators:`, or `~binding_forms:`", c)
+        syntax_meta.error("expected `nonterminal ...: pattern`, `~extends: lang`, `~strict`, `~exportable`, `~operators:`, or `~binding_forms:`", c)
   let base :: maybe(LangInfo) = parent && info_of(parent)
   // an extension that declares no operators keeps its parent's
   let ops :: Map:
@@ -1340,6 +1354,7 @@ defn.macro 'language $(name :: Identifier):
         bindings := ['~#{binding-forms}', & List.append(form_of(conv_elems(bf, #false)), ...)]
     | '$(_ :: Keyword): $_; ...': #void
     | '~strict': #void
+    | '~exportable': #void
     | '$(nt :: Identifier) ...:
          $rhs
          ...':
@@ -1380,7 +1395,9 @@ defn.macro 'language $(name :: Identifier):
   // for the export to Rocq
   let grammar:
     expr_meta.pack_s_exp(['#{redex-register-grammar}', name, (if parent | [parent] | []),
-                          (if bindings == [] | [] | bindings.drop(1)), & prods])
+                          (if bindings == [] | [] | bindings.drop(1)),
+                          [Syntax.make(exportable_here), Syntax.make(loc_string(name))],
+                          & prods])
   // In the annotation space, `name.nt` is "a term that matches `nt`"
   '«
      $definition
@@ -1447,9 +1464,11 @@ defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
   let mutable cases :~ List = []
   // for a strict language: `[lhs, rhs, premises]`
   let mutable strict_cases :~ List = []
+  let mutable case_locs :~ List = []
   fun add_case(eqn :: Syntax, extras :: List):
     if strict
     | let (lhs, rhs) = split_at(eqn, "=")
+      case_locs := case_locs.add(loc_string(eqn))
       strict_cases := strict_cases.add([one_of(lhs, #false, eqn),
                                         one_of(rhs, #true, eqn),
                                         for values(all :~ List = []) (x :~ Syntax in extras):
@@ -1496,7 +1515,9 @@ defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
     // for the export to Rocq
     let exported:
       expr_meta.pack_s_exp(['#{redex-register-rules}', lang, clauses, name, modes,
-                            (if contract == [] | '#false' | contract.drop(2)), & rules])
+                            (if contract == [] | '#false' | contract.drop(2)),
+                            [Syntax.make(loc_string(name)), & (for List (l in case_locs): Syntax.make(l))],
+                            & rules])
     '«
        $(defn_meta.pack_s_exp(['#{define-judgment-form}', lang, '~mode', [clauses, & modes], & rules]))
        $(defn_meta.pack_s_exp(['#{define-metafunction}', lang, & contract,
@@ -1535,9 +1556,11 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
   let mutable opts :~ List = []
   let mutable rules :~ List = []
   let mutable all_parts :~ List = []
-  fun add_rule(parts :~ List):
+  let mutable rule_locs :~ List = []
+  fun add_rule(parts :~ List, at :: Syntax):
     rules := rules.add(parts[0])
     all_parts := all_parts.add(parts)
+    rule_locs := rule_locs.add(loc_string(at))
   // The notation is needed before any rule is read
   let mutable notation = '#false'
   for (c in [clause, ...]):
@@ -1560,9 +1583,9 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
     | 'rule $n ...:
          $line
          ...':
-        add_rule(conv_inference([n, ...], [line, ...], c))
+        add_rule(conv_inference([n, ...], [line, ...], c), c)
     | ~else:
-        add_rule(conv_inference([], [c], c))
+        add_rule(conv_inference([], [c], c), c)
   unless mode
   | syntax_meta.error("expected a `~mode: I ... O ...` clause", name)
   let modes:
@@ -1573,7 +1596,9 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
   // for the export to Rocq
   let exported:
     expr_meta.pack_s_exp(['#{redex-register-rules}', lang, name, 'judgment', group_terms(mode!!),
-                          contract, & rules])
+                          contract,
+                          [Syntax.make(loc_string(name)), & (for List (l in rule_locs): Syntax.make(l))],
+                          & rules])
   // The Redex judgment form is bound in the judgment space. In the
   // expression space, the same name answers queries: `name(term, ...)`,
   // `name.solve(...)`, `name.derive(...)`, `name.explain(...)`, `name.trace(...)`,
@@ -1614,6 +1639,14 @@ expr.macro
     use_language(#false)
     '(rocq_write(to_string(rdx.#{rocq-export}($(expr_meta.pack_s_exp(['#{redex-language-value}', lang])))),
                  $path))'
+
+// rocq_problems(Lang): what of the language and the definitions on it the
+// export cannot carry to Rocq, or cannot prove its lemmas about. A list of
+// strings, empty when there is nothing. A language declared `~exportable`
+// has each of these as an error where the definition is.
+expr.macro 'rocq_problems($(lang :: Identifier))':
+  use_language(#false)
+  '(PairList.to_list(rdx.#{redex-rocq-problems}($(expr_meta.pack_s_exp(['#{redex-language-value}', lang])))))'
 
 fun rocq_write(text :: String, path :: PathString):
   let out = Port.Output.open_file(path, ~exists: #'truncate)

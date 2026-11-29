@@ -99,6 +99,33 @@ judgment wf(Lam):
     ─────────────────
     wf(λ x. t)
 
+// A language held to what the export can carry: each definition on it is
+// checked as it is made, and this module loading is the test that these pass.
+language Held:
+  ~exportable
+  t: x
+     t t
+     λ x. t
+  x: variable_not_otherwise_mentioned
+  ~binding_forms:
+    λ x. t ~refers_to x
+
+judgment held(Held):
+  ~mode: I
+  ~contract: t
+  rule "var":
+    held(x)
+  rule "lam":
+    held(t)
+    ─────────────────
+    held(λ x. t)
+
+metafunction size_of(Held):
+  ~contract: t -> t
+  size_of(x) = x
+  size_of(t₁ t₂) = size_of(t₁)
+  size_of(λ x. t) = size_of(t)
+
 // Two binding forms on one type, one with a subscripted binder that is not
 // the first name of its form.
 language Two:
@@ -275,6 +302,12 @@ module test:
   // a variable named for v or nv is a t with a condition
   check has(arith, "forall (nv_1 : Arith_t),\n      is_nv nv_1 ->\n      steps (t_succ nv_1) nv_1") ~is #true
 
+  // what the export cannot carry, as a list: nothing for a model within the
+  // profile, and each thing left out otherwise
+  check rocq_problems(Held) ~is []
+  check rocq_problems(Lam) ~is []
+  check rocq_problems(Env).length() ~is 1
+  check has(rocq_problems(Env)[0], "rule 2: rule \"odd\" is not exported:") ~is #true
   def env = rocq(Env)
   check has(env, "Definition Env_x : Type := string.") ~is #true
   check has(env, "  | T_arrow : Env_T -> Env_T -> Env_T") ~is #true
@@ -460,10 +493,10 @@ module test:
   check has(lam, "Lemma wf_inv_t_x : forall p1,\n  wf (t_x p1) ->\n  (True).") ~is #true
   // a form no rule is about: there is no derivation
   check has(lam, "Lemma closed_inv_t_x : forall p1,\n  closed (t_x p1) ->\n  False.") ~is #true
-  // None where the generic proof would not go through: a rule that says
-  // the two parts of an application are the same term. That is left to be
-  // done by hand.
-  check has(lam, "closed_inv_t_app") ~is #false
+  // Where the premises cannot be moved, as for a rule that says the two
+  // parts of an application are the same term, the lemma gives the rule's
+  // own term, equal to the one asked about up to bound names
+  check has(lam, "Lemma closed_inv_t_app : forall p1 p2,\n  closed (t_app p1 p2) ->\n  (exists (t : Lam_t), Lam_t_aeq (t_app p1 p2) (t_app t t) /\\ closed t).") ~is #true
   // and none for a judgment about terms with no binding in them
   check has(arith, "_inv_") ~is #false
 

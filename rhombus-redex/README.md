@@ -664,6 +664,35 @@ at the end of the file: a rule with a `~when` Rhombus condition, a
 metafunction of a language that is not `~strict` (its clauses are tried in
 order, which a relation does not say), or ellipses more than two deep.
 
+**`~exportable`.** A language declared `~exportable` in place of `~strict`
+is one meant for proofs in Rocq, and holds its definitions to that. It is
+strict, and each judgment and metafunction on it is checked when it is
+defined, by running the export: a rule the export would leave out, or one
+that stops a lemma the export proves, is an error at that rule, with the
+reason.
+
+```
+language Stlc:
+  ~exportable
+  t: x
+     ...
+```
+
+```
+model.rhm:28:2: flat: outside the ~exportable profile
+  model.rhm:28:2: rule 2: flat_swap, that it survives an exchange of names,
+  is not proved: the rule nested flattens a list of lists or names a literal
+```
+
+So the rules of the export are learned from the model file, where they are
+broken, and a model that loads is one whose Rocq file has every definition
+and every lemma described below. The check runs when the module is run,
+not when it is compiled. A language extending an `~exportable` one is
+`~exportable` too.
+
+`rocq_problems(Lang)` gives the same findings as a list of strings, without
+stopping, for a language that is not declared so.
+
 **Binding.** Names are strings and a term is the term as written; nothing
 is renamed. What Redex does by renaming a bound name apart whenever it opens
 a binder is said in Rocq as a relation instead. For a type with a binding
@@ -825,11 +854,12 @@ form. Getting from the rule's body to this one's is left to that proof,
 and needs that the judgment survives an exchange of names, which the
 export does not prove.
 
-For the other forms a lemma is written only where the generic proof is
-known to go through. None is written for one that holds a list
-beside other parts, or where a rule says more of a part of the term than a
-relation that itself holds up to bound names, or more than one thing of
-each element of a list: those need an argument of their own.
+For any other form whose rule is not of a shape the premises can be moved
+through (one that holds a list beside other parts, or that says more of a
+part of the term than a relation that itself holds up to bound names, or
+more than one thing of each element of a list) the lemma is of this
+weaker kind too. So every form has a lemma for every judgment that holds
+up to bound names.
 
 **Exchanging names.** Nothing in a rule can tell one name from another,
 so a judgment that holds still holds with two names exchanged throughout.

@@ -41,7 +41,7 @@ export:
   dom
 
 language Stlc:
-  ~strict
+  ~exportable
   t: x
      true
      false

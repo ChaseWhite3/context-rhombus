@@ -36,6 +36,7 @@
          exported-rules
          judgment-contract
          rocq-export
+         redex-rocq-problems
          registered-matchers
          side:∈ side:∉ side:≠ side:=
          redex-alpha-equivalent?
@@ -232,13 +233,17 @@
 ;; rules, as they were handed to Redex. See "rocq.rkt".
 (define-syntax redex-register-grammar
   (syntax-rules ()
-    [(_ lang () binds prod ...)
-     (register-grammar! lang (quote lang) #f (quote (prod ...)) (quote binds))]
-    [(_ lang (parent) binds prod ...)
-     (register-grammar! lang (quote lang) parent (quote (prod ...)) (quote binds))]))
+    [(_ lang () binds (profile loc) prod ...)
+     (register-grammar! lang (quote lang) #f (quote (prod ...)) (quote binds) (quote profile) (quote loc))]
+    [(_ lang (parent) binds (profile loc) prod ...)
+     (register-grammar! lang (quote lang) parent (quote (prod ...)) (quote binds) (quote profile) (quote loc))]))
 
-(define-syntax-rule (redex-register-rules lang name kind modes contract rule ...)
-  (register-rules! lang (quote name) (quote kind) (quote modes) (quote contract) (quote (rule ...))))
+(define-syntax-rule (redex-register-rules lang name kind modes contract (loc ...) rule ...)
+  (register-rules! lang (quote name) (quote kind) (quote modes) (quote contract) (quote (rule ...))
+                   (quote (loc ...))))
+
+;; Rocq export problems, for reading
+(define (redex-rocq-problems lang) (map string->immutable-string (rocq-problem-lines lang)))
 
 ;; A language's name is not an expression in Rhombus; this makes it one.
 (define-syntax-rule (redex-language-value lang) lang)
