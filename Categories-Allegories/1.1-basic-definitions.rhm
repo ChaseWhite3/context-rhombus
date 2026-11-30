@@ -23,6 +23,8 @@
 //   2. Derivations. A proof in the book such as 1.13 is a chain of terms,
 //      each equal to the next by one axiom. `derivation` checks a chain and
 //      says which axiom each link uses, and in which direction.
+//      `directed_derivation` checks a chain for the directed equality of
+//      1.12, which may be read from left to right only.
 //   3. A category to check against. Composition is partial, which rewriting
 //      terms does not see. So there is a small category, with the
 //      operations as tables, and the axioms are checked in it with x ⨾ y
@@ -40,6 +42,7 @@ export:
   Cat
   rewrites
   derivation
+  directed_derivation
 
 // ---------------------------------------------------------------------------
 // 1. Terms and axioms
@@ -124,15 +127,98 @@ def target_of_target:
    term(Cat, □ (x □)),
    term(Cat, x □)]
 
-fun show(name :: String, chain :: List):
+// ---- directed equality (1.12) ----
+//
+// s ≖ t says: if s is defined then so is t, and they are equal. It has an
+// input and an output, as a judgment's mode has: given that the left side
+// is defined, the right side is.
+//
+// What being defined gives is the first axiom. If x ⨾ y is defined then
+// x □ = □ y: the ends meet. So in a chain that starts from a term taken to
+// be defined, every composition x ⨾ y met so far is defined, and x □ and
+// □ y may be put for one another. That is a link the axioms alone do not
+// make, and it is why the chain cannot be read backwards: read from its
+// other end, the composition has not been met.
+//
+// A link by an axiom may still go either way. An axiom is an equation in
+// the symmetric sense of 1.11, its two sides defined together.
+
+// the compositions in a term, each as [x, y]
+fun composites(t) :: List:
+  match t
+  | PairList[m, #'#{⨾}, n]: [[m, n]] ++ composites(m) ++ composites(n)
+  | PairList[#'#{□}, m]: composites(m)
+  | PairList[m, #'#{□}]: composites(m)
+  | ~else: []
+
+// every term that is t with one occurrence of `from` replaced by `to`
+fun replace_one(t, from, to) :: List:
+  let inside:
+    match t
+    | PairList[m, #'#{⨾}, n]:
+        (for List (r in replace_one(m, from, to)): PairList[r, #'#{⨾}, n])
+          ++ (for List (r in replace_one(n, from, to)): PairList[m, #'#{⨾}, r])
+    | PairList[#'#{□}, m]:
+        for List (r in replace_one(m, from, to)): PairList[#'#{□}, r]
+    | PairList[m, #'#{□}]:
+        for List (r in replace_one(m, from, to)): PairList[r, #'#{□}]
+    | ~else: []
+  (if t == from | [to] | []) ++ inside
+
+// How a goes to b by the ends of a composition known to be defined
+// meeting: which composition, and "→" if x □ was replaced by □ y, "←" if
+// □ y by x □. #false if none does.
+fun ends_meet(a, b, known :: List):
+  for any (c :: List in known):
+    let target_of_first = PairList[c[0], #'#{□}]
+    let source_of_second = PairList[#'#{□}, c[1]]
+    let name = "ends meet in " ++ surface_string(Cat, PairList[c[0], #'#{⨾}, c[1]])
+    cond
+    | b in replace_one(a, target_of_first, source_of_second): [name, "→"]
+    | b in replace_one(a, source_of_second, target_of_first): [name, "←"]
+    | ~else: #false
+
+// A chain for s ≖ t: it starts at s, taken to be defined. Each link is by
+// an axiom, or by the ends meeting of a composition met earlier in the
+// chain.
+fun directed_derivation(chain :: List) :: List:
+  recur loop(rest :~ List = chain, known :~ List = [], out :~ List = []):
+    match rest
+    | [a, b, & more]:
+        let known = known ++ composites(a)
+        let l:
+          link(a, b) || ends_meet(a, b, known)
+            || ["no axiom", surface_string(Cat, a), surface_string(Cat, b)]
+        loop([b, & more], known, out.add(l))
+    | ~else: out
+
+// 1.12. □(xy) ≖ □x: if xy is defined, its source is the source of x.
+def source_of_composite:
+  [term(Cat, □ (x ⨾ y)),
+   term(Cat, □ (x ⨾ (□ y))),
+   term(Cat, □ (x ⨾ (x □))),
+   term(Cat, □ x)]
+
+// and the mirror image: (xy)□ ≖ y□
+def target_of_composite:
+  [term(Cat, (x ⨾ y) □),
+   term(Cat, ((x □) ⨾ y) □),
+   term(Cat, ((□ y) ⨾ y) □),
+   term(Cat, y □)]
+
+fun show(name :: String, sign :: String, chain :: List, links :: List):
   println(name)
   println("    " ++ surface_string(Cat, chain[0]))
-  for (t in chain.drop(1), l :: List in derivation(chain)):
-    println("  = " ++ surface_string(Cat, t) ++ "      by " ++ l[0] ++ " " ++ l[1])
+  for (t in chain.drop(1), l :: List in links):
+    println("  " ++ sign ++ " " ++ surface_string(Cat, t) ++ "      by " ++ l[0] ++ " " ++ l[1])
 
 module main:
-  show("1.13  the source of a source", source_of_source)
-  show("1.13  the target of a target", target_of_target)
+  show("1.13  the source of a source", "=", source_of_source, derivation(source_of_source))
+  show("1.13  the target of a target", "=", target_of_target, derivation(target_of_target))
+  show("1.12  the source of a composite, where it is defined", "≖",
+       source_of_composite, directed_derivation(source_of_composite))
+  show("1.12  the target of a composite, where it is defined", "≖",
+       target_of_composite, directed_derivation(target_of_composite))
 
 // ---------------------------------------------------------------------------
 // 3. A category to check against
@@ -228,6 +314,18 @@ module test:
   // an axiom is used anywhere inside a term
   check link(term(Cat, y ⨾ ((□ x) □)), term(Cat, y ⨾ (□ x))) ~is ["target of a source", "→"]
 
+  // ---- directed equality ----
+  // 1.12: from a composition taken to be defined, its ends meet
+  check directed_derivation(source_of_composite) ~is [["source of a composite", "→"], ["ends meet in x ⨾ y", "←"], ["it, then target", "→"]]
+  check directed_derivation(target_of_composite) ~is [["target of a composite", "→"], ["ends meet in x ⨾ y", "→"], ["source, then it", "→"]]
+  // It is directed. Read backwards the chain starts at □ x, which says
+  // nothing of any x ⨾ y, and the link by the ends meeting is not there.
+  check directed_derivation(source_of_composite.reverse()) ~is [["it, then target", "←"], ["no axiom", "□ (x ⨾ (x □))", "□ (x ⨾ (□ y))"], ["source of a composite", "←"]]
+  // Nor is it an equation: the axioms alone do not make that link
+  check derivation(source_of_composite)[1] ~is ["no axiom", "□ (x ⨾ (□ y))", "□ (x ⨾ (x □))"]
+  // a derivation by axioms alone is a directed one too
+  check directed_derivation(source_of_source) ~is derivation(source_of_source)
+
   // ---- the axioms as written are the rules ----
   claim ∀ ax ∈ axioms: link(ax[1], ax[2]) == [ax[0], "→"]
 
@@ -239,6 +337,7 @@ module test:
   claim ∀ (ax ∈ axioms, env ∈ assignments): same(value(ax[1], env), value(ax[2], env))
   // 1.12: the axiom □(xy) = □(x(□y)) is, with the earlier ones, □(xy) ≖ □x
   claim ∀ env ∈ assignments: directed(value(term(Cat, □ (x ⨾ y)), env), value(term(Cat, □ x), env))
+  claim ∀ env ∈ assignments: directed(value(term(Cat, (x ⨾ y) □), env), value(term(Cat, y □), env))
   // and it is directed: where xy is not defined, □x still is
   check value(term(Cat, □ (x ⨾ y)), { #'x: #'f, #'y: #'g }) ~is #false
   check value(term(Cat, □ x), { #'x: #'f, #'y: #'g }) ~is #'#{1A}

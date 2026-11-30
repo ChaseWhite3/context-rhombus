@@ -6,8 +6,10 @@
    term. Equality is what the axioms generate: `rewrites` in either
    direction, any number of times.
 
-   This is the equational part of the theory. That composition is partial
-   is not said here; see part 3 of the model. *)
+   The first part is the equational part of the theory. The second is
+   the directed equality of 1.12, where that a composition is defined is
+   a hypothesis: that its ends meet. A general account of which terms are
+   defined is not here; part 3 of the model checks that in one category. *)
 From Stdlib Require Import String List Setoid Morphisms RelationClasses.
 From CA Require Import Cat.
 
@@ -92,5 +94,49 @@ Proof.
   apply source_of_target.
 Qed.
 
+(* ---------------------------------------------------------------------- *)
+(* Directed equality (1.12)
+
+   The first axiom says when a composition is defined: x ⨾ y is defined
+   iff x□ = □y. So "x ⨾ y is defined" is said here by that equation, and
+   a directed equality s ≖ t about a composition is: if its ends meet,
+   then s = t. The hypothesis is the input and the equation the output;
+   without the hypothesis the equation is not there to be had. *)
+Definition ends_meet (x y : Cat_m) : Prop := x □' ≡ □ y.
+
+Lemma it_then_its_target : forall x, x ⨾ (x □') ≡ x.
+Proof. intro x. apply by_axiom. apply it_then_target. Qed.
+Lemma its_source_then_it : forall x, (□ x) ⨾ x ≡ x.
+Proof. intro x. apply by_axiom. apply source_then_it. Qed.
+
+(* □(xy) ≖ □x, because □(xy) = □(x(□y)) = □(x(x□)) = □x: the middle step
+   is the ends meeting. *)
+Theorem source_of_composite : forall x y, ends_meet x y -> □ (x ⨾ y) ≡ □ x.
+Proof.
+  intros x y H. unfold ends_meet in H.
+  transitivity (□ (x ⨾ (□ y))).
+  { apply by_axiom. apply source_of_a_composite. }
+  rewrite <- H. rewrite it_then_its_target. reflexivity.
+Qed.
+
+(* (xy)□ ≖ y□ *)
+Theorem target_of_composite : forall x y, ends_meet x y -> (x ⨾ y) □' ≡ y □'.
+Proof.
+  intros x y H. unfold ends_meet in H.
+  transitivity (((x □') ⨾ y) □').
+  { apply by_axiom. apply target_of_a_composite. }
+  rewrite H. rewrite its_source_then_it. reflexivity.
+Qed.
+
+(* The ends of x and □y meet exactly when those of x and y do, which is
+   what makes the two sides of the axiom □(xy) = □(x(□y)) defined
+   together. It is 1.13 that says so. *)
+Lemma ends_meet_source : forall x y, ends_meet x (□ y) <-> ends_meet x y.
+Proof.
+  intros x y. unfold ends_meet. rewrite source_of_source. reflexivity.
+Qed.
+
 Print Assumptions source_of_source.
+Print Assumptions source_of_composite.
+Print Assumptions target_of_composite.
 Print Assumptions target_of_target.
