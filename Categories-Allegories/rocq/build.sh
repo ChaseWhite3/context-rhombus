@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")"
 racket export.rhm
-for f in Cat Basic Defined; do
+for f in Cat Basic Defined Identity; do
   rocq compile -Q . CA "$f.v"
 done
-echo "all three files check"
+echo "all four files check"

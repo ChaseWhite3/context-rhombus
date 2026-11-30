@@ -34,7 +34,8 @@
 //
 // What is proved, not only checked, is in rocq/: 1.13 from the axioms as
 // the export to Rocq writes them (Basic.v), and which terms are defined,
-// that equal terms are defined together, and 1.12 (Defined.v).
+// that equal terms are defined together, and 1.12 (Defined.v), and that
+// the six conditions for an identity morphism are equivalent (Identity.v).
 import:
   "../rhombus-redex/redex.rhm" open
   "../TAPL/sets.rhm" open

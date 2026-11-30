@@ -7,7 +7,7 @@ against it, and what can be proved, proved in Rocq from the model's export.
 
 | Section | File | What is in it |
 |---|---|---|
-| 1.1 Basic definitions | [1.1-basic-definitions.rhm](1.1-basic-definitions.rhm) | The theory of categories: `□ x`, `x □`, `x ⨾ y` and the axioms as rewrite rules; 1.13 as a checked derivation; the directed equality of 1.12; a small category in which the axioms and the six conditions for an identity morphism are checked |
+| 1.1 Basic definitions, to the identity morphisms of page 4 | [1.1-basic-definitions.rhm](1.1-basic-definitions.rhm) | The theory of categories: `□ x`, `x □`, `x ⨾ y` and the axioms as rewrite rules; 1.13 as a checked derivation; the directed equality of 1.12; a small category in which the axioms and the six conditions for an identity morphism are checked |
 
 ```sh
 racket 1.1-basic-definitions.rhm        # the derivations, printed
@@ -88,6 +88,15 @@ case is associativity, where `x(yz)` and `(xy)z` are defined together
 because `□(yz)` is `□y` and `(xy)□` is `y□`: the two axioms about the ends
 of a composition are there for this.
 
+[rocq/Identity.v](rocq/Identity.v) is page 4: the six properties of a
+morphism `e` that each say it is an identity are equivalent
+(`identity_conditions`). The four that are equations (`e = □x` for some
+`x`, `e = x□` for some `x`, `e = □e`, `e = e□`) are equivalent for any
+term. The two that are unit laws (`ex ≖ x` and `xe ≖ x` for all `x`) need
+`e` to be a morphism, that is, defined: going from a unit law to an
+equation composes `e` with its own target or its own source, and that
+composition has to be defined. The source and the target of a morphism
+are identities (`source_is_identity`, `target_is_identity`).
+
 Not proved: that the axiom proves no more than the directed rule does
-about defined terms (the other half of "equivalent"), and that the six
-conditions for an identity morphism are equivalent.
+about defined terms (the other half of "equivalent" in 1.12).
