@@ -1,0 +1,11 @@
+#lang rhombus
+// Writes Cat.v, the terms and axioms of 1.1 as Rocq definitions:
+//
+//   racket export.rhm
+//
+// Basic.v is written by hand and proves 1.13 from them.
+import:
+  "../../rhombus-redex/redex.rhm" open
+  "../1.1-basic-definitions.rhm" open
+
+rocq(Cat, "Cat.v")

@@ -1,0 +1,253 @@
+#lang rhombus
+// Freyd and Scedrov, Categories, Allegories, 1.1: Basic Definitions.
+//
+//   racket 1.1-basic-definitions.rhm        the derivations below, printed
+//   raco test 1.1-basic-definitions.rhm     the checks
+//
+// The theory of categories is given by two unary operations and a binary
+// partial operation on morphisms:
+//
+//   □ x      the source of x
+//   x □      the target of x
+//   x ⨾ y    the composition of x and y (the book writes xy): first x, then y
+//
+// The square is not a hole. It is an operation, written on the side of x
+// where that end of the arrow is: for x from A to B, □ x is the identity
+// on A and x □ the identity on B, and both are morphisms.
+//
+// The file has three parts.
+//
+//   1. The terms and the axioms. An axiom l = r is a rule that rewrites l
+//      to r, anywhere inside a term. Two terms are equal by one use of an
+//      axiom when one rewrites to the other.
+//   2. Derivations. A proof in the book such as 1.13 is a chain of terms,
+//      each equal to the next by one axiom. `derivation` checks a chain and
+//      says which axiom each link uses, and in which direction.
+//   3. A category to check against. Composition is partial, which rewriting
+//      terms does not see. So there is a small category, with the
+//      operations as tables, and the axioms are checked in it with x ⨾ y
+//      defined only where the book says. The six conditions of page 4 that
+//      each say "e is an identity" are checked to pick out the same
+//      morphisms.
+//
+// What is proved, not only checked, is in rocq/Basic.v: 1.13 from the
+// axioms as the export to Rocq writes them.
+import:
+  "../rhombus-redex/redex.rhm" open
+  "../TAPL/sets.rhm" open
+
+export:
+  Cat
+  rewrites
+  derivation
+
+// ---------------------------------------------------------------------------
+// 1. Terms and axioms
+
+// E is where an axiom may be used: anywhere.
+language Cat:
+  ~exportable
+  m: x
+     □ m
+     m □
+     m ⨾ m
+  E: hole
+     □ E
+     E □
+     E ⨾ m
+     m ⨾ E
+  x: variable_not_otherwise_mentioned
+  ~operators:
+    ~left: ⨾
+
+// The axioms, in the book's order, each read left to right. The first,
+//
+//   x ⨾ y is defined  iff  x □ = □ y
+//
+// is not an equation between terms, and is in part 3.
+reduction rewrites(Cat):
+  ~domain: m
+  // (□x)□ = □x: a source is its own target
+  rule "target of a source":
+    E[(□ m) □] --> E[□ m]
+  // □(x□) = x□
+  rule "source of a target":
+    E[□ (m □)] --> E[m □]
+  // (□x)x = x
+  rule "source, then it":
+    E[(□ m) ⨾ m] --> E[m]
+  // x(x□) = x
+  rule "it, then target":
+    E[m ⨾ (m □)] --> E[m]
+  // □(xy) = □(x(□y))
+  rule "source of a composite":
+    E[□ (m_1 ⨾ m_2)] --> E[□ (m_1 ⨾ (□ m_2))]
+  // (xy)□ = ((x□)y)□
+  rule "target of a composite":
+    E[(m_1 ⨾ m_2) □] --> E[((m_1 □) ⨾ m_2) □]
+  // x(yz) = (xy)z
+  rule "associativity":
+    E[m_1 ⨾ (m_2 ⨾ m_3)] --> E[(m_1 ⨾ m_2) ⨾ m_3]
+
+// ---------------------------------------------------------------------------
+// 2. Derivations
+
+// How two terms are equal by one use of an axiom: the axiom, and "→" if it
+// rewrites the first to the second, "←" if the second to the first. #false
+// if no axiom does either.
+fun link(a, b):
+  fun by(from, to):
+    for any (named :: List in step_named(rewrites, from)):
+      named[1] == to && named[0]
+  cond
+  | by(a, b): [by(a, b), "→"]
+  | by(b, a): [by(b, a), "←"]
+  | ~else: #false
+
+// A chain of terms, each equal to the next by one axiom: the axiom and the
+// direction of each link. A link no axiom makes is reported as it is.
+fun derivation(chain :: List) :: List:
+  for List (a in chain, b in chain.drop(1)):
+    link(a, b) || ["no axiom", surface_string(Cat, a), surface_string(Cat, b)]
+
+// 1.13. □(□x) = □x because □(□x) = □((□x)□) = (□x)□ = □x.
+def source_of_source:
+  [term(Cat, □ (□ x)),
+   term(Cat, □ ((□ x) □)),
+   term(Cat, (□ x) □),
+   term(Cat, □ x)]
+
+// "Similarly (x□)□ = x□": the mirror image, with the two axioms exchanged.
+def target_of_target:
+  [term(Cat, (x □) □),
+   term(Cat, (□ (x □)) □),
+   term(Cat, □ (x □)),
+   term(Cat, x □)]
+
+fun show(name :: String, chain :: List):
+  println(name)
+  println("    " ++ surface_string(Cat, chain[0]))
+  for (t in chain.drop(1), l :: List in derivation(chain)):
+    println("  = " ++ surface_string(Cat, t) ++ "      by " ++ l[0] ++ " " ++ l[1])
+
+module main:
+  show("1.13  the source of a source", source_of_source)
+  show("1.13  the target of a target", target_of_target)
+
+// ---------------------------------------------------------------------------
+// 3. A category to check against
+//
+// Two objects A and B, their identities, and two different arrows f and g
+// from A to B. Nothing composes except with an identity.
+//
+//          f
+//   A  ═══════▶  B        1A : A → A,   1B : B → B
+//          g
+
+def arrows = { #'#{1A}, #'#{1B}, #'f, #'g }
+
+fun source(a):
+  match a
+  | #'#{1A}: #'#{1A}
+  | #'#{1B}: #'#{1B}
+  | #'f: #'#{1A}
+  | #'g: #'#{1A}
+
+fun target(a):
+  match a
+  | #'#{1A}: #'#{1A}
+  | #'#{1B}: #'#{1B}
+  | #'f: #'#{1B}
+  | #'g: #'#{1B}
+
+fun is_identity(a): source(a) == a
+
+// a ⨾ b, or #false where it is not defined
+fun compose(a, b):
+  cond
+  | target(a) != source(b): #false
+  | is_identity(a): b
+  | is_identity(b): a
+  | ~else: #false
+
+// The value of a term when its variables are given arrows, or #false if a
+// composition in it is not defined.
+fun value(t, env :: Map):
+  match t
+  | PairList[#'#{□}, m]:
+      let v = value(m, env)
+      v && source(v)
+  | PairList[m, #'#{□}]:
+      let v = value(m, env)
+      v && target(v)
+  | PairList[m, #'#{⨾}, n]:
+      let v = value(m, env)
+      let w = value(n, env)
+      v && w && compose(v, w)
+  | x: env[x]
+
+// 1.11: the equality sign is used in the symmetric sense, "if either side
+// is defined then so is the other and they are equal".
+fun same(v, w): v == w
+
+// 1.12: directed equality, "if the left side is defined then so is the
+// right and they are equal".
+fun directed(v, w): !v || v == w
+
+// every way of giving the variables x, y and z arrows
+def assignments:
+  { { #'x: a, #'y: b, #'z: c } | a ∈ arrows, b ∈ arrows, c ∈ arrows }
+
+// an instance of each axiom, as a term on each side
+def axioms:
+  [["target of a source", term(Cat, (□ x) □), term(Cat, □ x)],
+   ["source of a target", term(Cat, □ (x □)), term(Cat, x □)],
+   ["source, then it", term(Cat, (□ x) ⨾ x), term(Cat, x)],
+   ["it, then target", term(Cat, x ⨾ (x □)), term(Cat, x)],
+   ["source of a composite", term(Cat, □ (x ⨾ y)), term(Cat, □ (x ⨾ (□ y)))],
+   ["target of a composite", term(Cat, (x ⨾ y) □), term(Cat, ((x □) ⨾ y) □)],
+   ["associativity", term(Cat, x ⨾ (y ⨾ z)), term(Cat, (x ⨾ y) ⨾ z)]]
+
+// The six properties of a morphism e on page 4. Each says e is an identity.
+def conditions:
+  [["there exists x such that e = □x", { e | e ∈ arrows, ∃ x ∈ arrows: e == source(x) }],
+   ["there exists x such that e = x□", { e | e ∈ arrows, ∃ x ∈ arrows: e == target(x) }],
+   ["e = □e", { e | e ∈ arrows, e == source(e) }],
+   ["e = e□", { e | e ∈ arrows, e == target(e) }],
+   ["for all x, ex ≖ x", { e | e ∈ arrows, ∀ x ∈ arrows: directed(compose(e, x), x) }],
+   ["for all x, xe ≖ x", { e | e ∈ arrows, ∀ x ∈ arrows: directed(compose(x, e), x) }]]
+
+module test:
+  // ---- derivations ----
+  // 1.13, with the axiom each link uses. The first link uses its axiom
+  // right to left, inside the outer □.
+  check derivation(source_of_source) ~is [["target of a source", "←"], ["source of a target", "→"], ["target of a source", "→"]]
+  check derivation(target_of_target) ~is [["source of a target", "←"], ["target of a source", "→"], ["source of a target", "→"]]
+  // a chain with a link that no axiom makes is not a derivation
+  check derivation([term(Cat, □ x), term(Cat, x)]) ~is [["no axiom", "□ x", "x"]]
+  // an axiom is used anywhere inside a term
+  check link(term(Cat, y ⨾ ((□ x) □)), term(Cat, y ⨾ (□ x))) ~is ["target of a source", "→"]
+
+  // ---- the axioms as written are the rules ----
+  claim ∀ ax ∈ axioms: link(ax[1], ax[2]) == [ax[0], "→"]
+
+  // ---- the category ----
+  // the first axiom: x ⨾ y is defined iff x□ = □y
+  claim ∀ (a ∈ arrows, b ∈ arrows): (compose(a, b) != #false) == (target(a) == source(b))
+  // each other axiom holds, in the symmetric sense, however the variables
+  // are given arrows
+  claim ∀ (ax ∈ axioms, env ∈ assignments): same(value(ax[1], env), value(ax[2], env))
+  // 1.12: the axiom □(xy) = □(x(□y)) is, with the earlier ones, □(xy) ≖ □x
+  claim ∀ env ∈ assignments: directed(value(term(Cat, □ (x ⨾ y)), env), value(term(Cat, □ x), env))
+  // and it is directed: where xy is not defined, □x still is
+  check value(term(Cat, □ (x ⨾ y)), { #'x: #'f, #'y: #'g }) ~is #false
+  check value(term(Cat, □ x), { #'x: #'f, #'y: #'g }) ~is #'#{1A}
+  // 1.13 holds in the category too, as it must
+  claim ∀ a ∈ arrows: source(source(a)) == source(a) && target(target(a)) == target(a)
+
+  // ---- identity morphisms ----
+  // the six conditions pick out the same morphisms: the two identities
+  claim ∀ c ∈ conditions: c[1] == { #'#{1A}, #'#{1B} }
+
+  // ---- nothing outside what goes to Rocq ----
+  check rocq_problems(Cat) ~is []

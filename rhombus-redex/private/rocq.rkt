@@ -146,7 +146,8 @@
 (define symbol-names
   (hash "→" "arrow" "->" "arrow" "×" "prod" "*" "times" "+" "plus" "-" "minus" "=" "eq"
         "↑" "up" "↓" "down" "λ" "lam" "∀" "all" "∃" "ex" "↦" "mapsto" "⇒" "implies" "∧" "and" "∨" "or"
-        "¬" "not" "<" "lt" "≤" "le" "," "comma" "." "dot" ":" "colon" "⊢" "entails"))
+        "¬" "not" "<" "lt" "≤" "le" "," "comma" "." "dot" ":" "colon" "⊢" "entails"
+        "□" "box" "⨾" "then" "∘" "after" "°" "converse" "∩" "meet" "∪" "join" "⊆" "within"))
 
 ;; a Rocq identifier for a name, or #f
 (define (ident s)
@@ -319,11 +320,16 @@
   (define constructors (make-hash)) ; (cons nonterminal production) -> name
   (define (constructor-for n p k)
     (define prefix (or (ident n) "c"))
+    ;; a form with no name in it is numbered, as `m_form3`: `m_3` would be
+    ;; the name of a variable in a rule
     (define tail
-      (cond [(first-literal p)]
-            [(symbol? p) (or (ident p) (format "~a" k))]
+      (cond [(and (pair? p) (= (length p) 2) (nt? (car p)) (literal? (cadr p)) (ident (cadr p)))
+             ;; an operation written after its operand, `m □`
+             (format "~a_after" (ident (cadr p)))]
+            [(first-literal p)]
+            [(symbol? p) (or (ident p) (format "form~a" k))]
             [(and (= (length p) 2) (andmap nt? p)) "app"]
-            [else (format "~a" k)]))
+            [else (format "form~a" k)]))
     (fresh-name (format "~a_~a" prefix tail)))
   (for* ([n (in-list nts)] #:when (and (eq? (kind n) 'inductive) (not (hash-ref refines n #f)))
          [(p k) (in-indexed (prods-of n))])
