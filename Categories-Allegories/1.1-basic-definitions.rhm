@@ -15,7 +15,7 @@
 // where that end of the arrow is: for x from A to B, □ x is the identity
 // on A and x □ the identity on B, and both are morphisms.
 //
-// The file has three parts.
+// The file has four parts.
 //
 //   1. The terms and the axioms. An axiom l = r is a rule that rewrites l
 //      to r, anywhere inside a term. Two terms are equal by one use of an
@@ -31,11 +31,15 @@
 //      defined only where the book says. The six conditions of page 4 that
 //      each say "e is an identity" are checked to pick out the same
 //      morphisms.
+//   4. Special cases (1.14 to 1.16): a monoid, a set, and monoids side by
+//      side, each as a category, with the further equation that makes it so.
 //
 // What is proved, not only checked, is in rocq/: 1.13 from the axioms as
 // the export to Rocq writes them (Basic.v), and which terms are defined,
 // that equal terms are defined together, and 1.12 (Defined.v), and that
 // the six conditions for an identity morphism are equivalent (Identity.v).
+// Models.v says what a category is and that the theory is sound in every
+// one, and Special.v proves 1.14 to 1.16 of categories in general.
 import:
   "../rhombus-redex/redex.rhm" open
   "../TAPL/sets.rhm" open
@@ -305,6 +309,57 @@ def conditions:
    ["for all x, ex ≖ x", { e | e ∈ arrows, ∀ x ∈ arrows: directed(compose(e, x), x) }],
    ["for all x, xe ≖ x", { e | e ∈ arrows, ∀ x ∈ arrows: directed(compose(x, e), x) }]]
 
+// ---------------------------------------------------------------------------
+// 4. Special cases of categories (1.14 to 1.16)
+//
+// A category given by its tables: the morphisms, the source and target of
+// each, and the composition of two, #false where it is not defined.
+class Structure(arrows :: Set, source, target, compose)
+
+def two_arrows = Structure(arrows, source, target, compose)
+
+fun value_in(c :: Structure, t, env :: Map):
+  match t
+  | PairList[#'#{□}, m]:
+      let v = value_in(c, m, env)
+      v && c.source(v)
+  | PairList[m, #'#{□}]:
+      let v = value_in(c, m, env)
+      v && c.target(v)
+  | PairList[m, #'#{⨾}, n]:
+      let v = value_in(c, m, env)
+      let w = value_in(c, n, env)
+      v && w && c.compose(v, w)
+  | x: env[x]
+
+// the axioms of 1.1 hold in it
+fun is_category(c :: Structure) :: Boolean:
+  def every:
+    { { #'x: a, #'y: b, #'z: d } | a ∈ c.arrows, b ∈ c.arrows, d ∈ c.arrows }
+  (∀ (a ∈ c.arrows, b ∈ c.arrows): (c.compose(a, b) != #false) == (c.target(a) == c.source(b)))
+    && (∀ (ax ∈ axioms, env ∈ every): value_in(c, ax[1], env) == value_in(c, ax[2], env))
+
+fun identities(c :: Structure) :: Set:
+  { e | e ∈ c.arrows, c.source(e) == e }
+
+// 1.14. A monoid, the numbers 0, 1, 2 added mod 3, as a category:
+// □x = x□ = 1, which here is 0.
+def z3:
+  Structure({ 0, 1, 2 }, fun (x): 0, fun (x): 0, fun (a, b): (a + b) mod 3)
+
+// 1.15. A set as a category: □x = x□ = xx = x, and nothing else composes.
+def letters:
+  Structure({ #'a, #'b, #'c }, fun (x): x, fun (x): x, fun (a, b): a == b && a)
+
+// 1.16. Two monoids side by side, the numbers mod 2 and mod 3. A morphism
+// is (k, n), the n of the numbers mod k; its source and its target are
+// that monoid's unit, (k, 0).
+def side_by_side:
+  Structure({ (2, 0), (2, 1), (3, 0), (3, 1), (3, 2) },
+            fun (x :: List): (x[0], 0),
+            fun (x :: List): (x[0], 0),
+            fun (a :: List, b :: List): a[0] == b[0] && (a[0], (a[1] + b[1]) mod a[0]))
+
 module test:
   // ---- derivations ----
   // 1.13, with the axiom each link uses. The first link uses its axiom
@@ -352,3 +407,38 @@ module test:
 
   // ---- nothing outside what goes to Rocq ----
   check rocq_problems(Cat) ~is []
+
+  // ---- special cases of categories ----
+  check is_category(two_arrows) ~is #true
+  check is_category(z3) ~is #true
+  check is_category(letters) ~is #true
+  check is_category(side_by_side) ~is #true
+
+  // 1.14: in a monoid □x = □y, every two morphisms compose, and 1 is the
+  // unique identity morphism
+  claim ∀ (x ∈ z3.arrows, y ∈ z3.arrows): z3.source(x) == z3.source(y) && z3.compose(x, y) != #false
+  check identities(z3) ~is { 0 }
+  // the three further equations say the same: □x = □y, □x = y□, x□ = y□
+  claim ∀ (x ∈ z3.arrows, y ∈ z3.arrows): z3.source(x) == z3.target(y) && z3.target(x) == z3.target(y)
+
+  // 1.15: in a discrete category □x = x and x□ = x, so every morphism is
+  // an identity, and x ⨾ y is defined only when x is y
+  claim ∀ x ∈ letters.arrows: letters.source(x) == x && letters.target(x) == x
+  check identities(letters) ~is letters.arrows
+  claim ∀ (x ∈ letters.arrows, y ∈ letters.arrows): (letters.compose(x, y) != #false) == (x == y)
+
+  // 1.16: □x = x□, and the category is its monoids side by side, one for
+  // each identity: two morphisms compose exactly when they have one source
+  claim ∀ x ∈ side_by_side.arrows: side_by_side.source(x) == side_by_side.target(x)
+  check identities(side_by_side) ~is { (2, 0), (3, 0) }
+  claim ∀ (x ∈ side_by_side.arrows, y ∈ side_by_side.arrows): (side_by_side.compose(x, y) != #false) == (side_by_side.source(x) == side_by_side.source(y))
+  // each is a monoid: the composition stays in it, and its identity is the unit
+  claim ∀ (e ∈ identities(side_by_side), x ∈ side_by_side.arrows): side_by_side.source(x) != e || (side_by_side.compose(e, x) == x && side_by_side.compose(x, e) == x)
+  check { x | x ∈ side_by_side.arrows, side_by_side.source(x) == (3, 0) }.length() ~is 3
+  // it is not one monoid: □x = □y fails
+  check (∀ (x ∈ side_by_side.arrows, y ∈ side_by_side.arrows): side_by_side.source(x) == side_by_side.source(y)) ~is #false
+
+  // and the category of part 3 is none of these: f is not its own source,
+  // and its source is not its target
+  check two_arrows.source(#'f) == #'f ~is #false
+  check two_arrows.source(#'f) == two_arrows.target(#'f) ~is #false

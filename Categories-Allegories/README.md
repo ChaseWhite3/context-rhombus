@@ -7,7 +7,7 @@ against it, and what can be proved, proved in Rocq from the model's export.
 
 | Section | File | What is in it |
 |---|---|---|
-| 1.1 Basic definitions, to the identity morphisms of page 4 | [1.1-basic-definitions.rhm](1.1-basic-definitions.rhm) | The theory of categories: `□ x`, `x □`, `x ⨾ y` and the axioms as rewrite rules; 1.13 as a checked derivation; the directed equality of 1.12; a small category in which the axioms and the six conditions for an identity morphism are checked |
+| 1.1 Basic definitions, 1.11 to 1.16 | [1.1-basic-definitions.rhm](1.1-basic-definitions.rhm) | The theory of categories: `□ x`, `x □`, `x ⨾ y` and the axioms as rewrite rules; 1.13 as a checked derivation; the directed equality of 1.12; a small category in which the axioms and the six conditions for an identity morphism are checked |
 
 ```sh
 racket 1.1-basic-definitions.rhm        # the derivations, printed
@@ -97,6 +97,37 @@ term. The two that are unit laws (`ex ≖ x` and `xe ≖ x` for all `x`) need
 equation composes `e` with its own target or its own source, and that
 composition has to be defined. The source and the target of a morphism
 are identities (`source_is_identity`, `target_is_identity`).
+
+[rocq/Models.v](rocq/Models.v) says what a category is: morphisms with a
+source, a target and a partial composition, satisfying the axioms as the
+book writes them. A term has a value in a category once its variables are
+given morphisms, and terms the axioms prove equal have the same value in
+every category (`sound`); a term the theory calls defined has a value
+(`defined_has_value`).
+
+[rocq/Special.v](rocq/Special.v) is 1.14 to 1.16, of categories in
+general:
+
+| | Statement | Theorem |
+|---|---|---|
+| 1.14 | a monoid is a category with `□x = x□ = 1` | `category_of_monoid` |
+| 1.14 | the three further equations `□x = □y`, `□x = y□`, `x□ = y□` are equivalent | `one_object_conditions` |
+| 1.14 | a non-empty category satisfying one of them is a monoid, its 1 the unique identity | `monoid_of_category`, `unit_unique` |
+| 1.14 | and going from a monoid to its category and back gives the monoid | `monoid_round_trip` |
+| 1.15 | a set is a category with `□x = x□ = xx = x` | `discrete` |
+| 1.15 | `□x = x` and `x□ = x` are equivalent, and a category satisfying them so arises: `xy` is defined only when `x` is `y`, and is `x` | `discrete_conditions`, `discrete_composition` |
+| 1.16 | in a category with `□x = x□`, two morphisms compose exactly when they have one source, the composition has it too, and that source is a unit | `compose_within`, `composition_stays`, `identity_is_unit` |
+| 1.16 | a monoid and a discrete category are such, the latter with trivial monoids | `one_object_loops`, `discrete_loops`, `discrete_monoids_trivial` |
+
+Two things are said less strongly than the book says them. A set becomes a
+category only when it can be decided whether two of its members are the
+same, since `xy` has to be a value or not. And 1.16 is stated as those
+three facts about the morphisms with a given source; the monoid of each
+identity is not built as a monoid in its own right.
+
+The model has one of each as tables (the numbers mod 3, three letters, and
+the numbers mod 2 beside those mod 3), and checks the axioms and each
+section's further equation in it.
 
 Not proved: that the axiom proves no more than the directed rule does
 about defined terms (the other half of "equivalent" in 1.12).
