@@ -213,9 +213,13 @@ meta:
     p && n && (p!! + n!!)
 
   // Is `t` written immediately after `prev`, with no space between?
+  // A name made by a macro here has no place in a file; it is one written
+  // to be applied, as in the clauses derived for a language.
   fun touches(prev :: Syntax, t :: Syntax) :: Boolean:
     let e = end_pos(prev)
-    (e && e == start_pos(t)) || #false
+    if e
+    | e == start_pos(t)
+    | (prev is_a Identifier) && !Syntax.srcloc(prev)
 
   fun is_keyword(t :: Syntax) :: Boolean:
     match t
@@ -1261,6 +1265,230 @@ meta:
     | 'O': 'O'
     | ~else: syntax_meta.error("expected `I` or `O`", m)
 
+// ---------------------------------------------------------------------------
+// Free names and substitution, derived from the grammar
+//
+//   ~free_names: fv: t -> xs          in a `language`
+//   ~substitution: subst: x t t -> t
+//
+// define the metafunctions a model with binding otherwise writes out
+// clause by clause: `fv(t)`, the free names of a term, with its helper
+// `without(xs, x)`; and `[x ↦ s] t`, substitution that goes under a binder
+// when the bound name is not `x` and not free in `s`. There is a clause for
+// each production of the term's nonterminal, and the `~binding_forms` say
+// which bind.
+meta:
+  // a nonterminal met in a production: the variable that stands for it,
+  // how it was written, how many ellipses it is under, and whether it is
+  // in the scope of the production's binder
+  class Occ(id :: Syntax, prefix :: String, written :: String, depth :: Int, mutable scoped :: Boolean)
+
+  class Walk(nts :: Set, context :: Syntax, mutable next :: Map, start :: Int,
+             mutable occs :: List, mutable binder :: maybe(String), mutable tokens :: List)
+
+  fun walk_start(nts :: Set, context :: Syntax, start :: Int) :: Walk:
+    Walk(nts, context, {}, start, [], #false, [])
+
+  fun walk_group(w :: Walk, g :: Syntax, depth :: Int) :: Syntax:
+    match g
+    | '$t ...: $b; ...':
+        let [nt, ...] = walk_terms(w, [t, ...], depth)
+        let [nb, ...] = [walk_group(w, b, depth), ...]
+        '$nt ...: $nb; ...'
+    | '$t ...':
+        let [nt, ...] = walk_terms(w, [t, ...], depth)
+        '$nt ...'
+
+  fun walk_terms(w :: Walk, ts :: List, depth :: Int) :: List:
+    match ts
+    | []: []
+    | [(k :: Syntax), (x :: Syntax), & rest] when (match k | '~refers_to': #true | ~else: #false):
+        // the part just before is in the scope of the name after
+        w.binder := token_name(x)
+        when w.occs != []
+        | (w.occs[w.occs.length() - 1] :~ Occ).scoped := #true
+        walk_terms(w, rest, depth)
+    | [(t :: Syntax), (d :: Syntax), & rest] when is_op(d, "..."):
+        let nt = walk_term(w, t, depth + 1)
+        [nt, d, & walk_terms(w, rest, depth)]
+    | [(t :: Syntax), & rest]:
+        let nt = walk_term(w, t, depth)
+        [nt, & walk_terms(w, rest, depth)]
+
+  fun walk_term(w :: Walk, t :: Syntax, depth :: Int) :: Syntax:
+    match t
+    | '($g, ...)':
+        let [ng, ...] = [walk_group(w, g, depth), ...]
+        '($ng, ...)'
+    | '[$g, ...]':
+        let [ng, ...] = [walk_group(w, g, depth), ...]
+        '[$ng, ...]'
+    | '$(id :: Identifier)':
+        let name = token_name(id)!!
+        let prefix = prefix_of(name)
+        cond
+        | prefix in w.nts:
+            let k = w.next.get(prefix, w.start)
+            w.next := w.next ++ { prefix: k + 1 }
+            // where the nonterminal was written: it is not a name being applied
+            let nid = Syntax.make_id(prefix ++ "_" +& k, w.context).relocate(t)
+            w.occs := w.occs.add(Occ(nid, prefix, name, depth, #false))
+            w.tokens := w.tokens.add(prefix)
+            nid
+        | ~else:
+            w.tokens := w.tokens.add(name)
+            t
+    | ~else:
+        w.tokens := w.tokens.add(token_name(t) || "")
+        t
+
+  // an identifier replaced by a term, throughout
+  fun replace_group(g :: Syntax, by :: Map) :: Syntax:
+    match g
+    | '$t ...: $b; ...':
+        let [nt, ...] = [replace_term(t, by), ...]
+        let [nb, ...] = [replace_group(b, by), ...]
+        '$nt ...: $nb; ...'
+    | '$t ...':
+        let [nt, ...] = [replace_term(t, by), ...]
+        '$nt ...'
+
+  fun replace_term(t :: Syntax, by :: Map) :: Syntax:
+    match t
+    | '($g, ...)':
+        let [ng, ...] = [replace_group(g, by), ...]
+        '($ng, ...)'
+    | '[$g, ...]':
+        let [ng, ...] = [replace_group(g, by), ...]
+        '[$ng, ...]'
+    | '$(id :: Identifier)': by.get(to_string(id), t)
+    | ~else: t
+
+  // A production as a pattern, each nonterminal a variable of its own,
+  // numbered from `start`: the pattern, what was met, and the binder's
+  // occurrence if a binding form is about this production.
+  fun production_pattern(rhs :: Syntax, bfs :: List, nts :: Set, start :: Int, context :: Syntax):
+    let plain = walk_start(nts, context, start)
+    let whole = walk_group(plain, rhs, 0)
+    let bound:
+      for values(found = #false) (bf :: Syntax in bfs):
+        let w = walk_start(nts, context, start)
+        let p = walk_group(w, bf, 0)
+        found || (w.tokens == plain.tokens && w.binder && [p, w])
+    match bound
+    | [p, w :: Walk]:
+        let b = (for values(found = #false) (o :: Occ in w.occs):
+                   found || (o.written == w.binder!! && o))
+        unless b
+        | syntax_meta.error("the name a binding form refers to is not in the form", rhs)
+        values(p, w.occs, b)
+    | ~else: values(whole, plain.occs, #false)
+
+  fun single_term(g :: Syntax) :: Boolean:
+    match g
+    | '$t ...': [t, ...].length() == 1
+
+  // in parentheses unless it is one term already
+  fun grouped(g :: Syntax) :: Syntax:
+    if single_term(g) | g | '($g)'
+
+  fun derive_free_names(lang :: Syntax, fv0 :: Syntax, t :: Syntax, xs :: Syntax,
+                        prods :: List, bfs :: List, nts :: Set, x_name :: String) :: Syntax:
+    // as written here, applied: without the place the name has in the file
+    let fv = Syntax.make_id(to_string(fv0), fv0)
+    let without = Syntax.make_id("without", fv)
+    let x = Syntax.make_id(x_name, fv)
+    let x1 = Syntax.make_id(x_name ++ "_1", fv)
+    let x2 = Syntax.make_id(x_name ++ "_2", fv)
+    let x3 = Syntax.make_id(x_name ++ "_3", fv)
+    let t_name = to_string(t)
+    let clauses:
+      for List (rhs :: Syntax in prods):
+        let (p, occs :~ List, b) = production_pattern(rhs, bfs, nts, 1, fv)
+        let ts = (for List (o :: Occ in occs): keep_when o.prefix == t_name; o)
+        let names = (for List (o :: Occ in occs): keep_when o.prefix == x_name && !(b && o == b); o)
+        // the names of one part: those of the part, less the binder if it is in scope
+        fun of(o :: Occ) :: Syntax:
+          if o.scoped && b
+          | '$without($fv($(o.id)), $((b :~ Occ).id))'
+          | '$fv($(o.id))'
+        fun list_var(k) :: Syntax: Syntax.make_id(x_name ++ "_" +& (k + 90), fv)
+        cond
+        | names != [] && single_term(rhs) && ts == []:
+            '$fv($p) = [$p]'
+        | names != []:
+            syntax_meta.error("free names cannot be derived: a name here is neither bound nor a term by itself", rhs)
+        | ts == []:
+            '$fv($p) = []'
+        | (for any (o :: Occ in ts): o.depth > 0):
+            unless ts.length() == 1 && (ts[0] :~ Occ).depth == 1 && !b
+            | syntax_meta.error("free names cannot be derived: a list of terms beside other terms, or under a binder", rhs)
+            let v = list_var(0)
+            'case:
+               $fv($p) = [$v, $('...'), $('...')]
+               [$v, $('...')] = $fv($((ts[0] :~ Occ).id))
+               $('...')'
+        | ts.length() == 1:
+            '$fv($p) = $(of(ts[0]))'
+        | ~else:
+            let [v, ...] = (for List (o in ts, k in 0 ..): list_var(k))
+            let [call, ...] = (for List (o :: Occ in ts): of(o))
+            let [item, ...] = List.append(['$v', '$('...')'], ...)
+            'case:
+               $fv($p) = [$item, ...]
+               [$v, $('...')] = $call
+               ...'
+    let [clause, ...] = clauses
+    '«metafunction $without($lang):
+        ~contract: $xs $x -> $xs
+        $without([], $x) = []
+        $without([$x, $x1, $('...')], $x) = $without([$x1, $('...')], $x)
+        case:
+          $without([$x2, $x1, $('...')], $x) = [$x2, $x3, $('...')]
+          $x2 ≠ $x
+          [$x3, $('...')] = $without([$x1, $('...')], $x)
+      metafunction $fv($lang):
+        ~contract: $t -> $xs
+        $clause
+        ...»'
+
+  fun derive_substitution(lang :: Syntax, subst :: Syntax, x :: Syntax, t :: Syntax, fv0 :: Syntax,
+                          prods :: List, bfs :: List, nts :: Set) :: Syntax:
+    let fv = Syntax.make_id(to_string(fv0), fv0)
+    let x_name = to_string(x)
+    let t_name = to_string(t)
+    let s = Syntax.make_id(t_name ++ "_1", subst).relocate(subst)
+    // the notation, read where the model is: that is where `subst` is bound
+    let into = '[$x ↦ $s]'.replace_scopes(subst)
+    let clauses:
+      for values(all :~ List = []) (rhs :: Syntax in prods):
+        let (p, occs :~ List, b) = production_pattern(rhs, bfs, nts, 2, subst)
+        let ts = (for List (o :: Occ in occs): keep_when o.prefix == t_name; o)
+        let names = (for List (o :: Occ in occs): keep_when o.prefix == x_name && !(b && o == b); o)
+        let result:
+          replace_group(p, (for Map (o :: Occ in ts):
+                              values(to_string(o.id), '($into $(o.id))')))
+        cond
+        | names != [] && single_term(rhs) && ts == []:
+            all ++ ['$into $x = $s',
+                    'case:
+                       $into $p = $p
+                       $p ≠ $x']
+        | names != []:
+            syntax_meta.error("substitution cannot be derived: a name here is neither bound nor a term by itself", rhs)
+        | b:
+            all ++ ['case:
+                       $into $(grouped(p)) = $(grouped(result))
+                       $((b :~ Occ).id) ≠ $x
+                       $((b :~ Occ).id) ∉ $fv($s)']
+        | ~else:
+            all ++ ['$into $(grouped(p)) = $(grouped(result))']
+    let [clause, ...] = clauses
+    '«metafunction $subst($lang):
+        ~contract: $x $t $t -> $t
+        $clause
+        ...»'
+
 // language Name:
 //   ~extends: Parent              (optional)
 //   nt ...: pattern ...           (one or more alternatives per line)
@@ -1274,6 +1502,10 @@ defn.macro 'language $(name :: Identifier):
   let mutable parent = #false
   let mutable strict_here = #false
   let mutable exportable_here = #false
+  let mutable free_names = #false     // [fv, t, xs]
+  let mutable substitution = #false   // [subst, x, t]
+  let mutable bf_lines :~ List = []
+  let mutable own_prods :~ Map = {}   // nonterminal -> its productions, as written
   let mutable op_lines :~ List = []
   let mutable own_nts :~ List = []
   let mutable all_rhs :~ List = []
@@ -1293,15 +1525,22 @@ defn.macro 'language $(name :: Identifier):
          ...':
         op_lines := [line, ...]
     | '~binding_forms:
-         $_
-         ...': #void
+         $bf
+         ...':
+        bf_lines := [bf, ...]
+    | '~free_names: $(f :: Identifier): $(t :: Identifier) -> $(xs :: Identifier)':
+        free_names := [f, t, xs]
+    | '~substitution: $(f :: Identifier): $(x :: Identifier) $(t :: Identifier) $(_ :: Identifier) -> $(_ :: Identifier)':
+        substitution := [f, x, t]
     | '$(nt :: Identifier) ...:
          $rhs
          ...':
         own_nts := own_nts ++ [to_string(nt), ...]
         all_rhs := all_rhs ++ [rhs, ...]
+        for (n in [nt, ...]):
+          own_prods := own_prods ++ { to_string(n): [rhs, ...] }
     | ~else:
-        syntax_meta.error("expected `nonterminal ...: pattern`, `~extends: lang`, `~strict`, `~exportable`, `~operators:`, or `~binding_forms:`", c)
+        syntax_meta.error("expected `nonterminal ...: pattern`, `~extends: lang`, `~strict`, `~exportable`, `~operators:`, `~binding_forms:`, `~free_names: f: t -> xs`, or `~substitution: f: x t t -> t`", c)
   let base :: maybe(LangInfo) = parent && info_of(parent)
   // an extension that declares no operators keeps its parent's
   let ops :: Map:
@@ -1398,6 +1637,35 @@ defn.macro 'language $(name :: Identifier):
                           (if bindings == [] | [] | bindings.drop(1)),
                           [Syntax.make(exportable_here), Syntax.make(loc_string(name))],
                           & prods])
+  // the metafunctions derived from the grammar
+  let derived :~ List:
+    cond
+    | free_names || substitution:
+        unless strict
+        | syntax_meta.error("`~free_names` and `~substitution` are for a `~strict` or `~exportable` language", name)
+        unless free_names
+        | syntax_meta.error("`~substitution` needs `~free_names`: going under a binder asks what is free", name)
+        let [fv :: Syntax, t :: Syntax, xs :: Syntax] = free_names
+        let prods :~ List = own_prods.get(to_string(t), [])
+        when prods == []
+        | syntax_meta.error("not a nonterminal defined in this language", t)
+        // the kind of name: what the binding forms refer to
+        let x_name:
+          for values(found = #false) (bf :: Syntax in bf_lines):
+            let w = walk_start(nts, name, 1)
+            walk_group(w, bf, 0)
+            found || (w.binder && prefix_of(w.binder!!))
+        unless x_name
+        | syntax_meta.error("`~free_names` needs a `~binding_forms` clause, to say what binds", name)
+        [derive_free_names(name, fv, t, xs, prods, bf_lines, nts, x_name),
+         & (match substitution
+            | [sb :: Syntax, x :: Syntax, st :: Syntax]:
+                unless to_string(x) == x_name && to_string(st) == to_string(t)
+                | syntax_meta.error("substitution is of the bound names, into the terms `~free_names` is about", sb)
+                [derive_substitution(name, sb, x, st, fv, prods, bf_lines, nts)]
+            | ~else: [])]
+    | ~else: []
+  let [derived_defn, ...] = derived
   // In the annotation space, `name.nt` is "a term that matches `nt`"
   '«
      $definition
@@ -1406,6 +1674,8 @@ defn.macro 'language $(name :: Identifier):
      def grammar_info = $grammar
      annot.macro '$name . $('$')(nt :: Identifier)':
        language_annot('$name', nt)
+     $derived_defn
+     ...
    »'
 
 // reduction name(Lang):
@@ -1468,7 +1738,11 @@ defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
   fun add_case(eqn :: Syntax, extras :: List):
     if strict
     | let (lhs, rhs) = split_at(eqn, "=")
-      case_locs := case_locs.add(loc_string(eqn))
+      // a clause made by a macro is reported where the metafunction is named
+      let here = loc_string(eqn)
+      let named = loc_string(name)
+      fun file_of(l :: String): if l == "" | "" | l.split(":")[0]
+      case_locs := case_locs.add(if file_of(here) == file_of(named) | here | named)
       strict_cases := strict_cases.add([one_of(lhs, #false, eqn),
                                         one_of(rhs, #true, eqn),
                                         for values(all :~ List = []) (x :~ Syntax in extras):

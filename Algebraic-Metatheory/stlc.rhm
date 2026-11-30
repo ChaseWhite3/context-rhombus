@@ -80,6 +80,10 @@ language Stlc:
   l: variable_not_otherwise_mentioned
   ~binding_forms:
     λ x: T. t ~refers_to x
+  // FV(t) and [x ↦ s] t, a clause for each form of term: derived from the
+  // grammar and the binding form
+  ~free_names: fv: t -> xs
+  ~substitution: subst: x t t -> t
   ~operators:
     ~right: →
     ~left: ↑
@@ -93,61 +97,6 @@ metafunction extend(Stlc):
 metafunction dom(Stlc):
   ~contract: Γ -> xs
   dom([x: T, ...]) = [x, ...]
-
-metafunction without(Stlc):
-  ~contract: xs x -> xs
-  without([], x) = []
-  without([x, x₁, ...], x) = without([x₁, ...], x)
-  case:
-    without([x₂, x₁, ...], x) = [x₂, x₃, ...]
-    x₂ ≠ x
-    [x₃, ...] = without([x₁, ...], x)
-
-// FV(t)
-metafunction fv(Stlc):
-  ~contract: t -> xs
-  fv(x) = [x]
-  fv(true) = []
-  fv(false) = []
-  fv(zero) = []
-  fv(succ t) = fv(t)
-  case:
-    fv(t₁ t₂) = [x₁, ..., x₂, ...]
-    [x₁, ...] = fv(t₁)
-    [x₂, ...] = fv(t₂)
-  case:
-    fv(if t₁ then t₂ else t₃) = [x₁, ..., x₂, ..., x₃, ...]
-    [x₁, ...] = fv(t₁)
-    [x₂, ...] = fv(t₂)
-    [x₃, ...] = fv(t₃)
-  fv(λ x: T. t₁) = without(fv(t₁), x)
-  fv(t . l) = fv(t)
-  fv(t ↑ T) = fv(t)
-  case:
-    fv((record (l t) ...)) = [x, ..., ...]
-    [x, ...] = fv(t)
-    ...
-
-// [x ↦ s] t
-metafunction subst(Stlc):
-  ~contract: x t t -> t
-  [x ↦ t₁] x = t₁
-  case:
-    [x ↦ t₁] x₁ = x₁
-    x₁ ≠ x
-  [x ↦ t₁] true = true
-  [x ↦ t₁] false = false
-  [x ↦ t₁] zero = zero
-  [x ↦ t₁] (succ t₂) = succ ([x ↦ t₁] t₂)
-  [x ↦ t₁] (if t₂ then t₃ else t₄) = if [x ↦ t₁] t₂ then [x ↦ t₁] t₃ else [x ↦ t₁] t₄
-  [x ↦ t₁] (t₂ t₃) = ([x ↦ t₁] t₂) ([x ↦ t₁] t₃)
-  case:
-    [x ↦ t₁] (λ x₁: T. t₂) = (λ x₁: T. [x ↦ t₁] t₂)
-    x₁ ≠ x
-    x₁ ∉ fv(t₁)
-  [x ↦ t₁] (t₂ . l) = ([x ↦ t₁] t₂) . l
-  [x ↦ t₁] (t₂ ↑ T) = ([x ↦ t₁] t₂) ↑ T
-  [x ↦ t₁] (record (l t) ...) = (record (l [x ↦ t₁] t) ...)
 
 // the type of the first field with a label
 judgment lookup(Stlc):

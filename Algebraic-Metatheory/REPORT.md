@@ -75,6 +75,10 @@ closed).
 What the proofs needed beyond the argument in the book is the bookkeeping
 of names, and each piece is a lemma in the file:
 
+- The model's own `fv` and `subst` are no longer written out clause by
+  clause: `stlc.rhm` declares `~free_names` and `~substitution`, and they
+  are derived from the grammar and the binding form. The proofs are about
+  the derived relations, with their clauses in the grammar's order.
 - **Free names** (`Stlc_t_fv`) and that terms equal up to bound names have
   the same ones (`Stlc_t_aeq_fv`); that the exported free-names
   metafunction computes them (`fv_rel_fvs`).

@@ -126,6 +126,26 @@ metafunction size_of(Held):
   size_of(t₁ t₂) = size_of(t₁)
   size_of(λ x. t) = size_of(t)
 
+// Free names and substitution derived from the grammar: a clause for each
+// production, with the binding forms saying what binds and where. `let`
+// binds in its body and not in what the name is given.
+language Derived:
+  ~exportable
+  t: x
+     true
+     succ t
+     t t
+     λ x. t
+     let x = t in t
+     (tuple t ...)
+  x: variable_not_otherwise_mentioned
+  xs: [x, ...]
+  ~binding_forms:
+    λ x. t ~refers_to x
+    let x = t_1 in t_2 ~refers_to x
+  ~free_names: free: t -> xs
+  ~substitution: subst: x t t -> t
+
 // Two binding forms on one type, one with a subscripted binder that is not
 // the first name of its form.
 language Two:
@@ -308,6 +328,21 @@ module test:
   check rocq_problems(Lam) ~is []
   check rocq_problems(Env).length() ~is 1
   check has(rocq_problems(Env)[0], "rule 2: rule \"odd\" is not exported:") ~is #true
+  // the derived metafunctions run
+  check term(Derived, free(λ y. (y z) (tuple w y))) ~is term([z, w])
+  check term(Derived, free(let y = y in y q)) ~is term([y, q])
+  check alpha_equivalent(Derived, term(Derived, [z ↦ true] (λ y. (y z) (tuple w z))),
+                         term(Derived, λ y. (y true) (tuple w true))) ~is #true
+  check alpha_equivalent(Derived, term(Derived, [y ↦ true] (let k = y in y k)),
+                         term(Derived, let k = true in true k)) ~is #true
+  // substitution does not capture: the bound name is renamed apart first
+  check alpha_equivalent(Derived, term(Derived, [z ↦ y] (λ y. z y)),
+                         term(Derived, λ k. y k)) ~is #true
+  // and they are exported as relations like any written by hand, with
+  // nothing outside the profile
+  check rocq_problems(Derived) ~is []
+  check has(rocq(Derived), "Inductive free_rel : Derived_t -> Derived_xs -> Prop :=") ~is #true
+  check has(rocq(Derived), "Lemma subst_rel_swap : forall swA swB i1 i2 i3 i4,") ~is #true
   def env = rocq(Env)
   check has(env, "Definition Env_x : Type := string.") ~is #true
   check has(env, "  | T_arrow : Env_T -> Env_T -> Env_T") ~is #true

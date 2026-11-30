@@ -368,6 +368,43 @@ clash with a different variable in what is being shown.
 an inversion lemma says it can have come from. `alpha_equivalent(Lang, a, b)`
 compares terms up to the names of bound variables.
 
+### Free names and substitution, derived
+
+A model with binding needs the free names of a term and substitution that
+does not capture, and both follow from the grammar and its
+`~binding_forms`: a clause for each form of term. Two clauses of a
+`~strict` or `~exportable` language say to derive them, each with the
+contract the metafunction would have:
+
+```
+language Stlc:
+  ~exportable
+  t: x
+     t t
+     λ x: T. t
+     (record (l t) ...)
+     ...
+  xs: [x, ...]
+  ~binding_forms:
+    λ x: T. t ~refers_to x
+  ~free_names: fv: t -> xs
+  ~substitution: subst: x t t -> t
+```
+
+`~free_names` defines `fv(t)`, and a helper `without(xs, x)`. Under a
+binder the bound name is taken out of the names of the parts in its
+scope, and only those: `let x = t₁ in t₂ ~refers_to x` binds in `t₂`.
+`~substitution` defines `[x ↦ s] t`, which goes under a binder when the
+bound name is not `x` and not free in `s`; Redex renames a bound name
+apart before the clause is tried, so that is always so. It needs
+`~free_names`.
+
+They are the metafunctions you would have written: they run, print, and
+export to Rocq as relations like any other. A production they cannot be
+derived for is a syntax error at the production: a name that is neither
+bound nor a term by itself, or a list of terms beside other terms or under
+a binder.
+
 ## Printing terms back
 
 A `language` remembers how each production was written, so a term can be
@@ -904,9 +941,12 @@ says.
 language Name:
   ~extends: Parent                    // optional: define-extended-language
   ~strict                             // optional: see "Book notation"
+  ~exportable                         // optional: strict, and held to the Rocq export
   nt ...: pattern                     // one alternative per line
   ~binding_forms:
     pattern-with-~refers_to ...
+  ~free_names: fv: t -> xs            // optional: derive the free names of a term
+  ~substitution: subst: x t t -> t    // optional: derive substitution
   ~operators:                         // optional; tightest first
     ~right: op ...
     op ...                            // left-associative

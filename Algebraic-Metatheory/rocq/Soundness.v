@@ -144,22 +144,22 @@ Proof.
   - exists []. split; [ constructor | intros ? [] ].
   - exists []. split; [ constructor | intros ? [] ].
   - exists xa. split; [ apply fv_5; auto | auto ].
-  - exists (xa ++ (xb ++ xc)). split; [ apply fv_7; auto | ].
+  - exists (xa ++ (xb ++ xc)). split; [ apply fv_6; auto | ].
     intro y. rewrite !in_app_iff. intuition.
-  - exists (xa ++ xb). split; [ apply fv_6; auto | ].
+  - exists (xa ++ xb). split; [ apply fv_7; auto | ].
     intro y. rewrite !in_app_iff. intuition.
   - destruct (without_total xb p) as [r [Hr J]]. exists r.
     split; [ eapply fv_8; eauto | intros y Hy; right; auto ].
   - (* a record: the free names of each field, end to end *)
     destruct (forall_exists _ _ IHl) as [ltxs [E F]]. subst l.
     exists (flat_map (fun e => snd e) ltxs). split.
-    + rewrite <- map_fields. apply fv_11.
+    + rewrite <- map_fields. apply fv_9.
       eapply Forall_impl; [ | exact F ]. intros e [He _]. exact He.
     + intros y Hy. apply in_flat_map in Hy. destruct Hy as [e [He Hy]].
       apply in_flat_map. exists (fst e). split; [ apply in_map; exact He | ].
       rewrite Forall_forall in F. apply (F e He). exact Hy.
-  - exists xa. split; [ apply fv_9; auto | auto ].
   - exists xa. split; [ apply fv_10; auto | auto ].
+  - exists xa. split; [ apply fv_11; auto | auto ].
 Qed.
 
 Lemma subst_total_n n : forall t, size t <= n -> forall x v, exists r, subst_rel x v t r.
@@ -201,9 +201,9 @@ Proof.
         pose proof (size_field e l He). simpl in *. lia. }
       destruct (forall_exists _ _ F) as [lts [E G]]. subst l.
       exists (t_record (map (fun e => (fst (fst e), snd e)) lts)).
-      rewrite <- map_fields. apply subst_12. exact G.
-    + destruct (IH a ltac:(lia) x v) as [r Hr]. exists (t_dot r lb). apply subst_10; auto.
-    + destruct (IH a ltac:(lia) x v) as [r Hr]. exists (t_up r U). apply subst_11; auto.
+      rewrite <- map_fields. apply subst_10. exact G.
+    + destruct (IH a ltac:(lia) x v) as [r Hr]. exists (t_dot r lb). apply subst_11; auto.
+    + destruct (IH a ltac:(lia) x v) as [r Hr]. exists (t_up r U). apply subst_12; auto.
 Qed.
 
 Lemma subst_total x v t : exists r, subst_rel x v t r.
@@ -695,16 +695,15 @@ Qed.
 Lemma fv_rel_fvs t xs : fv_rel t xs -> forall y, In y xs <-> In y (fvs t).
 Proof.
   intro H.
-  induction H as [x | | | | t xs H IH | x1 x2 t1 t2 H1 IH1 H2 IH2
-                 | x1 x2 x3 t1 t2 t3 H1 IH1 H2 IH2 H3 IH3 | x T t1 r r1 H IH W
-                 | t l xs H IH | t U xs H IH | ltxs HF IHF | a1 a1' a2 A H IH]
+  induction H as [x | | | | t xs H IH
+                 | x1 x2 x3 t1 t2 t3 H1 IH1 H2 IH2 H3 IH3 | x1 x2 t1 t2 H1 IH1 H2 IH2
+                 | x T t1 r r1 H IH W
+                 | ltxs HF IHF | t l xs H IH | t U xs H IH | a1 a1' a2 A H IH]
     using fv_rel_ind'; intro y; simpl; rewrite ?in_app_iff; try tauto.
   - apply IH.
-  - rewrite IH1, IH2. tauto.
   - rewrite IH1, IH2, IH3. tauto.
+  - rewrite IH1, IH2. tauto.
   - rewrite (without_in _ _ _ W), Stlc_x_remove_in, IH. tauto.
-  - apply IH.
-  - apply IH.
   - (* a record *)
     rewrite Forall_forall in IHF. rewrite !in_flat_map. split.
     + intros [e [He Hy]]. exists (fst (fst e), snd (fst e)). split.
@@ -712,6 +711,8 @@ Proof.
       * simpl. apply (IHF e He). exact Hy.
     + intros [e2 [He2 Hy]]. apply in_map_iff in He2. destruct He2 as [e [Ee He]]. subst e2.
       exists e. split; [ exact He | ]. apply (IHF e He). exact Hy.
+  - apply IH.
+  - apply IH.
   - rewrite IH. symmetry. apply Stlc_t_aeq_fv. exact A.
 Qed.
 
@@ -726,7 +727,7 @@ Proof.
   induction H as [x t_1 | x t_1 x_1 N | x t_1 | x t_1 | x t_1 | x t_1 t_2 r1 H IH
                  | x t_1 t_2 t_3 t_4 r1 r2 r3 H1 IH1 H2 IH2 H3 IH3
                  | x t_1 t_2 t_3 r1 r2 H1 IH1 H2 IH2 | x t_1 x_1 T t_2 r1 r2 H IH F N1 N2
-                 | x t_1 t_2 l r1 H IH | x t_1 t_2 U r1 H IH | lts x t_1 HF IHF
+                 | lts x t_1 HF IHF | x t_1 t_2 l r1 H IH | x t_1 t_2 U r1 H IH
                  | a1 a2 a2' a3 a3' a4 a4' A2 A3 A4 H IH]
     using subst_rel_ind'; intro y; simpl; rewrite ?in_app_iff, ?Stlc_x_remove_in;
     repeat match goal with IH : forall y, In y _ -> _ |- _ => specialize (IH y) end;
