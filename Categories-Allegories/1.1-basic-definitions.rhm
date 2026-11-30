@@ -32,8 +32,9 @@
 //      each say "e is an identity" are checked to pick out the same
 //      morphisms.
 //
-// What is proved, not only checked, is in rocq/Basic.v: 1.13 from the
-// axioms as the export to Rocq writes them.
+// What is proved, not only checked, is in rocq/: 1.13 from the axioms as
+// the export to Rocq writes them (Basic.v), and which terms are defined,
+// that equal terms are defined together, and 1.12 (Defined.v).
 import:
   "../rhombus-redex/redex.rhm" open
   "../TAPL/sets.rhm" open

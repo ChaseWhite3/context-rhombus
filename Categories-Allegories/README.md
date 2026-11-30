@@ -23,7 +23,7 @@ composition of `x` and `y` as `xy`: first `x`, then `y`. Here they are
 of `x` where that end of the arrow is; it is not the hole of an evaluation
 context, which Redex also draws as a square.
 
-## What is checked and what is proved
+## What is checked
 
 An axiom `l = r` is a rule that rewrites `l` to `r` anywhere inside a term.
 A derivation in the book is a chain of terms, and `derivation` checks that
@@ -61,10 +61,33 @@ symmetric sense (1.11) however the variables are given arrows, and the
 directed equality of 1.12 is checked to be directed. Those are checks on
 one category, not proofs.
 
-[rocq/Basic.v](rocq/Basic.v) proves 1.13 for every term, from the axioms
-as the export writes them in [rocq/Cat.v](rocq/Cat.v), where equality is
-what the axioms generate. It proves the two directed equalities of 1.12
+## What is proved
+
+[rocq/Cat.v](rocq/Cat.v) is the export of the model: the terms, and one
+use of an axiom anywhere inside a term.
+
+[rocq/Basic.v](rocq/Basic.v) takes equality to be what the axioms
+generate, and proves 1.13 for every term, and the two equations of 1.12
 with "the composition is defined" as the hypothesis that its ends meet.
-What it does not have is a general account of which terms are defined, so
-the converse in 1.12 (that the directed form gives the axiom back) and the
-six conditions for an identity are not proved.
+
+[rocq/Defined.v](rocq/Defined.v) says which terms are defined, with the
+book's first axiom as the definition: a composition is defined when its
+parts are and their ends meet. Then:
+
+| | Statement | Theorem |
+|---|---|---|
+| 1.11 | the axioms hold in the symmetric sense: equal terms are defined together | `equal_defined`, `equal_symmetric` |
+| 1.12 | `□(xy) ≖ □x` and `(xy)□ ≖ y□`, from the axioms | `directed_source`, `directed_target` |
+| 1.12 | it is directed: were it symmetric, any two morphisms would compose | `directed_source_not_symmetric` |
+| 1.12 | the axiom `□(xy) = □(x(□y))`, from the directed rule in its place | `ends_meet_source'`, `axiom_from_directed` |
+| | everything the directed rule proves, the axiom proves | `directed_within_axiom` |
+
+`equal_defined` is what lets equality rewrite freely: a chain of equations
+between two defined terms passes only through defined terms. Its one hard
+case is associativity, where `x(yz)` and `(xy)z` are defined together
+because `□(yz)` is `□y` and `(xy)□` is `y□`: the two axioms about the ends
+of a composition are there for this.
+
+Not proved: that the axiom proves no more than the directed rule does
+about defined terms (the other half of "equivalent"), and that the six
+conditions for an identity morphism are equivalent.
