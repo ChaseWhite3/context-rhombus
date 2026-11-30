@@ -1,0 +1,85 @@
+#lang rhombus
+// The export to Rocq of a reduction relation with an evaluation context.
+import:
+  "../redex.rhm" open
+
+// A reduction relation with an evaluation context. A rule `E[l] --> E[r]`
+// is exported as `l --> r`, and each production of E as the rule that a
+// step inside it is a step. A premise is written as in a judgment.
+language Ctx:
+  ~exportable
+  t: x
+     true
+     false
+     if t then t else t
+     t t
+     λ x. t
+     (record (l t) ...)
+     t . l
+  v: true
+     false
+     λ x. t
+     (record (l v) ...)
+  E: hole
+     E t
+     v E
+     if E then t else t
+     (record (l v) ... (l E) (l t) ...)
+     E . l
+  x: variable_not_otherwise_mentioned
+  l: variable_not_otherwise_mentioned
+  xs: [x, ...]
+  ~binding_forms:
+    λ x. t ~refers_to x
+  ~free_names: free: t -> xs
+  ~substitution: subst: x t t -> t
+
+reduction reduces(Ctx):
+  ~domain: t
+  rule "beta":
+    E[(λ x. t) v] --> E[[x ↦ v] t]
+  rule "if-true":
+    E[if true then t_1 else t_2] --> E[t_1]
+  rule "if-false":
+    E[if false then t_1 else t_2] --> E[t_2]
+  rule "proj":
+    E[(record (l_1 v_1) ... (l v) (l_2 v_2) ...) . l] --> E[v]
+    l ∉ [l_1, ...]
+
+// What cannot be a step inside a context: a rule about a whole term beside
+// rules inside E, and a rule that drops its context.
+language Jump:
+  ~strict
+  t: true
+     false
+     not t
+     (abort t)
+  E: hole
+     not E
+
+reduction jumps(Jump):
+  ~domain: t
+  rule "not":
+    E[not true] --> E[false]
+  rule "top":
+    not false --> true
+  rule "abort":
+    E[(abort t)] --> t
+
+module test:
+  fun has(text :: String, part :: String): text.contains(part)
+  // the reduction runs: inside a record, the first field with the label
+  check normal_forms(reduces, term(Ctx, (λ y. if y then (record (a y) (a false)) . a else y) true)) ~is [term(true)]
+  def ctx = rocq(Ctx)
+  check rocq_problems(Ctx) ~is []
+  check has(ctx, "Inductive reduces : Ctx_t -> Ctx_t -> Prop :=") ~is #true
+  check has(ctx, "  | beta : forall (x : Ctx_x) (t v r1 : Ctx_t),\n      is_v v ->\n      subst_rel x v t r1 ->\n      reduces (t_app (t_lam x t) v) r1") ~is #true
+  check has(ctx, "~ In l (map fst l_1v_1s) ->") ~is #true
+  // a production of the context: a step inside it
+  check has(ctx, "  | reduces_in_3 : forall (v_1 t_91 t_92 : Ctx_t),\n      is_v v_1 ->\n      reduces t_91 t_92 ->\n      reduces (t_app v_1 t_91) (t_app v_1 t_92)") ~is #true
+  // the context is not a type of term
+  check has(ctx, "Ctx_E") ~is #false
+  check has(ctx, "Lemma reduces_swap : forall swA swB i1 i2,") ~is #true
+  check rocq_problems(Jump).length() ~is 2
+  check has(rocq_problems(Jump)[0], "jumps, rule 2: rule \"top\" is not exported: it steps a whole term only") ~is #true
+  check has(rocq_problems(Jump)[1], "jumps, rule 3: rule \"abort\" is not exported: the context is not the same one around both sides") ~is #true

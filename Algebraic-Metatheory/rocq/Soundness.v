@@ -123,13 +123,13 @@ Proof. intros Hv A. eapply (is_v_aeq_n (size u)); eauto. Qed.
 (* ---------------------------------------------------------------------- *)
 (* Substitution has a value: the relation is total *)
 
-Lemma without_total xs x : exists r, without_rel xs x r /\ forall y, In y r -> In y xs.
+Lemma without_total xs x : exists r, fv_without_rel xs x r /\ forall y, In y r -> In y xs.
 Proof.
   induction xs as [| h xs [r [Hr Hin]]].
   - exists []. split; [ constructor | auto ].
   - destruct (string_dec h x) as [E | N].
-    + subst. exists r. split; [ apply without_2; exact Hr | intros y Hy; right; auto ].
-    + exists (h :: r). split; [ apply without_3; assumption | ].
+    + subst. exists r. split; [ apply fv_without_2; exact Hr | intros y Hy; right; auto ].
+    + exists (h :: r). split; [ apply fv_without_3; assumption | ].
       intros y [Hy | Hy]; [ left | right ]; auto.
 Qed.
 
@@ -687,9 +687,9 @@ Qed.
 (* ---------------------------------------------------------------------- *)
 (* The free-names metafunction is the free names *)
 
-Lemma without_in xs x r : without_rel xs x r -> forall y, In y r <-> In y xs /\ y <> x.
+Lemma without_in xs x r : fv_without_rel xs x r -> forall y, In y r <-> In y xs /\ y <> x.
 Proof.
-  induction 1; intro y; simpl; [ tauto | | ]; rewrite IHwithout_rel; intuition congruence.
+  induction 1; intro y; simpl; [ tauto | | ]; rewrite IHfv_without_rel; intuition congruence.
 Qed.
 
 Lemma fv_rel_fvs t xs : fv_rel t xs -> forall y, In y xs <-> In y (fvs t).
@@ -1208,6 +1208,26 @@ Proof.
   intros y V Hin _. apply in_map_iff. exists (y, V). auto.
 Qed.
 
+(* ---------------------------------------------------------------------- *)
+(* Evaluation written with contexts
+
+   `steps` is the model's reduction relation: what a redex becomes, with an
+   evaluation context saying where one may be. The export gives it a rule
+   for each production of the context. It is the judgment `evaluates`,
+   whose congruence rules were written by hand, so everything proved of
+   one is proved of the other. *)
+Theorem steps_is_evaluates : forall t t', steps t t' <-> evaluates t t'.
+Proof.
+  intros t t'. split; induction 1; solve [ econstructor; eauto ].
+Qed.
+
+Corollary steps_preserve_types : forall t t' T, steps t t' -> types [] t T -> types [] t' T.
+Proof.
+  intros t t' T H. apply steps_is_evaluates in H. revert T.
+  apply preservation_holds. exact H.
+Qed.
+
+Print Assumptions steps_is_evaluates.
 Print Assumptions preservation_proved.
 Print Assumptions progress_proved.
 Print Assumptions type_safety.

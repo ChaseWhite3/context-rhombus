@@ -76,7 +76,7 @@
              (append (filter (lambda (r) (not (eq? (car r) name))) (hash-ref rule-sets lang '()))
                      (list (list name kind modes contract rules))))
   (when (exportable? lang)
-    (check-profile! lang name (if (eq? kind 'judgment) name kind) locs)))
+    (check-profile! lang name (if (memq kind '(judgment -->)) name kind) locs)))
 
 ;; ---------------------------------------------------------------------------
 ;; The profile: a language declared `~exportable` is one whose every part
@@ -102,7 +102,7 @@
 (define (rocq-problem-lines lang)
   (define kinds
     (for/hasheq ([s (in-list (exported-rules lang))])
-      (values (car s) (if (eq? (cadr s) 'judgment) (car s) (cadr s)))))
+      (values (car s) (if (memq (cadr s) '(judgment -->)) (car s) (cadr s)))))
   (for/list ([p (in-list (rocq-problems lang))])
     (format "~a~a: ~a"
             (if (car p) (hash-ref kinds (car p) (car p)) "the grammar")
@@ -178,7 +178,7 @@
   (define lang-name (symbol->string (car g)))
 
   ;; ---- the grammar, with a parent's productions under its own ----
-  (define productions
+  (define all-productions
     (let loop ([l lang])
       (define e (exported-grammar l))
       (define own
@@ -188,6 +188,12 @@
           (cons n (cdr (memq '::= p)))))
       (define inherited (if (cadr e) (loop (cadr e)) '()))
       (append (filter (lambda (p) (not (assq (car p) own))) inherited) own)))
+  ;; A nonterminal with `hole` among its productions is a context: where a
+  ;; step may happen. It is not a type of term here; a reduction that steps
+  ;; inside it gets a rule for each of its productions instead.
+  (define (context? entry) (and (memq 'hole (cdr entry)) #t))
+  (define contexts (filter context? all-productions))
+  (define productions (filter (lambda (e) (not (context? e))) all-productions))
   (define nts (map car productions))
   (define (nt? x) (and (symbol? x) (memq x nts) #t))
   (define (prods-of n) (cdr (assq n productions)))
@@ -324,7 +330,98 @@
     (hash-set! constructors (cons n p) (constructor-for n p (add1 k))))
 
   ;; ---- judgments and metafunctions ----
-  (define sets (exported-rules lang))
+  ;; A reduction relation is exported as a judgment of two terms. A rule
+  ;; `E[l] --> E[r]` is the rule `l --> r`, and each production of the
+  ;; context E is a rule that a step inside it is a step: `E t` gives
+  ;; "if t_1 --> t_1' then t_1 t_2 --> t_1' t_2".
+  (define broken (make-hash)) ; (cons name rule-number) -> why it cannot be exported
+  (define reductions (make-hasheq)) ; the names of the sets that are reduction relations
+  (define (context-of sym)
+    (and (symbol? sym)
+         (let ([prefix (string->symbol (car (string-split (symbol->string sym) "_" #:trim? #f)))])
+           (and (assq prefix contexts) prefix))))
+  (define (mentions-context? x)
+    (cond [(pair? x) (or (mentions-context? (car x)) (mentions-context? (cdr x)))]
+          [else (or (eq? x 'in-hole) (and (context-of x) #t))]))
+  (define (convert-reduction s)
+    (match-define (list name _ modes contract rules) s)
+    (hash-set! reductions name #t)
+    (define domain (and (pair? contract) (car contract)))
+    (define (in-hole? x) (and (list? x) (= (length x) 3) (eq? (car x) 'in-hole) (symbol? (cadr x))))
+    (define parts ; (list lhs rhs label-or-#f extras context-or-#f)
+      (for/list ([r (in-list rules)])
+        (match r
+          [(list* _ lhs rhs rest)
+           (define label (and (pair? rest) (string? (car rest)) (car rest)))
+           ;; a premise is handed to Redex as `(judgment-holds premise)`
+           (define extras
+             (for/list ([x (in-list (if label (cdr rest) rest))])
+               (match x [(list 'judgment-holds p) p] [_ x])))
+           (cond
+             [(and (in-hole? lhs) (in-hole? rhs) (eq? (cadr lhs) (cadr rhs)) (context-of (cadr lhs))
+                   (not (mentions-context? (list (caddr lhs) (caddr rhs) extras))))
+              (list (caddr lhs) (caddr rhs) label extras (context-of (cadr lhs)))]
+             [(mentions-context? (list lhs rhs extras))
+              (list lhs rhs label extras 'differs)]
+             [else (list lhs rhs label extras #f)])])))
+    (define used (remove-duplicates (filter symbol? (remq* '(differs) (filter values (map fifth parts))))))
+    (define base
+      (for/list ([part (in-list parts)] [k (in-naturals 1)])
+        (match-define (list lhs rhs label extras ctx) part)
+        (cond
+          [(eq? ctx 'differs)
+           (hash-set! broken (cons name k)
+                      "the context is not the same one around both sides, so the rule is not a step inside it")]
+          [(and (not ctx) (pair? used))
+           (hash-set! broken (cons name k)
+                      (format "it steps a whole term only, where the other rules step inside ~a; exported with them it would step inside ~a too" (car used) (car used)))]
+          [(and ctx (not (eq? ctx (car used))))
+           (hash-set! broken (cons name k)
+                      (format "it steps inside ~a, and other rules inside ~a" ctx (car used)))])
+        (append extras (list '----- ) (if label (list label) '()) (list (list name lhs rhs)))))
+    (define inside
+      (if (and (pair? used) (symbol? domain))
+          (let ([E (car used)])
+            (for/list ([p (in-list (cdr (assq E contexts)))] [i (in-naturals 1)]
+                       #:unless (eq? p 'hole))
+              (define counter 0)
+              (define holes 0)
+              (define from (string->symbol (format "~a_91" domain)))
+              (define to (string->symbol (format "~a_92" domain)))
+              (define (pattern hole)
+                (set! counter 0)
+                (let loop ([p p])
+                  (cond [(pair? p) (map loop p)]
+                        [(eq? p E) hole]
+                        [(assq p productions)
+                         (set! counter (add1 counter))
+                         (string->symbol (format "~a_~a" p counter))]
+                        [else p])))
+              (let count ([p p])
+                (cond [(pair? p) (for-each count p)]
+                      [(eq? p E) (set! holes (add1 holes))]))
+              (list (list name from to) '-----
+                    (format "~a_in_~a" name i)
+                    (if (and (= holes 1) (not (mentions-context? (pattern 'hole_here))))
+                        (list name (pattern from) (pattern to))
+                        (list name 'unsupported-context p)))))
+          '()))
+    ;; a production of the context that is not one place for a step
+    (define all (append base inside))
+    (for ([r (in-list all)] [k (in-naturals 1)])
+      (match (last r)
+        [(list _ 'unsupported-context p)
+         (hash-set! broken (cons name k)
+                    (format "the production ~a of the context has not exactly one place for the step, or holds another context" p))]
+        [_ (void)]))
+    (list name 'judgment modes
+          (cond [(not contract) #f]
+                [(symbol? domain) contract]
+                [else #f])
+          all))
+  (define sets
+    (for/list ([s (in-list (exported-rules lang))])
+      (if (eq? (cadr s) '-->) (convert-reduction s) s)))
   (define relation-names
     (for/hasheq ([s (in-list sets)])
       (match-define (list name kind _ _ _) s)
@@ -351,8 +448,10 @@
   (define (contract-types s)
     (match-define (list name kind _ contract _) s)
     (unless contract
-      (give-up "~a has no ~~contract, so the types of its positions are not known"
-               (if (eq? kind 'judgment) name kind)))
+      (if (hash-ref reductions name #f)
+          (give-up "~a has no ~~domain that is a nonterminal, so the type of its terms is not known" name)
+          (give-up "~a has no ~~contract, so the types of its positions are not known"
+                   (if (eq? kind 'judgment) name kind))))
     (map position-type (filter (lambda (x) (not (eq? x '->))) contract)))
   ;; metafunction name -> (list relation-name argument-types result-type), the
   ;; types #f when it has no contract
@@ -2431,6 +2530,7 @@
                     [else (format "~a_~a" (if (eq? kind 'judgment) rel (ident kind)) k)])))
            (attempt (if label (format "rule ~s" label) (format "rule ~a" k)) c
                     (lambda ()
+                      (let ([why (hash-ref broken (cons name k) #f)]) (when why (give-up "~a" why)))
                       (define position-types (contract-types s))
                       (define args #f)
                       (translate-rule

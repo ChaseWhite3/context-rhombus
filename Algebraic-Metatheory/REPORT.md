@@ -75,6 +75,12 @@ closed).
 What the proofs needed beyond the argument in the book is the bookkeeping
 of names, and each piece is a lemma in the file:
 
+- Evaluation is in the model twice: the judgment `evaluates`, with its
+  congruence rules written out, and the reduction relation `steps`, with
+  an evaluation context. The export compiles the context into the same
+  congruence rules, and `steps_is_evaluates` in `Soundness.v` proves they
+  are one relation, so preservation holds of `steps` too
+  (`steps_preserve_types`).
 - The model's own `fv` and `subst` are no longer written out clause by
   clause: `stlc.rhm` declares `~free_names` and `~substitution`, and they
   are derived from the grammar and the binding form. The proofs are about

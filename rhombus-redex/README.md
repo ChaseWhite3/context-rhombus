@@ -391,7 +391,7 @@ language Stlc:
   ~substitution: subst: x t t -> t
 ```
 
-`~free_names` defines `fv(t)`, and a helper `without(xs, x)`. Under a
+`~free_names` defines `fv(t)`, and a helper named for it, `fv_without(xs, x)`. Under a
 binder the bound name is taken out of the names of the parts in its
 scope, and only those: `let x = t₁ in t₂ ~refers_to x` binds in `t₂`.
 `~substitution` defines `[x ↦ s] t`, which goes under a binder when the
@@ -665,6 +665,7 @@ What each thing becomes:
 | a nonterminal all of whose terms are terms of another, as `v` is within `t` | a predicate on the other type, `is_v : Lang_t -> Prop`; a variable `v₁` in a rule is a `Lang_t` with the premise `is_v v_1` |
 | ... including through another such nonterminal: `v ↑ W` is a `t ↑ T` once `W` is within `T` | the same predicate, with `is_W` as a premise |
 | a judgment | an `Inductive` relation with a constructor for each rule, named for the rule |
+| a reduction relation with a `~domain` | an `Inductive` relation between two terms: its rules, and one for each production of its evaluation context |
 | a metafunction of a `~strict` language | an `Inductive` relation `f_rel` between its arguments and its value, a constructor for each clause |
 | a metafunction call inside a rule | a new variable for its value and a premise `f_rel args value` |
 | `x ∈ Y`, `x ∉ Y`, `a ≠ b` | `In x Y`, `~ In x Y`, `a <> b` |
@@ -898,6 +899,43 @@ more than one thing of each element of a list) the lemma is of this
 weaker kind too. So every form has a lemma for every judgment that holds
 up to bound names.
 
+**Reduction relations.** A `reduction` is exported as a relation between
+two terms of its `~domain`, like a judgment `t ⟶ t`. Its evaluation
+context is compiled away. A rule `E[l] --> E[r]` is the rule `l --> r`,
+and each production of the context is a rule that a step inside it is a
+step:
+
+```
+E: hole                         reduction steps(Stlc):
+   E t                            ~domain: t
+   v E                            rule "AppAbs":
+   ...                              E[(λ x: T. t₁₂) v₂] --> E[[x ↦ (v₂ ↑ T)] t₁₂]
+```
+
+```coq
+Inductive steps : Stlc_t -> Stlc_t -> Prop :=
+  | AppAbs : forall (x : Stlc_x) (T : Stlc_T) (t_12 v_2 r1 : Stlc_t),
+      is_v v_2 -> subst_rel x (t_up v_2 T) t_12 r1 ->
+      steps (t_app (t_lam x T t_12) v_2) r1
+  ...
+  | steps_in_3 : forall (v_1 t_91 t_92 : Stlc_t),      (* v E *)
+      is_v v_1 -> steps t_91 t_92 ->
+      steps (t_app v_1 t_91) (t_app v_1 t_92)
+```
+
+So the model keeps the form Redex steps and traces, and the Rocq file has
+an ordinary inductive relation, with every lemma a judgment gets. A
+nonterminal with `hole` among its productions is taken to be a context and
+is not exported as a type. A rule of a reduction can have the premises a
+judgment's rule has, on lines after the step: `l ∉ [l₁, ...]`, `x₁ ≠ x`, or
+a judgment that holds, whose outputs the right-hand side may use.
+
+What is left out, with the reason: a rule whose context is not the same
+one around both sides (one that drops or captures it), a rule about a
+whole term in a relation whose other rules step inside a context, a
+relation that `~extends` another, one with no `~domain` that is a
+nonterminal, and as always a rule with a `~when` condition in Rhombus.
+
 **Exchanging names.** Nothing in a rule can tell one name from another,
 so a judgment that holds still holds with two names exchanged throughout.
 For a language with one kind of name the export states and proves this
@@ -960,6 +998,8 @@ reduction name(Lang):
     ~when: rhombus_expr               // side-condition
     ~where pattern: term
     ~fresh: x ...
+    x ∉ Y                             // a premise, as in a judgment:
+    (name term ...)                   //   ∈ ∉ ≠, or a judgment that holds
 
 metafunction name(Lang):
   ~contract: pattern ... -> pattern

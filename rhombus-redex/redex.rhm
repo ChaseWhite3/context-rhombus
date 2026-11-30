@@ -790,7 +790,14 @@ meta:
      one_of(lhs, #false, step),
      one_of(rhs, #true, step),
      & rule_name(names, step),
-     & (for List (x in extras): conv_extra(x, #false))]
+     & (for List (x in extras):
+          if is_extra(x)
+          | conv_extra(x, #false)
+          | // a premise as a judgment has them: `l ∉ [l₁, ...]`, `x₁ ≠ x`, or a
+            // judgment that holds, whose outputs the rule may then use
+            match conv_premise(x)
+            | [p]: ['#{judgment-holds}', p]
+            | ~else: syntax_meta.error("a premise of a reduction rule cannot be repeated with `...`", x))]
 
   fun conv_case(eqn :: Syntax, extras :: List):
     let (lhs, rhs) = split_at(eqn, "=")
@@ -1273,7 +1280,7 @@ meta:
 //
 // define the metafunctions a model with binding otherwise writes out
 // clause by clause: `fv(t)`, the free names of a term, with its helper
-// `without(xs, x)`; and `[x ↦ s] t`, substitution that goes under a binder
+// `fv_without(xs, x)`; and `[x ↦ s] t`, substitution that goes under a binder
 // when the bound name is not `x` and not free in `s`. There is a clause for
 // each production of the term's nonterminal, and the `~binding_forms` say
 // which bind.
@@ -1396,7 +1403,8 @@ meta:
                         prods :: List, bfs :: List, nts :: Set, x_name :: String) :: Syntax:
     // as written here, applied: without the place the name has in the file
     let fv = Syntax.make_id(to_string(fv0), fv0)
-    let without = Syntax.make_id("without", fv)
+    // the helper is named for the function, so two languages do not clash
+    let without = Syntax.make_id(to_string(fv0) ++ "_without", fv)
     let x = Syntax.make_id(x_name, fv)
     let x1 = Syntax.make_id(x_name ++ "_1", fv)
     let x2 = Syntax.make_id(x_name ++ "_2", fv)
@@ -1694,10 +1702,13 @@ defn.macro 'reduction $(name :: Identifier)($(lang :: Identifier)):
   let mutable base = #false
   let mutable opts :~ List = []
   let mutable rules :~ List = []
+  let mutable rule_locs :~ List = []
+  let mutable domain = #false
   for (c in [clause, ...]):
     match c
     | '~domain: $(g :: Group)':
-        opts := opts ++ ['~domain', conv_one(g, #false)]
+        domain := conv_one(g, #false)
+        opts := opts ++ ['~domain', domain]
     | '~extends: $(g :: Group)':
         base := esc(g)
     | 'rule $n ...:
@@ -1705,15 +1716,28 @@ defn.macro 'reduction $(name :: Identifier)($(lang :: Identifier)):
          $extra
          ...':
         rules := rules.add(conv_rule([n, ...], step, [extra, ...]))
+        rule_locs := rule_locs.add(loc_string(c))
     | ~else:
         rules := rules.add(conv_rule([], c, []))
+        rule_locs := rule_locs.add(loc_string(c))
   let head:
     if base
     | ['#{extend-reduction-relation}', base, lang]
     | ['#{reduction-relation}', lang]
+  // for the export to Rocq: the rules as they were handed to Redex. The
+  // rules of a relation that extends another are not all here, so it is
+  // not exported.
+  let exported:
+    if base
+    | '#void'
+    | expr_meta.pack_s_exp(['#{redex-register-rules}', lang, name, bare("-->"), ['I', 'O'],
+                            (if domain | [domain, domain] | '#false'),
+                            [Syntax.make(loc_string(name)), & (for List (l in rule_locs): Syntax.make(l))],
+                            & rules])
   '«
      def $name = $(expr_meta.pack_s_exp([& head, & opts, & rules]))
      def uses_recorded = $(record_uses())
+     def exported_rules = $exported
    »'
 
 // metafunction name(Lang):

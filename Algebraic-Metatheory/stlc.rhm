@@ -32,6 +32,7 @@ import:
 export:
   Stlc
   evaluates
+  steps
   types
   sub
   lookup
@@ -71,6 +72,15 @@ language Stlc:
   W: T → T
      (Fields (l T) ...)
      Top
+  // where a step may happen: the evaluation contexts of `steps` below
+  E: hole
+     E t
+     v E
+     succ E
+     if E then t else t
+     (record (l v) ... (l E) (l t) ...)
+     E . l
+     E ↑ T
   // record types
   R: (Fields (l T) ...)
   Γ: [x: T, ...]
@@ -199,6 +209,31 @@ judgment evaluates(Stlc):
     lookup((Fields (l₁ T₁) ...), l, T)
     ──────────────────────────────────────────────────
     (v ↑ (Fields (l₁ T₁) ...)) . l ⟶ (v . l) ↑ T
+
+// The same relation written the way Redex has it: what a redex becomes, and
+// an evaluation context E saying where one may be. The export turns each
+// production of E into the congruence rule `evaluates` writes out by hand,
+// and rocq/Soundness.v proves the two are one relation.
+reduction steps(Stlc):
+  ~domain: t
+  rule "AppAbs":
+    E[(λ x: T. t₁₂) v₂] --> E[[x ↦ (v₂ ↑ T)] t₁₂]
+  rule "IfTrue":
+    E[if true then t₂ else t₃] --> E[t₂]
+  rule "IfFalse":
+    E[if false then t₂ else t₃] --> E[t₃]
+  rule "ProjRcd":
+    E[(record (l₁ v₁) ... (l v) (l₂ v₂) ...) . l] --> E[v]
+    l ∉ [l₁, ...]
+  rule "UpBool":
+    E[v ↑ Bool] --> E[v]
+  rule "UpNat":
+    E[v ↑ Nat] --> E[v]
+  rule "AppUp":
+    E[(v₁ ↑ (T₁ → T₂)) v₂] --> E[(v₁ (v₂ ↑ T₁)) ↑ T₂]
+  rule "ProjUp":
+    E[(v ↑ (Fields (l₁ T₁) ...)) . l] --> E[(v . l) ↑ T]
+    lookup((Fields (l₁ T₁) ...), l, T)
 
 // Γ ⊢ t : T
 judgment types(Stlc):
