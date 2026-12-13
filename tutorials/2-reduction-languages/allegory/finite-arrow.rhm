@@ -1,0 +1,47 @@
+#lang rhombus
+
+import "../../../rhombus-redex/relations.rhm" open
+
+export:
+  finite_arrow
+  arrow_relation
+  expect_endpoints
+  redex_expression
+  compose_terms
+
+// A named arrow has two readings. The relation remembers its interfaces and
+// witnesses. The Redex term remembers the syntax for reduction and math(...).
+class FiniteArrow(relation :: Relation, expression)
+
+fun finite_arrow(relation :: Relation):
+  def sources = relation.source.listed(#'finite_arrow)
+  def targets = relation.target.listed(#'finite_arrow)
+  def entries:
+    for PairList:
+      each source :: Symbol in sources
+      each target :: Symbol in targets
+      keep_when relation.holds(source, target)
+      PairList[source, target]
+  FiniteArrow(relation, Pair(#'rel, entries))
+
+fun arrow_relation(arrow :: FiniteArrow): arrow.relation
+
+fun expect_endpoints(arrow :: FiniteArrow, src, dst):
+  def r = arrow.relation
+  unless r.source.name == src && r.target.name == dst
+  | error(~who: #'allegory, "expected " ++ src ++ " → " ++ dst
+            ++ ", got " ++ r.source.name ++ " → " ++ r.target.name)
+  arrow
+
+fun redex_expression(value):
+  if value is_a FiniteArrow | value.expression | value
+
+fun compose_terms(left, right):
+  cond
+  | left is_a FiniteArrow && right is_a FiniteArrow:
+      // Relation.compose checks the shared domain and keeps intermediate witnesses.
+      FiniteArrow(left.relation.compose(right.relation),
+                  PairList[#'compose, left.expression, right.expression])
+  | left is_a FiniteArrow || right is_a FiniteArrow:
+      error(~who: #'then, "both operands need named domains when composing a typed arrow")
+  | ~else: PairList[#'compose, left, right]

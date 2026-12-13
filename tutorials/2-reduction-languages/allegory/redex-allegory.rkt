@@ -8,7 +8,7 @@
 ;; an allegory. Converse reverses each edge; it is not CCG backward application.
 ;; (compose R S) means FIRST R, THEN S: (x,y) in R and (y,z) in S give (x,z).
 (define-language Relations
-  [x a b c d e alarm-1 alarm-2 event-1 event-2 simulator-1 simulator-2]
+  [x variable]                            ; symbolic endpoints of finite tables
   [p (x x)]
   [r (rel p ...)]                         ; a list representing a set of pairs
   [candidate (x x x x)]                  ; (from middle middle' to)

@@ -1,0 +1,196 @@
+#lang rhombus
+
+import:
+  "navigation.rhm" open
+  "route-functor.rhm".start_review
+
+export:
+  navigator
+  Crossing
+  reveal_at
+  advance
+  mix
+  ease
+  camera_crop
+  component_crop
+  reveal
+
+// A crossing always names the same parent, socket and child. Back runs this
+// same coordinate backwards, including when the user reverses mid-zoom.
+class Crossing(parent, choice, child, position, inward)
+def reveal_at = 54/100
+fun clamp(t): math.min(1, math.max(0,t))
+fun mix(a,b,t): a + (b-a)*t
+fun ease(t):
+  def u = clamp(t)
+  u*u*(3-2*u)
+
+fun advance(start, inward, elapsed_ms, ready):
+  def change = elapsed_ms / 820
+  if inward
+  | math.min(if ready | 1 | reveal_at, start + change)
+  | math.max(0, start - change)
+
+fun reveal(t): ease((t-reveal_at)/(1-reveal_at))
+
+fun camera_crop(scene, choice, t):
+  component_crop(photo_crop(scene),choice.picture,t)
+
+fun component_crop(from,key,t):
+  def to = if key == "pi5.board" | board_crop | picture_focus(key)
+  def u = ease(if key == "pi5.board" | t | t/(80/100))
+  cond
+  | u <= 0: from
+  | u >= 1: to
+  | ~else:
+      // Interpolate magnification geometrically and track the focal center.
+      def span = from[2] * (to[2]/from[2]) ** u
+      [mix(from[0]+from[2]/2, to[0]+to[2]/2,u)-span/2,
+       mix(from[1]+from[2]/3, to[1]+to[2]/3,u)-span/3, span]
+
+module test:
+  check advance(0, #true, 1000, #false) ~is reveal_at
+  check advance(reveal_at, #true, 1000, #true) ~is 1
+  check advance(1, #false, 820, #false) ~is 0
+  check reveal(reveal_at) ~is 0
+  check reveal(1) ~is 1
+
+class Controls(enter, back, hover, set_motion, trace_sources, next_witness, check_routes, select_route, zoom_route, close_routes)
+
+// lookup delivers on the UI thread. A caller can also supply a manual clock
+// to exercise slow lookups, reversals and stale callbacks without a window.
+fun navigator(publish, lookup, next_frame, now):
+  def mutable view = View(root)
+  def mutable cross = #false
+  def mutable history = []
+  def cache = MutableMap{}
+  def mutable animated = #true
+  def mutable version = 0
+  def mutable waiting = #false
+  fun update(): publish(view,cross)
+
+  fun play():
+    def ticket = version
+    def start = cross.position
+    def epoch = now()
+    waiting := #false
+    fun tick():
+      when ticket == version && cross
+      | def ready = cross.child.review || cross.child.scene || cross.child.problem
+        def p = advance(start,cross.inward,now()-epoch,ready)
+        cond
+        | (cross.inward && p >= 1) || (!cross.inward && p <= 0): cross := #false
+        | ~else: cross := cross with (position = p)
+        update()
+        when cross
+        | if cross.inward && !ready && p >= reveal_at
+          | waiting := #true
+          | next_frame(tick)
+    next_frame(tick)
+
+  fun load_view():
+    def entry = view.entry
+    def ticket = version
+    fun deliver(scene, problem):
+      when scene | cache[entry] := scene
+      when version == ticket
+      | view := view with (scene = scene, problem = problem)
+        when cross && cross.inward | cross := cross with (child = view)
+        update()
+        when cross && waiting | play()
+    unless view.scene | lookup(entry,deliver)
+
+  fun enter(c):
+    when c && !cross && !view.review && !view.trace && view.scene && c in view.scene.choices
+    | def parent = view with (hover = c.id)
+      def entry = follow(parent.entry,parent.scene,c)
+      version := version+1
+      history := [[parent,c], & history]
+      view := View(entry, cache.get(entry,#false))
+      cross := animated && Crossing(parent,c,view,0,#true)
+      waiting := #false
+      update()
+      when cross | play()
+      load_view()
+
+  fun check_routes():
+    when !cross && !view.review && view.scene
+    | def witness = view.current_path()
+      try:
+        view := view with (review = start_review(witness))
+        ~catch e :: Exn.Fail:
+          view := view with (review = e.message)
+      update()
+
+  fun close_routes():
+    when view.review
+    | cross := #false
+      waiting := #false
+      view := view with (review = #false)
+      update()
+
+  fun select_route(selected):
+    def review = view.review
+    when !cross && review && !(review is_a String) && selected in review.choices()
+    | view := view with (review = (review with (selected = selected)))
+      update()
+
+  fun zoom_route():
+    def review = view.review
+    when review && !(review is_a String)
+    | def inward = !review.schematic
+      def origin = view
+      def position = if cross | cross.position | (if inward | 0 | 1)
+      view := view with (review = if inward | review.zoom_in() | review.zoom_out())
+      version := version+1
+      def parent = if inward | origin | view
+      def child = if inward | view | origin
+      cross := animated && Crossing(parent,#false,child,position,inward)
+      update()
+      when cross | play()
+
+  fun back():
+    cond
+    | view.review:
+        if !(view.review is_a String) && view.review.schematic | zoom_route() | close_routes()
+    | view.trace:
+        view := view.close_trace()
+        update()
+    | history != []:
+        def [parent,c] = history[0]
+        def child = view
+        def pos = if cross && cross.inward | cross.position | 1
+        version := version+1
+        history := history.drop(1)
+        view := parent
+        waiting := #false
+        cross := animated && pos > 0 && Crossing(parent,c,child,pos,#false)
+        update()
+        when cross | play()
+    | ~else: #void
+
+  fun hover(id):
+    when !cross && !view.review && view.hover != id
+    | view := view with (hover = id)
+      update()
+
+  fun set_motion(on):
+    animated := on
+    unless on
+    | cross := #false
+      waiting := #false
+      update()
+
+  fun trace_sources():
+    unless cross || view.review
+    | view := view.trace_sources()
+      update()
+
+  fun next_witness():
+    def s = view.scene
+    when !cross && !view.review && !view.trace && s && s.witnesses && s.witnesses.length() > 1
+    | view := view with (witness_index = (view.witness_index+1) mod s.witnesses.length())
+      update()
+
+  load_view()
+  Controls(enter,back,hover,set_motion,trace_sources,next_witness,check_routes,select_route,zoom_route,close_routes)

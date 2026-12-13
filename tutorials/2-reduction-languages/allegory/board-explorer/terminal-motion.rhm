@@ -1,0 +1,84 @@
+#lang rhombus
+
+import:
+  "output-simulation.rhm".channels
+
+export:
+  board_bank
+  output_bank
+  panel_margin
+  panel_spacing
+  terminal_canvas_height
+  TerminalPlayback
+  frame_player
+
+// Board and schematic use the same numbered, two-row terminal bank.
+// Painting, camera focus and pointer picking all use these cell bounds.
+class TerminalBank(view_w,view_h,left,top,pitch_x,pitch_y,cell_w,cell_h):
+  method cell(ch):
+    [left+pitch_x*((ch-1) mod 8),top+pitch_y*((ch-1) div 8),cell_w,cell_h]
+  method hit(width,height,px,py):
+    def k = math.min(width/view_w,height/view_h)
+    k > 0 && (for any (ch in channels):
+                def [x,y,w,h] = cell(ch)
+                def cx = (px-(width-view_w*k)/2)/k
+                def cy = (py-(height-view_h*k)/2)/k
+                x <= cx && cx < x+w && y <= cy && cy < y+h && ch)
+
+def board_bank = TerminalBank(960,560,655,331,35,25,32,22)
+def output_bank = TerminalBank(920,240,22,55,110,78,102,68)
+def panel_margin = [10,8]
+def panel_spacing = 7
+def terminal_canvas_height = 235
+
+class TerminalPlayback(step,position,historical)
+
+// One active animation per surface. A superseded callback cannot publish a
+// frame or run its completion after a newer selection, reset or departure.
+class Player(play,cancel)
+fun frame_player(next_frame, now, motion_enabled):
+  def mutable version = 0
+  fun cancel(): version := version+1
+  fun play(duration,draw,finish):
+    cancel()
+    def ticket = version
+    def epoch = now()
+    fun tick():
+      when version == ticket
+      | def elapsed = now()-epoch
+        def t = if motion_enabled() && elapsed < duration | elapsed/duration | 1
+        draw(t)
+        when version == ticket
+        | (if t == 1 | finish() | next_frame(tick))
+    tick()
+  Player(play,cancel)
+
+module test:
+  for (bank in [board_bank,output_bank]):
+    for (ch in channels):
+      def [x,y,w,h] = bank.cell(ch)
+      check bank.hit(2*bank.view_w,2*bank.view_h+60,2*x+w,2*y+h+30) ~is ch
+      check bank.hit(bank.view_w,bank.view_h,x+w+1,y+1) ~is #false
+    check bank.hit(0,1,0,0) ~is #false
+  def mutable callbacks = []
+  def mutable clock = 0
+  def mutable enabled = #true
+  def mutable events = []
+  def player = frame_player(fun (f): callbacks := callbacks.add(f),
+                            fun (): clock, fun (): enabled)
+  fun play(): player.play(100,fun (n): events := events.add(n),fun (): events := events.add("done"))
+  play()
+  clock := 50
+  callbacks[0]()
+  check events.last ~is 1/2
+  play()
+  callbacks[1]()
+  check events.last ~is 0
+  enabled := #false
+  callbacks.last()
+  check events.last ~is "done"
+  enabled := #true
+  play()
+  clock := 165.5
+  callbacks.last()
+  check events.take_last(2) ~is [1,"done"]

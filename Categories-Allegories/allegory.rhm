@@ -1,0 +1,163 @@
+#lang rhombus
+// Composition, converse, and meet in an allegory.
+import:
+  "../rhombus-redex/redex.rhm" open
+
+export:
+  Allegory
+  converse_rewrites
+  below
+  order_proof
+  opposite_modular
+
+language Allegory:
+  ~exportable
+  x: variable_not_otherwise_mentioned
+  m: x
+     m ⨾ m
+     m °
+     m ∩ m
+  E: ⬚
+     E ⨾ m
+     m ⨾ E
+     E °
+     E ∩ m
+     m ∩ E
+  k: composite
+     double
+     meet
+  d: reflexive m
+     chain d d
+     useModular m m m
+     forward k m
+     backward k m
+     composeLeft d m
+     composeRight m d
+     meetLeft d m
+     meetRight m d
+     underConverse d
+  ~operators:
+    ~left: ⨾
+    ~left: ∩
+
+// The stepper and order proofs use the same three equations.
+judgment converse_axiom(Allegory):
+  ~mode: I I O
+  ~contract: k m m
+  rule "composite equation":
+    converse_axiom(composite, (m_1 ⨾ m_2) °, (m_2 °) ⨾ (m_1 °))
+  rule "double equation":
+    converse_axiom(double, (m °) °, m)
+  rule "meet equation":
+    converse_axiom(meet, (m_1 ∩ m_2) °, (m_1 °) ∩ (m_2 °))
+
+reduction converse_rewrites(Allegory):
+  ~domain: m
+  rule "converse of a composite":
+    E[m_1] --> E[m_2]
+    converse_axiom(composite, m_1, m_2)
+  rule "double converse":
+    E[m_1] --> E[m_2]
+    converse_axiom(double, m_1, m_2)
+  rule "converse of a meet":
+    E[m_1] --> E[m_2]
+    converse_axiom(meet, m_1, m_2)
+
+judgment below(Allegory):
+  ~mode: I I
+  ~contract: m m
+  rule "modular law":
+    below((m_1 ⨾ m_2) ∩ m_3, m_1 ⨾ (m_2 ∩ ((m_1 °) ⨾ m_3)))
+
+// A proof supplies the rule choices. The checker computes both endpoints.
+// In either equation direction, m_1 names the left side of the equation.
+judgment order_proof(Allegory):
+  ~mode: I O O
+  ~contract: d m m
+  rule "order reflexivity":
+    order_proof(reflexive m, m, m)
+  rule "order transitivity":
+    order_proof(d_1, m_1, m_2)
+    order_proof(d_2, m_2, m_3)
+    ────────────────────────────────────────────
+    order_proof(chain d_1 d_2, m_1, m_3)
+  rule "order modularity":
+    below((m_1 ⨾ m_2) ∩ m_3, m_1 ⨾ (m_2 ∩ ((m_1 °) ⨾ m_3)))
+    ────────────────────────────────────────────
+    order_proof(useModular m_1 m_2 m_3, (m_1 ⨾ m_2) ∩ m_3,
+                m_1 ⨾ (m_2 ∩ ((m_1 °) ⨾ m_3)))
+  rule "order equation forward":
+    converse_axiom(k, m_1, m_2)
+    ────────────────────────────────────────────
+    order_proof(forward k m_1, m_1, m_2)
+  rule "order equation backward":
+    converse_axiom(k, m_1, m_2)
+    ────────────────────────────────────────────
+    order_proof(backward k m_1, m_2, m_1)
+  rule "order compose left":
+    order_proof(d, m_1, m_2)
+    ────────────────────────────────────────────
+    order_proof(composeLeft d m_3, m_1 ⨾ m_3, m_2 ⨾ m_3)
+  rule "order compose right":
+    order_proof(d, m_1, m_2)
+    ────────────────────────────────────────────
+    order_proof(composeRight m_3 d, m_3 ⨾ m_1, m_3 ⨾ m_2)
+  rule "order meet left":
+    order_proof(d, m_1, m_2)
+    ────────────────────────────────────────────
+    order_proof(meetLeft d m_3, m_1 ∩ m_3, m_2 ∩ m_3)
+  rule "order meet right":
+    order_proof(d, m_1, m_2)
+    ────────────────────────────────────────────
+    order_proof(meetRight m_3 d, m_3 ∩ m_1, m_3 ∩ m_2)
+  rule "order converse":
+    order_proof(d, m_1, m_2)
+    ────────────────────────────────────────────
+    order_proof(underConverse d, m_1 °, m_2 °)
+
+// Expand the converse of the left side, apply modularity, then fold the
+// equations toward the converse of the right side.
+judgment opposite_modular(Allegory):
+  ~mode: I I
+  ~contract: m m
+  rule "derive opposite modularity":
+    order_proof(
+      chain (backward double ((((m_1 ⨾ m_2) ∩ m_3) °) °)) \
+      (chain \
+        (underConverse \
+          (chain (forward meet (((m_1 ⨾ m_2) ∩ m_3) °)) \
+          (chain (meetLeft (forward composite ((m_1 ⨾ m_2) °)) (m_3 °)) \
+          (chain (useModular (m_2 °) (m_1 °) (m_3 °)) \
+          (chain (composeRight (m_2 °) \
+                  (meetRight (m_1 °) (backward composite ((m_3 ⨾ (m_2 °)) °)))) \
+          (chain (composeRight (m_2 °) \
+                  (backward meet ((m_1 ∩ (m_3 ⨾ (m_2 °))) °))) \
+                 (backward composite (((m_1 ∩ (m_3 ⨾ (m_2 °))) ⨾ m_2) °)))))))) \
+        (forward double ((((m_1 ∩ (m_3 ⨾ (m_2 °))) ⨾ m_2) °) °))),
+      (m_1 ⨾ m_2) ∩ m_3,
+      (m_1 ∩ (m_3 ⨾ (m_2 °))) ⨾ m_2)
+    ────────────────────────────────────────────
+    opposite_modular((m_1 ⨾ m_2) ∩ m_3, (m_1 ∩ (m_3 ⨾ (m_2 °))) ⨾ m_2)
+
+module test:
+  check step_named(converse_rewrites, term(Allegory, r ⨾ ((p ⨾ q) °))) ~is [
+    ["converse of a composite", term(Allegory, r ⨾ ((q °) ⨾ (p °)))]
+  ]
+  check step(converse_rewrites, term(Allegory, ((p °) °) ∩ q)) ~is [
+    term(Allegory, p ∩ q)
+  ]
+  check step_named(converse_rewrites, term(Allegory, (p ∩ q) °)) ~is [
+    ["converse of a meet", term(Allegory, (p °) ∩ (q °))]
+  ]
+  check judgment_holds((below ((p ⨾ q) ∩ r) (p ⨾ (q ∩ ((p °) ⨾ r))))) ~is #true
+  check judgment_holds((below (p ⨾ (q ∩ ((p °) ⨾ r))) ((p ⨾ q) ∩ r))) ~is #false
+  check judgment_holds((order_proof (reflexive p) p p)) ~is #true
+  check judgment_holds((order_proof (chain (forward double ((p °) °)) (reflexive p)) ((p °) °) p)) ~is #true
+  check judgment_holds((order_proof (chain (reflexive p) (reflexive q)) p q)) ~is #false
+  check judgment_holds(
+    (order_proof (composeLeft (meetRight s (useModular p q r)) t) \
+      ((s ∩ ((p ⨾ q) ∩ r)) ⨾ t) \
+      ((s ∩ (p ⨾ (q ∩ ((p °) ⨾ r)))) ⨾ t))) ~is #true
+  check judgment_holds((opposite_modular ((p ⨾ q) ∩ r) ((p ∩ (r ⨾ (q °))) ⨾ q))) ~is #true
+  check judgment_holds((opposite_modular ((p ∩ (r ⨾ (q °))) ⨾ q) ((p ⨾ q) ∩ r))) ~is #false
+  check rocq_problems(Allegory) ~is []

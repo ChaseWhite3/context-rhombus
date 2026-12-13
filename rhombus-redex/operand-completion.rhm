@@ -1,0 +1,29 @@
+#lang rhombus
+import rhombus/meta open
+
+export:
+  meta:
+    report_operand
+
+// Call this while parsing an operand. Only the editor's inserted identifier
+// carries a reporter. Ordinary compilation continues with the caller's parser.
+meta:
+  fun report_operand(id, label, hint,
+                     ~space: space = expr_meta.space,
+                     ~expected: expected = #false,
+                     ~accepts: accepts = fun (name): #true,
+                     ~preferred: preferred = fun (name): #false,
+                     ~call: call = fun (name): #false,
+                     ~routes_from: source = #false, ~routes_to: goal = #false,
+                     ~endpoints: endpoints = fun (name): #false, ~join: join = #false,
+                     ~picture_key: picture = #false):
+    def report = id.property(#'reflex_operand)
+    when report
+    | def scoped = syntax_meta.space_introduce(id, space)
+      cond
+      | picture && report is_a Function.of_arity(13):
+          report(id, scoped, label, expected, accepts, preferred, hint, call, source, goal, endpoints, join, picture)
+      | source && report is_a Function.of_arity(12):
+          report(id, scoped, label, expected, accepts, preferred, hint, call, source, goal, endpoints, join)
+      | report is_a Function.of_arity(8): report(id, scoped, label, expected, accepts, preferred, hint, call)
+      | ~else: report(id, scoped, label, expected, accepts, preferred)

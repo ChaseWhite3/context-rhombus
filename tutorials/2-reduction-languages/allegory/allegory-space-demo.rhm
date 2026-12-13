@@ -8,19 +8,41 @@ import:
 // R = {(a,b), (a,c)}; S = {(b,d), (c,d), (c,e)}.
 // This builds (compose R S) as data; Redex will reduce it later.
 def example = allegory(R then S)
+def formula = math(allegory(R then S))
 def reversed = allegory(S then R)
 
-// Define new notation in the imported space.
+// relation.macro defines a name for the relation parser. The quoted pattern
+// 'routes' matches the bare word routes in relation space.
 relation.macro 'routes':
+  // 'R' is a syntax template (code that builds a syntax object) containing the identifier R.
+  //  The macro emits that syntax, and the relation parser expands it using the imported R macro.
+  //  This gives routes the same meaning as R in a relation expression.
   'R'
 
-// The same spelling can also name an ordinary expression-space variable.
+// Both operands are parsed in relation space. After followed_by, Reflex asks
+// that parser which names can start the right operand. The macro reuses then.
+relation.macro '$left followed_by $right':
+  ~associativity: ~left
+  '$left then $right'
+
+// def creates a second binding for the spelling routes in this module.
+// This one belongs to ordinary expression space and holds the number 42.
 def routes = 42
+
+// The right-hand side of def starts in ordinary expression space, so this
+// occurrence of routes reads the variable above. host_value is 42.
 def host_value = routes
+
+// allegory(...) asks the relation parser to read its argument. Inside it,
+// routes matches the macro pattern above and expands to R, so this builds
+// the same relation term as allegory(R then S).
 def with_alias = allegory(routes then S)
+//                         ^
+//                        this is 'R' in relation space, not the ordinary variable above
 
 // host(...) switches back to expression space and finds this lexical binding.
-def chosen_relation = model.R
+// The annotation also gives Reflex a reason to suggest this name inside host(.
+def chosen_relation :: RelationTerm = model.R
 def with_host = allegory(host(chosen_relation) then S)
 
 // Chaining groups to the left; parentheses can select a different tree.
@@ -29,6 +51,7 @@ def grouped = allegory(R then (S then R))
 
 export:
   example
+  formula
   reversed
   host_value
   with_alias
@@ -36,8 +59,66 @@ export:
   chained
   grouped
 
+module test:
+  // Read the expression from the outside in.
+  //   math(...) is an ordinary expression macro. Its argument uses math space.
+  //   allegory(...) is a math-space macro here. Its argument uses relation space.
+  //   R, then, and S are all bindings in relation space.
+  check math(allegory(R then S)) ~is "∃ b. R(a, b) ∧ S(b, c)"
+
+  check math(allegory(R followed_by S)) ~is formula
+  check math(allegory(R followed_by host(chosen_relation))) ~is math(allegory(R then R))
+
+  // At the top level of an ordinary expression, this same spelling of
+  // allegory(...) builds a relation term. Under math(...), it renders one.
+  check allegory(R then S) ~is model.compose(model.R, model.S)
+
+  // The two routes bindings above share a spelling. An ordinary expression
+  // sees 42. Inside allegory(...), routes expands to the relation-space R.
+  check routes ~is 42
+  check math(allegory(routes then S)) ~is formula
+
+  // host(...) in math space reads an ordinary expression. Here that
+  // expression is the variable holding the relation we already built.
+  check math(host(example)) ~is formula
+
+  // RelationTerm(example) finds the function. After is_a, the same name
+  // selects the annotation, which runs that function on example.
+  check RelationTerm(example) ~is #true
+  check example is_a RelationTerm ~is #true
+  check routes is_a RelationTerm ~is #false
+
+  // Inside host, routes denotes the ordinary variable holding 42. Both
+  // entry points report the failed annotation when the expression runs.
+  check math(allegory(host(routes) then S)) ~throws "RelationTerm"
+  check math(host(routes)) ~throws "RelationTerm"
+  check allegory(host(model.compose(model.R, 42))) ~throws "RelationTerm"
+
+  // Here the math-space host reads a whole ordinary allegory expression.
+  // The ordinary allegory macro parses R then S back in relation space.
+  check math(host(allegory(R then S))) ~is formula
+
+  block:
+    // These local ordinary variables deliberately hold the opposite tables.
+    def R = model.S
+    def S = model.R
+
+    // Each host(...) below reads its argument in ordinary expression
+    // space. The operands now come from the local R and S bindings.
+    // The then between them still composes the operands in relation space.
+    check math(allegory(host(R) then host(S))) ~is "∃ b. S(a, b) ∧ R(b, c)"
+
+  block:
+    // Rhombus resolves this local b when it reads an ordinary expression.
+    // The renderer independently introduces b as a bound variable in the
+    // formula. Its scope includes both R(a, b) and S(b, c).
+    def b = "ordinary b"
+    check b ~is "ordinary b"
+    check math(allegory(R then S)) ~is "∃ b. R(a, b) ∧ S(b, c)"
+
 // Run in DrRacket: inspect the input, then step to (rel (a d) (a e)).
 // Change `example` to `reversed` below to see an empty result.
 module main:
   println(example)
+  println(formula)
   model.show_steps(example)

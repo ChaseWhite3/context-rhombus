@@ -1,0 +1,7 @@
+#lang rhombus
+
+import "hardware.rhm" open
+
+// The picture starts at the same lexical site as this editable example.
+// Open completion inside any pair of parentheses to see its operands.
+def route = hardware(pi_5(i2c_1(sda then hat_sda then output_1)))

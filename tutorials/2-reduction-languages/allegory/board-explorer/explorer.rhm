@@ -1,0 +1,175 @@
+#lang rhombus
+
+import:
+  gui
+  draw
+  rhombus/thread
+  rhombus/measure
+  lib("racket/gui/base.rkt"):
+    expose:
+      #{queue-callback} as queue_gui
+      #{timer%} as Timer
+  lib("racket/class.rkt").#{make-object} as make_object
+  "navigation.rhm" open
+  "passage.rhm" open
+  "display.rhm":
+    expose:
+      paint
+      has_terminal_bank
+      paint_connected_board
+  "output-panel.rhm".output_panel
+  "hardware.rhm".output_hat
+  "hardware-cli.rkt" as cli
+  "hardware-output.rhm".bind_outputs
+  "terminal-motion.rhm" open
+  "route-functor.rhm" open
+
+fun run(device = #false):
+  def photo = draw.Bitmap.read(photo_path)
+  def state = gui.Obs([View(root),#false])
+  def mutable last_wheel = #false
+
+  fun lookup(entry, deliver):
+    thread.Thread(fun ():
+                    try:
+                      def result = inspect(entry)
+                      queue_gui(fun (): deliver(result,#false))
+                      ~catch e :: Exn.Fail:
+                        queue_gui(fun (): deliver(#false,e.message)))
+
+  def review_controls = gui.Obs(#false)
+  def can_select = gui.Obs(#true)
+  fun publish(v,c):
+    state.value := [v,c]
+    unless v.review == review_controls.value | review_controls.value := v.review
+    unless (!c) == can_select.value | can_select.value := !c
+
+  fun next_frame(tick): make_object(Timer,tick,16,#true)
+  def nav = navigator(publish,lookup,next_frame,measure.real_milliseconds)
+  def motion = gui.Obs(#true)
+  fun player(): frame_player(next_frame,measure.real_milliseconds,fun (): motion.value)
+  def camera = player()
+  def focus = gui.Obs(#false)
+  def output_view = gui.Obs(#false)
+  def bindings = gui.Obs({output_hat: bind_outputs(output_hat,device)})
+  def scope = gui.Obs.combine(fun ([view,_],devices): view.output_scope(devices),state,bindings)
+  def selected = gui.Obs(1)
+  def partner = gui.Obs(2)
+  def terminals = gui.Obs.combine(fun (bound,ch,other): bound && [bound.run.settings(),ch,other],scope,selected,partner)
+  def board_frame = gui.Obs.combine(fun (s,outputs,t): [s,outputs,t],state,terminals,focus)
+  def interactive = gui.Obs.combine(fun (ready,t): ready && !t,can_select,focus)
+
+  fun return_board(inside,first,second,bound):
+    bindings.value := bindings.value.set(bound.binding,bound)
+    selected.value := first
+    partner.value := second
+    def [v,_] = state.value
+    if inside && scope.value && has_terminal_bank(v)
+    | camera.play(620,fun (t): focus.value := 1-t,fun (): focus.value := #false)
+    | focus.value := #false
+    output_view.value := #false
+  fun open_outputs(bound,channel):
+    when channel
+    | (when channel == partner.value && channel != selected.value | partner.value := selected.value)
+      selected.value := channel
+    fun enter():
+      output_view.value := output_panel(bound,selected.value,partner.value,channel && #true,player(),return_board)
+      focus.value := #false
+    if channel | camera.play(680,fun (t): focus.value := t,enter) | enter()
+  fun back():
+    if focus.value
+    | camera.cancel()
+      focus.value := #false
+    | nav.back()
+
+  fun under(ev, ctx):
+    def [v,cross] = state.value
+    !cross && !v.review && !v.trace && v.scene && hit(v.scene,ctx.client_size.width,ctx.client_size.height,ev.x,ev.y)
+
+  fun in_stage(ev,ctx):
+    def w = ctx.client_size.width
+    def h = ctx.client_size.height
+    def k = fit_scale(w,h)
+    def x = ev.x-(w-960*k)/2
+    def y = ev.y-(h-560*k)/2
+    k > 0 && 28*k <= x && x <= 628*k && 100*k <= y && y <= 500*k
+
+  fun enter_at(ev,ctx):
+    def [v,cross] = state.value
+    def channel = !cross && scope.value && has_terminal_bank(v) && board_bank.hit(ctx.client_size.width,ctx.client_size.height,ev.x,ev.y)
+    cond
+    | focus.value: #void
+    | channel: open_outputs(scope.value,channel)
+    | v.review:
+        when !cross && !(v.review is_a String) && !v.review.schematic && in_stage(ev,ctx)
+        | nav.zoom_route()
+    | ~else: nav.enter(under(ev,ctx))
+
+  fun mouse(ev, ctx):
+    cond
+    | ev.is_button_press(#'left): enter_at(ev,ctx)
+    | !focus.value:
+        def choice = under(ev,ctx)
+        nav.hover(ev.kind != #'leave && choice && choice.id)
+    | ~else: #void
+
+  fun key(ev, ctx):
+    def inward = ev.code in {#'wheel_up, #'#{wheel-up}}
+    def outward = ev.code in {#'wheel_down, #'#{wheel-down}}
+    cond
+    | inward || outward:
+        // Trackpads emit a burst. One gesture should cross one boundary.
+        def previous = last_wheel
+        last_wheel := [ev.timestamp,inward]
+        when !previous || inward != previous[1] || ev.timestamp - previous[0] > 240
+        | (if inward | enter_at(ev,ctx) | back())
+    | ev.code == #'escape || ev.code == #'left: back()
+    | ~else: #void
+
+  def several = state.map(fun ([v,c]): !c && !v.review && !v.trace && v.scene && v.scene.witnesses && v.scene.witnesses.length() > 1)
+  def can_trace = state.map(fun ([v,c]): !c && !v.review && !v.trace && v.output_target() && #true)
+  def board = gui.VPanel(
+    gui.HPanel(
+      ~stretch: [#true,#false], ~align: [#'left,#'center],
+      gui.Button("Back", ~action: back, ~enable: gui.Obs.combine(fun ([v,_],t): t && #true || v.entry != root || v.review && #true,state,focus)),
+      can_trace.map(fun (available):
+                      if available
+                      | gui.Button("Trace sources", ~action: nav.trace_sources, ~enable: interactive)
+                      | gui.Spacer(~stretch: [#false,#false])),
+      review_controls.map(fun (review):
+                            if review
+                            | gui.Button("Close route check", ~action: nav.close_routes)
+                            | gui.Button("Check all routes", ~action: nav.check_routes,
+                                         ~enable: gui.Obs.combine(fun (ready,[v,_]): ready && v.scene && #true,interactive,state))),
+      gui.Button("Outputs", ~action: fun ():
+                                      def [v,_] = state.value
+                                      when scope.value
+                                      | open_outputs(scope.value,has_terminal_bank(v) && v.output_target() == #'channel_1 && 1),
+                 ~enable: gui.Obs.combine(fun (ready,bound): ready && bound && #true,interactive,scope)),
+      gui.Label("Scroll up to enter. Scroll down to return."),
+      gui.Spacer(),
+      gui.Checkbox("Animate zoom", ~checked: motion, ~action: fun (on):
+                                                               motion.value := on
+                                                               nav.set_motion(on)),
+      several.map(fun (many):
+                    if many
+                    | gui.Button("Next witness", ~action: nav.next_witness, ~enable: interactive)
+                    | gui.Spacer(~stretch: [#false,#false]))),
+    review_controls.map(fun (review):
+                          if !review || review is_a String
+                          | gui.Spacer(~stretch: [#false,#false], ~min_size: [0,0])
+                          | gui.HPanel(~stretch: [#true,#false], ~align: [#'left,#'center],
+                                       gui.Choice(review.choices(), ~selection: review.selected,
+                                                  ~action: nav.select_route, ~enable: can_select,
+                                                  ~label: (if review.schematic | "Schematic path" | "Board route"),
+                                                  ~choice_to_label: (if review.schematic | contact_label | route_label)),
+                                       gui.Button(if review.schematic | "Trace back to board" | "Zoom into route",
+                                                  ~action: nav.zoom_route, ~enable: can_select))),
+    gui.Canvas(board_frame, fun (dc,[[v,c],settings,t]):
+                              if t | paint_connected_board(dc,v,photo,c,settings,t) | paint(dc,v,photo,c,settings),
+               ~mouse: mouse, ~key: key, ~min_size: [710,420]))
+  def title = "Reflex · Board explorer" ++ (if device | " · Hardware · " ++ cli.device_label(device) | "")
+  gui.Window(~title: title, ~size: [980,650],
+             output_view.map(fun (view): view || board)).run()
+
+module main: run(cli.parse_device())

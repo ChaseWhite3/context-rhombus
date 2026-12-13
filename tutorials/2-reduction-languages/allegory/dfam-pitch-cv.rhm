@@ -1,0 +1,90 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "../../../rhombus-redex/relations.rhm" open
+  "allegory-space.rhm" open
+  "allegory-model.rkt" as model
+  "finite-arrow.rhm" open
+
+// The active DFAM step selects one of eight PITCH knobs. This example uses
+// three steps. The clock positions and voltage pairs are illustrative samples.
+def steps = named_domain("SequencerStep", [#'step_1, #'step_2, #'step_3])
+def knobs = named_domain("PitchKnob", [#'pitch_1, #'pitch_2, #'pitch_3])
+def positions = named_domain("KnobPosition", [#'nine_oclock, #'ten_oclock, #'noon])
+def voltages = named_domain("PitchCV", [#'#{-3V}, #'#{-2V}, #'#{0V}])
+
+relation_table active_knob(steps, knobs):
+  [[#'step_1, #'pitch_1], [#'step_2, #'pitch_2], [#'step_3, #'pitch_3]]
+
+// Our patch notes record two possible positions for knob 1. A particular
+// panel setting selects one of them. Knobs 2 and 3 have exact positions.
+relation_table knob_setting(knobs, positions):
+  [[#'pitch_1, #'nine_oclock], [#'pitch_1, #'ten_oclock],
+   [#'pitch_2, #'nine_oclock], [#'pitch_3, #'noon]]
+
+// This is the change of representation. On the left we describe what we see
+// on the panel. On the right we describe a reading at the PITCH CV output.
+// Substitute measured pairs here to model a particular instrument.
+relation_table pitch_cv(positions, voltages):
+  [[#'nine_oclock, #'#{-3V}], [#'ten_oclock, #'#{-2V}], [#'noon, #'#{0V}]]
+
+// PitchKnob → PitchCV. Composition finds the clock position that joins
+// the patch notes to the voltage table. Callers supply only the knob.
+def knob_voltage = allegory(knob_setting then pitch_cv)
+
+// Inside allegory(...), the bare name uses this relation-space binding.
+// Inside host(...), the same name refers to the ordinary def just above.
+relation.macro 'knob_voltage': 'host(knob_voltage)'
+
+// SequencerStep → PitchCV. Select the active knob, then reuse its relation.
+def step_voltage = allegory(active_knob then knob_voltage)
+
+export:
+  active_knob
+  knob_setting
+  pitch_cv
+  knob_voltage
+  step_voltage
+
+module main:
+  def output = arrow_relation(step_voltage)
+  for (step in output.source.elements):
+    println(to_string(step) ++ " → " ++ String.join(output.solve(step).map(to_string), " or "))
+  output.explain(#'step_1, #'#{-2V})
+
+module test:
+  def output = arrow_relation(step_voltage)
+  check output.source.name ~is "SequencerStep"
+  check output.target.name ~is "PitchCV"
+  check Set(& output.solve(#'step_1)) ~is Set(#'#{-3V}, #'#{-2V})
+  check output.solve(#'step_2) ~is [#'#{-3V}]
+  check output.solve(#'step_3) ~is [#'#{0V}]
+  // Looking back from a voltage can identify several possible steps.
+  check Set(& output.sources(#'#{-3V})) ~is Set(#'step_1, #'step_2)
+  // The outer composition finds the knob. Its second part finds the position.
+  check (for List (why :: Through in output.derive(#'step_1, #'#{-2V})):
+           [why.middle, why.second.middle]) ~is [[#'pitch_1, #'ten_oclock]]
+
+  // The suggested route is ordinary executable notation. Its requested
+  // endpoints are checked even when the body comes from a host expression.
+  def requested = allegory(SequencerStep -> PitchCV, active_knob then knob_setting then pitch_cv)
+  check (arrow_relation(requested)).pairs() ~is output.pairs()
+  check math(allegory(SequencerStep -> PitchCV, active_knob then knob_voltage)) ~is math(host(step_voltage))
+  check allegory(PitchKnob -> PitchCV, host(step_voltage)) ~throws "expected PitchKnob → PitchCV"
+
+  def knob_output = arrow_relation(knob_voltage)
+  check knob_output.source.name ~is "PitchKnob"
+  check knob_output.target.name ~is "PitchCV"
+  check Set(& knob_output.solve(#'pitch_1)) ~is Set(#'#{-3V}, #'#{-2V})
+  def full_chain = allegory(active_knob then knob_setting then pitch_cv)
+  check (arrow_relation(full_chain)).pairs() ~is output.pairs()
+  def expected = PairList[PairList[#'rel, PairList[#'step_1, #'#{-3V}], PairList[#'step_1, #'#{-2V}],
+                                   PairList[#'step_2, #'#{-3V}], PairList[#'step_3, #'#{0V}]]]
+  check model.normal_forms(step_voltage) ~is expected
+  check model.normal_forms(full_chain) ~is expected
+  check math(host(step_voltage)) ~is math(allegory(active_knob then (knob_setting then pitch_cv)))
+
+  // pitch_cv takes a position. A knob identity by itself supplies no setting.
+  check allegory(active_knob then pitch_cv) ~throws "ends in PitchKnob"
+  check allegory(active_knob then R) ~throws "both operands need named domains"

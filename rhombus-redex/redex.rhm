@@ -57,6 +57,8 @@ import:
       unquote
       #{redex-define-language-info}
       #{rhombus-escape}
+  // what each piece of notation means, for the editor
+  "notation.rhm" as notation
 
 export:
   language
@@ -160,6 +162,7 @@ meta:
 
   // `~refers_to` ==> `#:refers-to`
   fun conv_keyword(k :: Syntax) :: Syntax:
+    note_notation(k, "~" ++ to_string(Syntax.unwrap(k)))
     let name = to_string(Syntax.unwrap(k)).replace("_", "-", ~all: #true)
     Syntax.relocate(Syntax.make(Keyword.from_string(name)), k)
 
@@ -265,8 +268,10 @@ meta:
   // forms:   keyword -> the rest of its production, as the literal texts
   //          with #false where a nonterminal stands. `if t then t else t`
   //          is `[#false, "then", #false, "else", #false]`.
+  // grammar: nonterminal -> its productions as written, as strings, for
+  //          describing a nonterminal or a literal in the editor
   class LangInfo(ops :: Map, keywords :: Set, nts :: Set, literals :: Set, applies :: Boolean,
-                 strict :: Boolean, forms :: Map)
+                 strict :: Boolean, forms :: Map, grammar :: Map)
 
   // The language whose notation is being converted, set by each form
   def mutable current_info :: maybe(LangInfo) = #false
@@ -282,15 +287,172 @@ meta:
   // the editor: see `redex-uses` in "private/shim.rkt"
   def mutable uses :: List = []
 
+  // What to show while the pointer is over a piece of the notation being
+  // converted: `[at, span, text]`, where `at` is written
+  def mutable notes :: List = []
+
+  // The name of the language `current_info` is about
+  def mutable current_lang_name :: String = ""
+
+  // Whether the terms being converted are productions of a grammar
+  def mutable in_grammar :: Boolean = #false
+
+  // A literal of a grammar, such as an operator `⨾` or a keyword `if`, is
+  // bound to nothing. For the editor, the first place a language's
+  // productions write it stands as its definition, and every other place it
+  // is written, in the grammar or in a rule, as a use of it: names without
+  // lexical context, which the editor pairs up by name, as Redex does for
+  // nonterminals. `binders` are those definitions, and `bound_literals`
+  // where each is, so that reading the productions again adds no use there.
+  def mutable binders :: List = []
+  def mutable bound_literals :: Map = {}
+  def mutable literal_uses :: Set = Set{}
+
+  fun note_literal(t :: Syntax, name :: String):
+    let ref = Syntax.relocate(Syntax.make_id(name), t)
+    let at = start_pos(t)
+    cond
+    | !at: #void
+    | in_grammar && !bound_literals.has_key(name):
+        bound_literals := bound_literals ++ { name: at }
+        binders := binders.add(ref)
+    | bound_literals.get(name, #false) == at || ([name, at] in literal_uses): #void
+    | ~else:
+        literal_uses := literal_uses ++ { [name, at] }
+        uses := uses.add(ref)
+
   fun record_uses() :: Syntax:
-    expr_meta.pack_s_exp(['#{redex-uses}', & uses])
+    // a production is read more than once, and says the same each time
+    let (tips, _):
+      for values(tips :~ List = [], seen :~ Set = Set{}) ([at :: Syntax, span, text] in notes):
+        let key = [start_pos(at), span, text]
+        skip_when key in seen
+        values(tips.add([Syntax.relocate(Syntax.make_id("at"), at), Syntax.make(span), Syntax.make(text)]),
+               seen ++ {key})
+    expr_meta.pack_s_exp(['#{redex-uses}', uses, binders, tips])
+
+  // An expression that also records the uses and notes made converting it
+  fun with_uses(e :: Syntax) :: Syntax:
+    let recorded = record_uses()
+    '(block:
+        $recorded
+        $e)'
+
+  fun width(t :: Syntax) :: Int:
+    let s = Syntax.srcloc(t)
+    (s && Srcloc.span(s!!)) || 0
+
+  fun note(at :: Syntax, text :: String, ~span: span :: Int = width(at)):
+    when Syntax.srcloc(at) && span > 0
+    | notes := notes.add([at, span, text])
+
+  // A piece of notation documented in "notation.rhm": go to definition
+  // follows `at` there, and hovering shows what it means
+  fun note_notation(at :: Syntax, name :: String) :: Boolean:
+    match notation.notation_doc(name)
+    | doc :: String:
+        uses := uses.add(notation.notation_ref(name, at))
+        note(at, doc)
+        #true
+    | ~else:
+        match notation.keyword_doc(name)
+        | doc :: String:
+            note(at, doc)
+            #true
+        | ~else: #false
+
+  // The word that begins a clause, `rule` or `case`
+  fun note_head(g :: Syntax):
+    note_notation(group_terms(g)[0], to_string(group_terms(g)[0]))
+
+  // A clause or option keyword such as `~domain:` or `~when:`
+  fun note_keyword(g :: Syntax):
+    match g
+    | '$(k :: Keyword) $_ ...': note_notation(k, "~" ++ to_string(Syntax.unwrap(k)))
+    | ~else: #void
+
+  fun code(s :: String) :: String:
+    "`" ++ s ++ "`"
+
+  fun nt_line(info :: LangInfo, nt :: String) :: String:
+    match info.grammar.get(nt, #false)
+    | prods :: List: code(nt ++ " ::= " ++ String.append(& (for List (p in prods, i in 0 ..):
+                                                                (if i == 0 | "" | " | ") ++ p)))
+    | ~else: code(nt)
+
+  fun is_context(info :: LangInfo, nt :: String) :: Boolean:
+    match info.grammar.get(nt, #false)
+    | prods :: List: for any (p in prods): p == "hole" || p == "⬚"
+    | ~else: #false
+
+  // What a name standing for terms of a nonterminal means
+  fun nonterminal_doc(info :: LangInfo, name :: String, tmpl :: Boolean,
+                      ~defining: defining :: Boolean = #false,
+                      ~written: written :: String = name) :: String:
+    let nt = prefix_of(name)
+    let what:
+      if name == nt
+      | code(nt) ++ " is a nonterminal of " ++ code(current_lang_name)
+      | code(written) ++ " stands for a term of the nonterminal " ++ code(nt)
+          ++ " of " ++ code(current_lang_name) ++ "; the suffix only tells it apart from other "
+          ++ code(nt) ++ "s"
+    let occurs:
+      cond
+      | defining: "In a pattern, each occurrence of " ++ code(nt)
+                    ++ " matches the same term, and " ++ code(nt ++ "_1") ++ ", " ++ code(nt ++ "_2")
+                    ++ ", ... may match different ones."
+      | in_grammar: "In a production, it stands for any " ++ code(nt) ++ "."
+      | tmpl: "In a template it is the term it matched."
+      | ~else: "In a pattern, each occurrence of " ++ code(written) ++ " matches the same term."
+    let hole:
+      if is_context(info, nt)
+      | "\n\n" ++ code(nt) ++ " has a hole, so it is a context: " ++ code(nt ++ "[t]")
+          ++ " is " ++ code(nt) ++ " with " ++ code("t") ++ " in place of its hole."
+      | ""
+    what ++ ":\n\n" ++ nt_line(info, nt) ++ "\n\n" ++ occurs ++ hole
+
+  // The productions in which a literal of the grammar is written
+  fun literal_doc(info :: LangInfo, name :: String) :: String:
+    fun mentions(p :: String) :: Boolean:
+      for any (w in p.split(" ")):
+        let bare:
+          for values(w :~ String = w) (c in ["(", ")", "[", "]", "{", "}", ":", ",", "."]):
+            w.replace(c, "", ~all: #true)
+        w == name || bare == name
+    let places:
+      for values(ps :~ List = []) ((nt, prods :~ List) in info.grammar):
+        ps ++ (for List (p in prods):
+                 skip_when !mentions(p)
+                 code(p) ++ " (" ++ code(nt) ++ ")")
+    let fixity:
+      match info.ops.get(name, #false)
+      | [_, assoc]: " An infix operator, grouping to the " ++ to_string(assoc) ++ "."
+      | ~else: ""
+    code(name) ++ " is notation of " ++ code(current_lang_name) ++ ", written in "
+      ++ (if places == [] | "its grammar" | String.append(& (for List (p in places, i in 0 ..):
+                                                                (if i == 0 | "" | ", ") ++ p)))
+      ++ "." ++ fixity
+
+  // A name or operator in a term: notation, a nonterminal, or a literal
+  fun note_name(t :: Syntax, name :: String, tmpl :: Boolean):
+    let info = current_info
+    let plain :: String = rdx.#{redex-name}(name)
+    cond
+    | note_notation(t, name): #void
+    | !info: #void
+    | prefix_of(plain) in info!!.nts: note(t, nonterminal_doc(info!!, plain, tmpl, ~written: name))
+    | name in info!!.literals:
+        note(t, literal_doc(info!!, name))
+        note_literal(t, name)
+    | ~else: #void
 
   fun info_of(lang :: Syntax) :: maybe(LangInfo):
     match rdx.#{language-info}(lang)
     | PairList[PairList[PairList[name, level, assoc], ...], PairList[kw, ...], PairList[nt, ...],
-               PairList[lit, ...], applies, strict, PairList[PairList[form, item, ...], ...]]:
+               PairList[lit, ...], applies, strict, PairList[PairList[form, item, ...], ...],
+               PairList[PairList[g_nt, prod, ...], ...]]:
         LangInfo(Map{name: [level, assoc], ...}, Set{kw, ...}, Set{nt, ...}, Set{lit, ...}, applies,
-                 strict, Map{form: [item, ...], ...})
+                 strict, Map{form: [item, ...], ...}, Map{g_nt: [prod, ...], ...})
     | ~else: #false
 
   // The metafunction being defined, when its clauses are a judgment (below)
@@ -298,9 +460,16 @@ meta:
 
   fun use_language(lang :: maybe(Syntax), ~check: check :: Boolean = #false, ~defining: names :: List = []):
     current_info := lang && info_of(lang!!)
+    in_grammar := #false
+    current_lang_name := (if lang | to_string(lang!!) | "")
     checking := check
     defining := names
-    uses := []
+    // a form that reads its language's grammar may not leave the language's
+    // name in what it expands to, as `term(Lang, t)` does not
+    uses := (if lang | [lang!!] | [])
+    notes := []
+    binders := []
+    literal_uses := Set{}
     strict_defining := #false
 
   fun prefix_of(name :: String) :: String:
@@ -486,6 +655,7 @@ meta:
         | '$(id :: Identifier)':
             unless head || aliases.has_key(Syntax.unwrap(id))
             | check_name(id, rdx.#{redex-name}(to_string(id)))
+            note_name(id, to_string(id), tmpl)
             let converted = alias(id)
             when !aliases.has_key(Syntax.unwrap(id))
                    && ((to_string(id) in defining) || rdx.#{bound-id?}(id))
@@ -495,9 +665,12 @@ meta:
         | '$(o :: Operator)':
             let name = to_string(Syntax.unwrap_op(o))
             check_name(o, name)
-            if name == "..."
-            | Syntax.relocate(rdx.#{racket-ellipsis}, o)
-            | in_space(Syntax.relocate(Syntax.make_id(name, o), o))
+            note_name(o, name, tmpl)
+            cond
+            | name == "...": Syntax.relocate(rdx.#{racket-ellipsis}, o)
+            // `⬚`, a dotted square, is another way to write `hole`
+            | name == "⬚": Syntax.relocate('hole', o)
+            | ~else: in_space(Syntax.relocate(Syntax.make_id(name, o), o))
         | ~else: t
     | ~else:
         syntax_meta.error("not allowed in a term", t)
@@ -511,6 +684,18 @@ meta:
         | tag(b) == #'parens && touches(prev, b):
             postfix([v, & per_group(groups_of(b), tmpl)], b, more, tmpl)
         | tag(b) == #'brackets && touches(prev, b):
+            let plug_doc = (code("E[t]") ++ ": the context " ++ code(token_name(prev) || "E")
+                              ++ " with the term in the brackets in place of its hole.")
+            // each bracket says what plugging is, and go to definition on it
+            // follows to `in_hole`, which is what the brackets write
+            match Syntax.srcloc(b)
+            | s :: Srcloc when Srcloc.position(s) && Srcloc.span(s):
+                for (p in [Srcloc.position(s)!!, Srcloc.position(s)!! + Srcloc.span(s)!! - 1]):
+                  let bracket = Syntax.relocate(Syntax.make_id("plug"),
+                                                Srcloc(Srcloc.source(s), #false, #false, p, 1))
+                  note(bracket, plug_doc)
+                  uses := uses.add(notation.notation_ref("in_hole", bracket))
+            | ~else: #void
             match groups_of(b)
             | [g]: postfix(['#{in-hole}', v, conv_one(g, tmpl)], b, more, tmpl)
             | ~else: syntax_meta.error("expected a single term to plug into the context", b)
@@ -757,6 +942,7 @@ meta:
   // Side clauses shared by rules, metafunction cases, and premises.
   // `as_term` is true where Redex expects a term rather than an expression.
   fun conv_extra(x :: Syntax, as_term :: Boolean):
+    note_keyword(x)
     match x
     | '~when: $(e :: Group)':
         if as_term
@@ -785,6 +971,9 @@ meta:
     | ~else: syntax_meta.error("expected a single rule name", where_stx)
 
   fun conv_rule(names :: List, step :: Syntax, extras :: List):
+    for (t in group_terms(step)):
+      when is_op(t, "-->")
+      | note_notation(t, "-->")
     let (lhs, rhs) = split_at(step, "-->")
     ['#{-->}',
      one_of(lhs, #false, step),
@@ -1187,7 +1376,7 @@ meta:
   def builtin_patterns:
     Set{"any", "number", "natural", "integer", "real", "string", "boolean", "variable",
         "variable_not_otherwise_mentioned", "variable_except", "variable_prefix",
-        "hole", "in_hole", "hide_hole", "side_condition", "name", "cross", "_"}
+        "hole", "⬚", "in_hole", "hide_hole", "side_condition", "name", "cross", "_"}
 
   // `~operators:` lines, tightest first:  `~left: op ...`, `~right: op ...`,
   // or just `op ...` (left-associative)
@@ -1507,6 +1696,12 @@ defn.macro 'language $(name :: Identifier):
               $clause
               ...':
   // First pass: what the notation needs before any production is read
+  uses := []
+  notes := []
+  binders := []
+  bound_literals := {}
+  literal_uses := Set{}
+  current_lang_name := to_string(name)
   let mutable parent = #false
   let mutable strict_here = #false
   let mutable exportable_here = #false
@@ -1518,6 +1713,7 @@ defn.macro 'language $(name :: Identifier):
   let mutable own_nts :~ List = []
   let mutable all_rhs :~ List = []
   for (c in [clause, ...]):
+    note_keyword(c)
     match c
     | '~extends: $(p :: Identifier)':
         parent := p
@@ -1532,6 +1728,8 @@ defn.macro 'language $(name :: Identifier):
          $line
          ...':
         op_lines := [line, ...]
+        for (l in op_lines):
+          note_keyword(l)
     | '~binding_forms:
          $bf
          ...':
@@ -1580,10 +1778,27 @@ defn.macro 'language $(name :: Identifier):
       | ~else: fs
   // an extension of a strict language is strict
   let strict :: Boolean = strict_here || ((base && base!!.strict) || #false)
-  current_info := LangInfo(ops, keywords, nts, literals, applies, strict, forms)
+  // each nonterminal's productions as written, the parent's where this
+  // language does not give its own
+  let nt_grammar :: Map:
+    for values(g :~ Map = (if base | base!!.grammar | {})) ((n, rhss :~ List) in own_prods):
+      g ++ { n: (for List (r :~ Syntax in rhss): r.to_source_string()) }
+  current_info := LangInfo(ops, keywords, nts, literals, applies, strict, forms, nt_grammar)
+  // the operators named by `~operators:` are uses of the literals
+  for (l :~ Syntax in op_lines):
+    for (t in tokens(l)):
+      skip_when !t
+      match t
+      | '$(_ :: Keyword)': #void
+      | ~else:
+          let n = op_name(t)
+          when n && (n!! in literals)
+          | note(t, literal_doc(current_info!!, n!!))
+            note_literal(t, n!!)
   checking := #false
   defining := []
   // Second pass: the productions
+  in_grammar := #true
   let mutable prods :~ List = []
   let mutable rows :~ List = []
   let mutable bindings :~ List = []
@@ -1605,10 +1820,13 @@ defn.macro 'language $(name :: Identifier):
     | '$(nt :: Identifier) ...:
          $rhs
          ...':
+        for (n in [nt, ...]):
+          note(n, nonterminal_doc(current_info!!, to_string(n), #false, ~defining: #true))
         prods := prods.add([nt, ..., '#{::=}',
                             & List.append(conv_elems(rhs, #false), ...)])
         let layouts = [production_layout(rhs), ...]
         rows := rows ++ [[nt, & layouts], ...]
+  in_grammar := #false
   let head:
     if parent
     | ['#{define-extended-language}', name, parent]
@@ -1628,7 +1846,9 @@ defn.macro 'language $(name :: Identifier):
                            Syntax.make(applies),
                            Syntax.make(strict),
                            (for List ((k, items :~ List) in forms):
-                              [Syntax.make(k), & (for List (i in items): Syntax.make(i))])]])
+                              [Syntax.make(k), & (for List (i in items): Syntax.make(i))]),
+                           (for List ((n, ps :~ List) in nt_grammar):
+                              [Syntax.make(n), & (for List (p in ps): Syntax.make(p))])]])
   // Run-time information: how each production was written, and the
   // operators, for printing terms back in the same notation
   let own_ops:
@@ -1680,6 +1900,7 @@ defn.macro 'language $(name :: Identifier):
      $info
      def surface_info = $surface
      def grammar_info = $grammar
+     def uses_recorded = $(record_uses())
      annot.macro '$name . $('$')(nt :: Identifier)':
        language_annot('$name', nt)
      $derived_defn
@@ -1705,6 +1926,7 @@ defn.macro 'reduction $(name :: Identifier)($(lang :: Identifier)):
   let mutable rule_locs :~ List = []
   let mutable domain = #false
   for (c in [clause, ...]):
+    note_keyword(c)
     match c
     | '~domain: $(g :: Group)':
         domain := conv_one(g, #false)
@@ -1715,6 +1937,7 @@ defn.macro 'reduction $(name :: Identifier)($(lang :: Identifier)):
          $step
          $extra
          ...':
+        note_head(c)
         rules := rules.add(conv_rule([n, ...], step, [extra, ...]))
         rule_locs := rule_locs.add(loc_string(c))
     | ~else:
@@ -1773,6 +1996,7 @@ defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
                                           all ++ conv_premise(x)])
     | cases := cases.add(conv_case(eqn, extras))
   for (c in [clause, ...]):
+    note_keyword(c)
     match c
     | '~contract: $(g :: Group)':
         contract := [name, bare(":"), & conv_terms(group_terms(g), #false)]
@@ -1780,6 +2004,7 @@ defn.macro 'metafunction $(name :: Identifier)($(lang :: Identifier)):
          $eqn
          $extra
          ...':
+        note_head(c)
         add_case(eqn, [extra, ...])
     | ~else:
         add_case(c, [])
@@ -1869,6 +2094,7 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
         notation := (for List (i in items): Syntax.make(i))
     | ~else: #void
   for (c in [clause, ...]):
+    note_keyword(c)
     match c
     | '~notation: $_': #void
     | '~mode: $m ...':
@@ -1881,6 +2107,7 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
     | 'rule $n ...:
          $line
          ...':
+        note_head(c)
         add_rule(conv_inference([n, ...], [line, ...], c), c)
     | ~else:
         add_rule(conv_inference([], [c], c), c)
@@ -1921,10 +2148,10 @@ defn.macro 'judgment $(name :: Identifier)($(lang :: Identifier)):
 expr.macro
 | 'term($(lang :: Identifier), $(g :: Group))':
     use_language(lang)
-    '$(expr_meta.pack_s_exp(['#{redex-term}', conv_one(g, #true)]))'
+    with_uses('$(expr_meta.pack_s_exp(['#{redex-term}', conv_one(g, #true)]))')
 | 'term($(g :: Group))':
     use_language(#false)
-    '$(expr_meta.pack_s_exp(['#{redex-term}', conv_one(g, #true)]))'
+    with_uses('$(expr_meta.pack_s_exp(['#{redex-term}', conv_one(g, #true)]))')
 
 // rocq(Lang): the language, and the judgments and unordered metafunctions
 // defined on it so far, as Rocq inductive definitions. A string.
@@ -1954,8 +2181,8 @@ fun rocq_write(text :: String, path :: PathString):
 // redex_match(Lang, pattern, expr): does the value of `expr` match?
 expr.macro 'redex_match($(lang :: Identifier), $(pat :: Group), $(e :: Group))':
   use_language(lang)
-  '$(expr_meta.pack_s_exp(['#{redex-match?}', lang, conv_one(pat, #false),
-                           esc(e)]))'
+  with_uses('$(expr_meta.pack_s_exp(['#{redex-match?}', lang, conv_one(pat, #false),
+                                     esc(e)]))')
 
 // judgment_holds((name term ...)): boolean
 // judgment_holds((name term ...), template): list of instantiated templates

@@ -1,0 +1,94 @@
+#lang rhombus
+
+import:
+  ffi open
+  rhombus/meta open
+
+export:
+  StackLevel
+  OutputChannel
+  OutputMillivolts
+  load_16uout
+
+annot.macro 'StackLevel': 'Int.in(0, 7)'
+annot.macro 'OutputChannel': 'Int.in(1, 16)'
+annot.macro 'OutputMillivolts': 'Int.in(0, 10000)'
+
+// These :: annotations check computed values too. For example, a DFAM
+// candidate of -2000 mV fails before a transfer can touch the I²C bus.
+class Outputs(private transfer):
+  constructor (transfer): super(transfer)
+  method set_output_mv(stack :: StackLevel, channel :: OutputChannel, mv :: OutputMillivolts):
+    transfer(stack, channel, Bytes.from_list([mv mod 256, mv div 256]), #true)
+    #void
+
+  // Read the two bytes of the HAT's output setting, low byte first.
+  // The result annotation also checks values arriving from the driver.
+  method read_output_setting_mv(stack :: StackLevel, channel :: OutputChannel) :: OutputMillivolts:
+    def buf = Bytes.make(2)
+    transfer(stack, channel, buf, #false)
+    buf[0] + 256 * buf[1]
+
+// Load Sequent's comm.c built as a shared library on the Pi. Merely importing
+// this module or loading the driver does not open the bus or change an output.
+fun load_16uout(library_path):
+  def driver = Lib.load(library_path)
+  foreign.fun i2cMem8Read(int_t, int_t, bytes_ptr_t, int_t) :: int_t:
+    ~lib: driver
+  foreign.fun i2cMem8Write(int_t, int_t, bytes_ptr_t, int_t) :: int_t:
+    ~lib: driver
+
+  def libc = Lib.load(#false)
+  foreign.fun open_bus(string_t, int_t, ~varargs, int_t) :: int_t:
+    ~c_id: open
+    ~lib: libc
+  foreign.fun ioctl(int_t, ulong_t, ~varargs, ulong_t) :: int_t:
+    ~lib: libc
+  foreign.fun close(int_t) :: int_t:
+    ~lib: libc
+
+  // Keep ownership of the descriptor through address selection and transfer,
+  // so a failed selection or transfer closes it just like a successful one.
+  fun transfer(stack, channel, buf, write):
+    def fd = open_bus("/dev/i2c-1", 2, 0) // Linux O_RDWR
+    when fd < 0 | error(~who: #'load_16uout, "cannot open /dev/i2c-1")
+    try:
+      when ioctl(fd, 0x0703, 0x72 + stack) < 0 // I2C_SLAVE, board base address
+      | error(~who: #'load_16uout, "cannot select 16uout stack " ++ to_string(stack))
+      // Sequent data.h places I2C_MEM_U_OUT at 4, with two bytes per channel.
+      def register = 4 + 2 * (channel - 1)
+      def operation = if write | i2cMem8Write | i2cMem8Read
+      when operation(fd, register, buf, 2) != 0
+      | error(~who: #'load_16uout, "I²C transfer failed on channel " ++ to_string(channel))
+      ~finally: close(fd)
+  Outputs(transfer)
+
+module test:
+  def calls = MutableList()
+  def stored = Bytes.make(2)
+  fun transfer(stack, channel, buf, write):
+    calls.add([stack, channel, write])
+    if write
+    | stored[0] := buf[0]
+      stored[1] := buf[1]
+    | buf[0] := stored[0]
+      buf[1] := stored[1]
+  def board = Outputs(transfer)
+  for (mv in [0, 2500, 10000]):
+    board.set_output_mv(0, 1, mv)
+    check board.read_output_setting_mv(0, 1) ~is mv
+  board.set_output_mv(7, 16, 2500)
+  check [stored[0], stored[1]] ~is [196, 9]
+  check calls[calls.length() - 1] ~is [7, 16, #true]
+  def before = calls.length()
+  for (bad in [-2000, 10001, 2.5, #'#{-2V}]):
+    check board.set_output_mv(0, 1, bad) ~throws "annotation"
+  for (bad in [0, 17]):
+    check board.set_output_mv(0, bad, 2500) ~throws "annotation"
+    check board.read_output_setting_mv(0, bad) ~throws "annotation"
+  for (bad in [-1, 8]):
+    check board.set_output_mv(bad, 1, 2500) ~throws "annotation"
+    check board.read_output_setting_mv(bad, 1) ~throws "annotation"
+  check calls.length() ~is before
+  stored[1] := 255
+  check board.read_output_setting_mv(0, 1) ~throws "annotation"

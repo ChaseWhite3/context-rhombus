@@ -1,0 +1,147 @@
+#lang rhombus
+
+import "../sequent-16uout.rhm":
+  expose:
+    OutputChannel
+    OutputMillivolts
+
+export:
+  channels
+  WriteOutput
+  Broadcast
+  SwapOutputs
+  fresh_run
+  five_volt_broadcast
+  five_volt_writes
+  compare_outputs
+  compare_swap_and_write
+  volts
+
+def channels = for List (i in 1 ..= 16): i
+def zero_settings = channels.map(fun (_): 0)
+
+fun volts(mv :: maybe(OutputMillivolts)):
+  cond
+  | mv == #false: "Unknown"
+  | mv mod 1000 == 0: to_string(mv div 1000) ++ " V"
+  | ~else: to_string(math.inexact(mv/1000)) ++ " V"
+
+class WriteOutput(channel :: OutputChannel, mv :: OutputMillivolts):
+  method apply_to(settings): settings.set(channel-1,mv)
+  method description(): "Write output " +& channel ++ "  ←  " ++ volts(mv)
+
+class Broadcast(mv :: OutputMillivolts):
+  method apply_to(settings): settings.map(fun (_): mv)
+  method description(): "Broadcast to all 16  ←  " ++ volts(mv)
+
+// A fixed transposition generates C₂. The empty program acts as identity.
+// Read both values from the input state so a swap is its own inverse.
+class SwapOutputs(first :: OutputChannel, second :: OutputChannel):
+  constructor (first :: OutputChannel, second :: OutputChannel):
+    when first == second | error(~who: #'SwapOutputs, "Select two different outputs.")
+    super(first,second)
+  method apply_to(settings):
+    settings.set(first-1,settings[second-1]).set(second-1,settings[first-1])
+  method description(): "Swap outputs " +& first ++ " ↔ " +& second
+  method pair_text(settings):
+    "(" ++ volts(settings[first-1]) ++ ", " ++ volts(settings[second-1]) ++ ")"
+
+def five_volt_broadcast = [Broadcast(5000)]
+def five_volt_writes = channels.map(fun (ch): WriteOutput(ch,5000))
+
+// Snapshot zero is the starting state. Each command produces one snapshot
+// and one trace entry, even if every addressed output already held its value.
+class OutputRun(initial, steps, trace, origin):
+  method settings(): if steps == [] | initial | steps.last.after
+  method after(step :: Nat):
+    if step == 0 || steps == [] | initial | recorded(math.min(step,steps.length())).after
+  method recorded(step :: PosInt): steps[step-1]
+  method record(command,before,after,problem = #false):
+    def step = RecordedStep(trace.length()+1,command,before,after,problem,origin)
+    OutputRun(initial,steps.add(step),trace.add(command),origin)
+  method execute(program):
+    for values(run = this) (command in program):
+      def next = command.apply_to(run.settings())
+      run.record(command,run.settings(),next)
+
+class RecordedStep(number,command,before,after,problem,origin):
+  method terminals(selected,partner):
+    cond
+    | command is_a SwapOutputs: [command.first, command.second]
+    | command is_a WriteOutput: [command.channel, if partner == command.channel | selected | partner]
+    | ~else: [selected,partner]
+
+fun fresh_run(settings = zero_settings, ~origin: origin = #false): OutputRun(settings,[],[],origin)
+
+class Comparison(broadcast, writes):
+  method matching_outputs(step):
+    for math.sum (a in broadcast.after(step), b in writes.after(step)): (if a == b | 1 | 0)
+  method same_final_settings(): broadcast.settings() == writes.settings()
+  method same_trace(): broadcast.trace == writes.trace
+
+fun compare_outputs(start):
+  def baseline = fresh_run(start)
+  Comparison(baseline.execute(five_volt_broadcast),baseline.execute(five_volt_writes))
+
+class SwapComparison(swap, swaps, writes)
+
+fun compare_swap_and_write(start, swap :: SwapOutputs):
+  def baseline = fresh_run(start)
+  def set_both = [WriteOutput(swap.first,5000),WriteOutput(swap.second,5000)]
+  SwapComparison(swap, baseline.execute([swap,swap]), baseline.execute(set_both ++ set_both))
+
+module test:
+  def original = fresh_run()
+  for (ch in channels):
+    def one = original.execute([WriteOutput(ch,5000)])
+    check one.settings() ~is zero_settings.set(ch-1,5000)
+    check one.trace ~is [WriteOutput(ch,5000)]
+  check WriteOutput(0,5000) ~throws "annotation"
+  check WriteOutput(17,5000) ~throws "annotation"
+  def all_high = channels.map(fun (_): 5000)
+  for (start in [zero_settings,zero_settings.set(15,5000),all_high]):
+    def pair = compare_outputs(start)
+    check pair.broadcast.after(0) ~is start
+    check pair.writes.after(0) ~is start
+    check pair.broadcast.after(1) ~is all_high
+    for (n in channels):
+      def expected = for List (ch in channels): (if ch <= n | 5000 | start[ch-1])
+      check pair.writes.after(n) ~is expected
+    check pair.broadcast.trace ~is [Broadcast(5000)]
+    check pair.writes.trace ~is channels.map(fun (ch): WriteOutput(ch,5000))
+    check pair.same_final_settings() ~is #true
+    check pair.same_trace() ~is #false
+  check original.settings() ~is zero_settings
+
+  def distinct = channels.map(fun (ch): 125*ch)
+  check fresh_run(distinct).execute([]).settings() ~is distinct
+  for (first in channels):
+    for (second in channels):
+      when first < second
+      | def swap = SwapOutputs(first,second)
+        def comparison = compare_swap_and_write(distinct,swap)
+        def exchanged = for List (ch in channels):
+                          cond
+                          | ch == first: distinct[second-1]
+                          | ch == second: distinct[first-1]
+                          | ~else: distinct[ch-1]
+        check comparison.swaps.after(1) ~is exchanged
+        check comparison.swaps.settings() ~is distinct
+        check comparison.swaps.trace ~is [swap,swap]
+        check comparison.writes.after(2) ~is distinct.set(first-1,5000).set(second-1,5000)
+        check comparison.writes.settings() ~is comparison.writes.after(2)
+  def equal_swap = SwapOutputs(16,1)
+  def fixed = original.execute([equal_swap])
+  check fixed.settings() ~is zero_settings
+  check fixed.trace ~is [equal_swap]
+  def interleaved = fresh_run(distinct).execute([equal_swap, WriteOutput(16,5000), equal_swap])
+  check interleaved.settings() ~is distinct.set(0,5000)
+  def recorded = interleaved.recorded(1)
+  check recorded.terminals(3,4) ~is [16,1]
+  check recorded.before ~is distinct
+  check recorded.after ~is interleaved.after(1)
+  check interleaved.recorded(2).terminals(3,16) ~is [16,3]
+  check compare_swap_and_write(all_high,equal_swap).writes.settings() ~is all_high
+  check SwapOutputs(3,3) ~throws "two different outputs"
+  check SwapOutputs(0,16) ~throws "annotation"
+  check SwapOutputs(1,17) ~throws "annotation"

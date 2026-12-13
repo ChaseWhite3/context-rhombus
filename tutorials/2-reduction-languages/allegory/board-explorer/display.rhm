@@ -1,0 +1,608 @@
+#lang rhombus
+
+import:
+  draw
+  "navigation.rhm" open
+  "route-functor.rhm" open
+  "passage.rhm" open
+  "output-simulation.rhm" open
+  "terminal-motion.rhm" open
+
+export:
+  paint
+  paint_output_settings
+  paint_output_comparison
+  paint_swap_comparison
+  has_terminal_bank
+  paint_terminal_workspace
+  paint_connected_board
+
+def ink = draw.Color(25, 46, 44)
+def paper = draw.Color(244, 245, 239)
+def mint = draw.Color(18, 99, 78)
+def pale = draw.Color(222, 237, 227)
+def muted = draw.Color(83, 106, 98)
+def border = draw.Color(188, 203, 193)
+def white = draw.Color(255, 255, 255)
+def field = draw.Color(16, 37, 34)
+def module_fill = draw.Color(29, 57, 51)
+def grid = draw.Color(26, 50, 46)
+def rule = draw.Color(56, 85, 76)
+def ghost = draw.Color(168, 194, 181)
+def phosphor = draw.Color(154, 226, 191)
+def amber = draw.Color(239, 200, 136)
+
+fun box(dc, x,y,w,h, fill, line = #false):
+  dc.pen := if line | draw.Pen(~color: line, ~width: 1) | draw.Pen.none
+  dc.brush := draw.Brush(~color: fill)
+  dc.rectangle([[x,y],[w,h]])
+
+def fonts = MutableMap{}
+fun label(dc, text, x,y, size, color = ink, mono = #false):
+  def key = [size,mono]
+  unless fonts.has_key(key)
+  | fonts[key] := draw.Font(~kind: (if mono | #'modern | #'swiss), ~size: size, ~in_pixels: #true)
+  dc.font := fonts[key]
+  dc.text_color := color
+  dc.text(text, ~dx: x, ~dy: y)
+
+fun stroke(dc, points, color, width = 1):
+  dc.pen := draw.Pen(~color: color, ~width: width)
+  dc.lines(points)
+
+fun via(dc, x,y, color, radius = 4):
+  dc.pen := draw.Pen(~color: color, ~width: 2)
+  dc.brush := draw.Brush(~color: field)
+  dc.ellipse([[x-radius,y-radius],[2*radius,2*radius]])
+
+fun field_paper(dc):
+  box(dc,28,100,600,400,field)
+  for (x in (40 .. 628).step_by(20)): stroke(dc,[[x,100],[x,500]],grid)
+  for (y in (120 .. 500).step_by(20)): stroke(dc,[[28,y],[628,y]],grid)
+
+fun legend(dc, tag, title):
+  label(dc,tag,51,121,12,phosphor,#true)
+  label(dc,title,50,142,24,white)
+
+fun caption(dc, text):
+  stroke(dc,[[50,446],[605,446]],rule)
+  label(dc,text,51,459,14,ghost)
+
+fun paint_witness(dc, paths, index):
+  field_paper(dc)
+  legend(dc,"RELATION   /   EVIDENCE","Composition witness")
+  cond
+  | paths == []:
+      label(dc, "No matching rows", 51, 260, 25, white)
+      caption(dc, "No sequence of table rows connects these endpoints.")
+  | ~else:
+      def points = paths[index]
+      dc.font := draw.Font(~kind: #'modern, ~size: 20, ~in_pixels: #true)
+      dc.text_color := phosphor
+      def mutable line = to_string(points[0])
+      def mutable y = 263
+      for (point in points.drop(1)):
+        def next = " → " ++ to_string(point)
+        def (width, _, _, _) = dc.text_extent(line ++ next)
+        when width > 545
+        | dc.text(line, ~dx: 51, ~dy: y)
+          y := y + 32
+          line := ""
+        line := line ++ next
+      dc.text(line, ~dx: 51, ~dy: y)
+      caption(dc, "Witness " +& (index+1) +& " of " +& paths.length() ++ "   ·   Matching rows from source to target")
+
+fun paint_sources(dc, trace):
+  label(dc, "Sources of " +& trace.target, 28, 20, 32)
+  label(dc, "bus_to_output", 30, 65, 16, mint, #true)
+  box(dc, 28, 100, 904, 400, white, border)
+  def mutable y = 124
+  when trace.groups == []
+  | label(dc, "No modeled source reaches this terminal.", 48, y, 20, muted)
+  for (group in trace.groups):
+    label(dc, to_string(group.source), 48, y, 24)
+    y := y + 50
+    for (route in group.routes):
+      label(dc, "via " ++ route.branch, 68, y, 17, muted)
+      label(dc, String.join(route.points.map(to_string), " → "), 164, y, 18, mint, #true)
+      y := y + 38
+    y := y + 18
+  label(dc, "bus_to_output.sources(#'" +& trace.target +& ")", 28, 516, 15, ink, #true)
+
+fun pictured(scene): scene && !scene.witnesses && (for any (c in scene.choices): c.picture)
+
+fun paint_photo(dc :: draw.DC, photo, crop):
+  def [left,top,span] = crop
+  def q = photo.width/680
+  dc.save_and_restore:
+    dc.translate(28,100)
+    dc.scale(600/(span*q))
+    dc.bitmap(photo, ~source: [[left*q,top*q],[span*q,span*q*2/3]])
+
+fun markings(dc, view, crop, selected = #false):
+  for (c in view.scene.choices):
+    def pts = photo_polygon(c,crop)
+    when pts != []
+    | def active = c.id == (selected || view.hover)
+      dc.pen := draw.Pen(~color: (if active | phosphor | mint), ~width: (if active | 3 | 2))
+      dc.brush := draw.Brush(~color: draw.Color(51,205,141, if active | 0.23 | 0.08))
+      dc.polygon(pts)
+      def [[x,y,tw,_],tip,tag] = photo_callout(c,pts)
+      stroke(dc,[tip,tag],mint,2)
+      box(dc,x,y,tw,23,field)
+      label(dc,c.id,x+8,y+3,13,phosphor,#true)
+  box(dc,42,114,174,24,field)
+  label(dc, if view.scene.space == "board" | "02   COMPONENT LOCATOR" | "01   BOARD ASSEMBLY",
+        50,119,12,phosphor,#true)
+
+// Labels describe the physical interfaces represented by these model domains.
+// The set of wires and their endpoint types always comes from the live scene.
+def interfaces = {
+  "I2CBus": ["RP1","I²C controller 1","Controller to GPIO header"],
+  "SDA": ["GPIO 2","SDA  /  pin 3","Data line to the HAT"],
+  "SCL": ["GPIO 3","SCL  /  pin 5","Clock line to the HAT"],
+  "Sequent16uout": ["16uout HAT","Output board","HAT to output terminal"]
+}
+
+// Move a marker along the very segments used to draw this selected relation.
+fun wire_point(points, t):
+  def segments:
+    for List (a in points, b in points.drop(1)):
+      def length = math.sqrt((b[0]-a[0])**2 + (b[1]-a[1])**2)
+      [a,b,length]
+  def mutable distance = t * (for math.sum ([_,_,length] in segments): length)
+  (for any ([a,b,length] in segments):
+     cond
+     | length > 0 && distance <= length:
+         def fraction = distance/length
+         [mix(a[0],b[0],fraction),mix(a[1],b[1],fraction)]
+     | ~else:
+         distance := distance-length
+         #false) || points.last
+
+fun schematic(dc, view, transit = #false):
+  def scene = view.scene
+  def part = interfaces.get(scene.source, [scene.source || view.entry.title,"Source domain","Typed connections"])
+  field_paper(dc)
+  legend(dc, "FUNCTIONAL SCHEMATIC   /   CONNECTIVITY",part[2])
+  for (c in scene.choices, i in 0 ..):
+    def [x,y,w,h] = node_rect(scene,i)
+    def cy = y+h/2
+    def sy = 308 + (cy-308)*0.27
+    def active = c.id == view.hover
+    def type = c.ends && c.ends[1]
+    def color = if type == "SCL" || scene.source == "SCL" | amber | phosphor
+    def elbow = 272
+    def wire = [[217,sy],[elbow,sy],[elbow+16,sy+(if cy<sy | -16 | (if cy>sy | 16 | 0))],
+                [elbow+16,cy],[x,cy]]
+    stroke(dc,wire,color,if active | 3 | 2)
+    when active && transit
+    | def [wx,wy] = wire_point(wire,transit)
+      via(dc,wx,wy,white,4)
+    box(dc,x,y,w,h, if active | rule | module_fill, color)
+    via(dc,x,cy,color)
+    label(dc, if type == "SDA" | "SDA   /   data" | (if type == "SCL" | "SCL   /   clock" | c.id),
+          x+16,y+8,18,white)
+    label(dc,c.note,x+16,y+36,14,ghost)
+  box(dc,61,266,156,84,module_fill,ghost)
+  cond
+  | scene.source in {"SDA","SCL"}:
+      label(dc,part[0],76,276,20,white)
+      for (i in 0 .. 6):
+        def x = 83 + (i div 2)*19
+        def y = 315 + (i mod 2)*16
+        def selected = i+1 == (if scene.source == "SDA" | 3 | 5)
+        via(dc,x,y,if selected | white | rule,5)
+        when selected | box(dc,x-2,y-2,4,4,phosphor)
+      label(dc,"pins 1–6",141,314,13,ghost)
+      label(dc,part[1],63,360,15,phosphor)
+  | ~else:
+      if scene.source == "I2CBus"
+      | for (x in (85 .. 207).step_by(15)):
+          stroke(dc,[[x,257],[x,265]],rule,3)
+          stroke(dc,[[x,351],[x,359]],rule,3)
+      | via(dc,207,340,ghost,2)
+      via(dc,72,277,ghost,2)
+      label(dc,part[0],78,281,23,white)
+      label(dc,part[1],78,317,14,phosphor)
+  caption(dc, if scene.choices == [] | "No outgoing bindings in this scope." | "Choose a connection to follow it through the model.")
+
+fun stage(dc, view, photo):
+  def s = view.scene
+  cond
+  | view.problem:
+      box(dc,28,100,600,400,white,border)
+      label(dc,view.problem,46,248,15)
+  | !s:
+      box(dc,28,100,600,400,white,border)
+      label(dc,"Reading the Rhombus context…",46,248,18,muted)
+  | s.witnesses: paint_witness(dc,s.witnesses,view.witness_index)
+  | pictured(s):
+      paint_photo(dc,photo,photo_crop(s))
+      markings(dc,view,photo_crop(s))
+  | ~else: schematic(dc,view)
+
+fun layer(dc :: draw.DC, opacity, paint):
+  cond
+  | opacity >= 1: paint()
+  | opacity > 0: dc.using_alpha (opacity): paint()
+  | ~else: #void
+
+fun reveal_stage(dc :: draw.DC, child, photo, t):
+  def alpha = reveal(t)
+  layer(dc,alpha,fun ():
+                   if child.scene && !child.scene.witnesses && !pictured(child.scene)
+                   | dc.save_and_restore:
+                       // The incoming source block first occupies the focus
+                       // of the close-up. Pull back to uncover its terminals.
+                       box(dc,28,100,600,400,field)
+                       dc.translate(mix(328,139,alpha),mix(300,308,alpha))
+                       dc.scale(mix(2.4,1,alpha))
+                       dc.translate(-139,-308)
+                       stage(dc,child,photo)
+                   | stage(dc,child,photo))
+
+fun crossing_stage(dc :: draw.DC, cross, photo):
+  def parent = cross.parent
+  def child = cross.child
+  def c = cross.choice
+  def t = cross.position
+  def alpha = reveal(t)
+  cond
+  | c.picture:
+      def crop = camera_crop(parent.scene,c,t)
+      paint_photo(dc,photo,crop)
+      layer(dc,1-ease(t/0.55),fun (): markings(dc,parent,crop,c.id))
+      if pictured(child.scene)
+      | layer(dc,alpha,fun (): markings(dc,child,crop))
+      | reveal_stage(dc,child,photo,t)
+  | ~else:
+      def idx = parent.scene.choices.index(c)
+      def [x,y,w,h] = node_rect(parent.scene,idx)
+      def u = ease(t/0.84)
+      def z = mix(1,1.9,u)
+      // Move the chosen socket to the middle as its successor appears.
+      dc.save_and_restore:
+        if parent.scene.witnesses || pictured(parent.scene)
+        | stage(dc,parent,photo)
+        | block:
+            dc.translate(328,300)
+            dc.scale(z)
+            dc.translate(-mix(328,x+w/2,u),-mix(300,y+h/2,u))
+            schematic(dc,parent with (hover = c.id),ease(t/0.54))
+      reveal_stage(dc,child,photo,t)
+
+fun schematic_route(dc, review):
+  def points = review.points()
+  def route = review.board()
+  field_paper(dc)
+  def ports = {#'bus_1: "RP1 bus", #'hat_0: "HAT", #'channel_1: "Channel 1"}
+  def start = ports[points[0]]
+  def title = if route.wires == [] | start ++ " identity" | start ++ " → " ++ ports[points.last]
+  legend(dc,"SCHEMATIC PATH",title)
+  fun x(i): if points.length() == 1 | 328 | 96 + i*462/(points.length()-1)
+  def color = if #'gpio_3 in points | amber | phosphor
+  stroke(dc,[[x(0),282],[x(points.length()-1),282]],color,3)
+  for (point in points, i in 0 ..):
+    via(dc,x(i),282,color,6)
+    def name = to_string(point)
+    label(dc,name,x(i)-name.length()*4,249,14,white,#true)
+  def mutable at = 0
+  for (wire in route.wires):
+    def end = at + circuit_zoom.images[wire].length()-1
+    def left = x(at)+3
+    def right = x(end)-3
+    stroke(dc,[[left,306],[left,316],[right,316],[right,306]],ghost)
+    label(dc,wire.name,(left+right)/2-wire.name.length()*4,325,17,phosphor)
+    at := end
+  when route.wires == []
+  | label(dc,"Zero steps",294,316,16,ghost)
+  caption(dc,"Recovered board route   ·   " ++ route_label(route))
+
+fun board_route_photo(dc,review,crop):
+  def [left,top,span] = crop
+  def outline = for List ([x,y] in picture_region("pi5.rp1")): [28+(x-left)*600/span,100+(y-top)*600/span]
+  stroke(dc,[& outline,outline[0]],phosphor,2)
+  def route = review.board()
+  box(dc,28,398,600,102,field)
+  label(dc,"BOARD ROUTE",49,411,12,phosphor,#true)
+  label(dc,route_label(route),48,432,24,white)
+  label(dc,to_string(route.start) ++ "  →  " ++ to_string(route.target()),50,472,14,ghost,#true)
+
+fun paint_review(dc :: draw.DC, view, cross, photo):
+  def review = view.review
+  label(dc,"Board routes and schematic paths",28,20,30)
+  cond
+  | review is_a String:
+      label(dc,"Route check failed",30,74,17,mint)
+      label(dc,review,30,138,18,ink)
+  | ~else:
+      def audit = review.audit
+      def t = if cross | cross.position | (if review.schematic | 1 | 0)
+      def surface = if t >= 0.72 | "Schematic" | "Board"
+      label(dc,surface ++ "   /   RP1 to output channel 1",30,70,15,muted)
+      dc.save_and_restore:
+        def clip = draw.Region(dc)
+        clip.rectangle([[28,100],[600,400]])
+        dc.clipping_region := clip
+        when t < 1
+        | def crop = component_crop(board_crop,"pi5.rp1",t)
+          paint_photo(dc,photo,crop)
+          layer(dc,1-ease(t/0.55),fun (): board_route_photo(dc,review,crop))
+        layer(dc,reveal(t),fun (): schematic_route(dc,review))
+      label(dc,"Faithful on board routes",652,105,22)
+      label(dc,"trace(zoom(r)) = r",653,139,15,mint,#true)
+      stroke(dc,[[652,165],[932,165]],border)
+      def counts = [[audit.routes.length(),"board routes recovered"],
+                    [audit.schematics.length(),"port-to-port paths decoded"],
+                    [audit.identities,"identities preserved"],
+                    [audit.compositions,"composable pairs checked"]]
+      for ([count,title] in counts, i in 0 ..):
+        label(dc,to_string(count),653,180+i*39,21,mint,#true)
+        label(dc,title,693,184+i*39,16)
+      stroke(dc,[[652,343],[932,343]],border)
+      label(dc,"Ports in this model",653,366,17)
+      label(dc,String.join(circuit_zoom.ports.map(to_string),", "),653,398,14,mint,#true)
+      label(dc,"GPIO pins are internal contacts.",653,425,15,muted)
+      def prompt:
+        if review.schematic
+        | "Select a schematic path above, then trace it back to the board."
+        | "Select a board route above, then zoom into its schematic."
+      label(dc,prompt,28,518,16,ink)
+
+// The regular chip zoom also decodes the live Rhombus witness as each binding
+// is followed. A GPIO prefix is inside a board arrow until it reaches the HAT.
+fun route_hint(view):
+  def points = view.current_path()
+  cond
+  | !points: #false
+  | ~else:
+      def routes = circuit_zoom.recover(points)
+      cond
+      | routes.length() == 1:
+          ["RECOVERED BOARD ROUTE",route_label(routes[0]),"At " +& points.last]
+      | ~else:
+          def partial:
+            for List ((wire,image) in circuit_zoom.images):
+              keep_when points.length() < image.length() && points == image.take(points.length())
+              wire
+          if partial.length() == 1
+          | ["BOARD WIRE",partial[0].name ++ "  ·  in progress","At " +& points.last ++ " on the way to " +& partial[0].target]
+          | ["BOARD ROUTE","Outside the checked circuit","No matching board route."]
+
+fun has_terminal_bank(view):
+  !view.review && !view.trace && view.scene && view.scene.choices.length() <= 2
+    && (view.scene.space in {"bench","board"} || view.scene.source in {"Sequent16uout","OutputTerminal"})
+
+fun channel_color(ch,selected,partner):
+  cond
+  | ch == selected: amber
+  | ch == partner: phosphor
+  | ~else: rule
+
+fun paint_board_bank(dc,settings,selected,partner):
+  box(dc,650,306,288,75,module_fill,rule)
+  via(dc,659,318,ghost,2)
+  via(dc,929,318,ghost,2)
+  label(dc,"16uout HAT  ·  Select a terminal",670,309,15,white)
+  for (ch in channels):
+    def [x,y,w,h] = board_bank.cell(ch)
+    def color = channel_color(ch,selected,partner)
+    box(dc,x,y,w,h,if settings[ch-1] == 0 | field | module_fill,color)
+    label(dc,to_string(ch),x+(if ch < 10 | 12 | 8),y+2,15,if ch in {selected,partner} | color | white,#true)
+
+fun paint(dc :: draw.DC, view, photo, cross = #false, outputs = #false):
+  def k = fit_scale(dc.width,dc.height)
+  dc.save_and_restore:
+    box(dc,0,0,dc.width,dc.height,paper)
+    dc.translate((dc.width-960*k)/2,(dc.height-560*k)/2)
+    dc.scale(k)
+    dc.smoothing := #'smoothed
+    cond
+    | view.review: paint_review(dc,view,cross,photo)
+    | view.trace: paint_sources(dc,view.trace)
+    | ~else:
+        // Keep the labels with the surface they describe during the dive.
+        def v = if cross | (if cross.position < 0.72 | cross.parent | cross.child) | view
+        def s = v.scene
+        label(dc,"REFLEX    /    HARDWARE EXPLORER",29,12,12,mint,#true)
+        label(dc,v.entry.title,27,33,30)
+        def waiting = cross && cross.inward && cross.position >= reveal_at && !cross.child.scene && !cross.child.problem
+        def subtitle = if waiting | "Opening " ++ cross.choice.id ++ "…" | (if s | s.space ++ " space" | "Resolving bindings…")
+        label(dc,subtitle,30,74,14,muted,#true)
+        dc.save_and_restore:
+          def clip = draw.Region(dc)
+          clip.rectangle([[28,100],[600,400]])
+          dc.clipping_region := clip
+          if cross | crossing_stage(dc,cross,photo) | stage(dc,v,photo)
+        label(dc,"VISIBLE BINDINGS",654,107,14,mint,#true)
+        stroke(dc,[[654,135],[932,135]],border)
+        when s
+        | when s.choices == []
+          | label(dc,"End of the modeled path",654,160,18)
+          for (c in s.choices, i in 0 ..):
+            def y = card_y(i)
+            def active = c.id == v.hover
+            box(dc,654,y,278,70, if active | pale | white, if active | mint | border)
+            box(dc,654,y,3,70, if active | mint | border)
+            label(dc,c.id,669,y+9,18,mint,#true)
+            label(dc,c.note,669,y+39,14,muted)
+          when s.choices.length() <= 2
+          | when outputs && !cross && has_terminal_bank(v)
+            | paint_board_bank(dc,& outputs)
+            def decoded = route_hint(v)
+            label(dc,if decoded | decoded[0] | "READING THE VIEW",654,385,12,muted,#true)
+            stroke(dc,[[654,408],[932,408]],border)
+            def hint:
+              cond
+              | decoded: decoded.drop(1)
+              | s.witnesses: ["Each intermediate value joins","two rows in the selected route."]
+              | s.space == "bench": ["Open the board to locate the","RP1 chip and GPIO header."]
+              | s.space == "board": ["The chip and header both lead","to the modeled I²C bus."]
+              | ~else: ["Each wire is a typed relation.","Follow a socket to compose it."]
+            label(dc,hint[0],654,422,16)
+            label(dc,hint[1],654,445,16)
+        def e = v.entry
+        def expression:
+          if s && (s.witnesses || s.choices == [])
+          | e.finished || e.before ++ e.after
+          | e.before ++ "·" ++ e.after
+        label(dc,"ROUTE",28,518,12,mint,#true)
+        label(dc,expression,86,514,15,ink,#true)
+
+// Both output views share the board palette. Voltages are printed in every
+// cell so matching settings can also be read without relying on color.
+fun output_canvas(dc :: draw.DC, height, draw_content):
+  def scale = math.min(dc.width/920,dc.height/height)
+  when scale > 0
+  | dc.save_and_restore:
+      box(dc,0,0,dc.width,dc.height,field)
+      dc.translate((dc.width-920*scale)/2,(dc.height-height*scale)/2)
+      dc.scale(scale)
+      dc.smoothing := #'smoothed
+      draw_content()
+
+fun paint_terminal_map_content(dc,settings,selected,partner):
+  label(dc,"16uout HAT  /  terminal map",22,10,24,white)
+  label(dc,"Select a terminal to open its schematic",584,18,15,ghost)
+  for (channel in channels, mv in settings):
+    def [x,y,w,h] = output_bank.cell(channel)
+    def edge = channel_color(channel,selected,partner)
+    box(dc,x,y,w,h,if mv == 0 | field | module_fill,edge)
+    label(dc,"OUT " +& channel,x+9,y+6,12,ghost,#true)
+    label(dc,volts(mv),x+9,y+25,23,if mv == 0 | white | phosphor)
+    via(dc,x+w-13,y+16,edge,4)
+  label(dc,"Output settings in volts",22,212,15,ghost)
+
+fun paint_output_settings(dc,settings,selected,partner = #false):
+  output_canvas(dc,240,fun (): paint_terminal_map_content(dc,settings,selected,partner))
+
+// The sockets and their labels stay fixed. Only the recorded voltage
+// badges move, on separate arcs so equal readings remain distinguishable.
+fun terminal_schematic(dc,settings,first,second,playback):
+  def step = playback && playback.step
+  def moving = step && !step.problem && step.command is_a SwapOutputs
+  def progress = if playback | playback.position | 1
+  label(dc,"16uout HAT  /  output schematic",22,10,24,white)
+  def tag = if playback && playback.historical | "REPLAY  /  STEP " +& step.number | "LIVE OUTPUTS"
+  label(dc,tag,685,18,16,phosphor,#true)
+  def sockets = if first == second | [[first,460]] | [[first,251],[second,669]]
+  for ([ch,x] in sockets):
+    def color = if ch == first | amber | phosphor
+    stroke(dc,[[x-87,88],[x-55,88],[x-44,99],[x+84,99]],color,2)
+    via(dc,x+84,99,color,6)
+    box(dc,x-126,75,43,26,module_fill,rule)
+    label(dc,"DAC",x-118,80,13,ghost,#true)
+    label(dc,"OUT " +& ch,x-36,62,21,white,#true)
+  fun badge_position(x,ch,u):
+    def direction = if ch == first | 1 | -1
+    [x+direction*418*u,145-direction*30*4*u*(1-u)]
+  when moving
+  | for ([ch,x] in sockets):
+      def arc = for List (i in 0 ..= 24): badge_position(x,ch,i/24)
+      stroke(dc,arc,rule)
+  for ([ch,x] in sockets):
+    def [cx,cy] = if moving | badge_position(x,ch,ease(progress)) | [x,145]
+    def readings = if !step | settings | (if moving || progress < 0.5 | step.before | step.after)
+    def color = if ch == first | amber | phosphor
+    box(dc,cx-47,cy-17,94,34,module_fill,color)
+    label(dc,volts(readings[ch-1]),cx-34,cy-14,22,white)
+  def footer:
+    cond
+    | step && step.command is_a SwapOutputs:
+        step.command.pair_text(step.before) ++ "  →  " ++ step.command.pair_text(step.after)
+    | step: step.command.description()
+    | ~else: "Choose a swap partner or select a command in the trace."
+  label(dc,footer,22,204,17,ghost)
+
+fun paint_terminal_workspace(dc :: draw.DC,settings,selected,partner,zoom,playback):
+  def [first,second] = if playback | playback.step.terminals(selected,partner) | [selected,partner]
+  def start = if playback | playback.step.before | settings
+  if zoom == 0
+  | paint_output_settings(dc,start,first,second)
+  | output_canvas(dc,240,fun ():
+                           when zoom < 1
+                           | def [x,y,w,h] = output_bank.cell(first)
+                             def u = ease(zoom)
+                             dc.save_and_restore:
+                               dc.translate(mix(460,251,u),mix(120,99,u))
+                               dc.scale(1+1.8*u)
+                               dc.translate(-mix(460,x+w/2,u),-mix(120,y+h/2,u))
+                               paint_terminal_map_content(dc,start,first,second)
+                           layer(dc,ease((zoom-0.35)/0.65),fun ():
+                                                             box(dc,0,0,920,240,field)
+                                                             terminal_schematic(dc,settings,first,second,playback)))
+
+fun paint_connected_board(dc :: draw.DC,view,photo,cross,outputs,zoom):
+  def [settings,selected,partner] = outputs
+  def k = fit_scale(dc.width,dc.height)
+  def [x,y,w,h] = board_bank.cell(selected)
+  def u = ease(zoom)
+  // Land at the same size and origin as the output panel's canvas below
+  // its toolbar so its fixed terminals stay put when the controls appear.
+  def width = dc.width-2*panel_margin[0]
+  def top = panel_margin[1]+panel_spacing
+  def scale = math.min(width/920,terminal_canvas_height/240)
+  def dx = panel_margin[0]+(width-920*scale)/2
+  def dy = top+(terminal_canvas_height-240*scale)/2
+  def target_x = dx+(if selected == partner | 460 | 251)*scale
+  box(dc,0,0,dc.width,dc.height,paper)
+  when zoom < 1
+  | def cx = (dc.width-960*k)/2+(x+w/2)*k
+    def cy = (dc.height-560*k)/2+(y+h/2)*k
+    dc.save_and_restore:
+      dc.translate(mix(cx,target_x,u),mix(cy,dy+99*scale,u))
+      dc.scale(1+2.5*u)
+      dc.translate(-cx,-cy)
+      paint(dc,view,photo,cross,outputs)
+  layer(dc,ease((zoom-0.3)/0.7),fun ():
+                                   box(dc,panel_margin[0],top,width,terminal_canvas_height,field)
+                                   dc.save_and_restore:
+                                     dc.translate(dx,dy)
+                                     dc.scale(scale)
+                                     dc.smoothing := #'smoothed
+                                     terminal_schematic(dc,settings,selected,partner,#false))
+
+fun paint_output_comparison(dc, pair, step):
+  fun draw_values():
+    label(dc,"Output settings at step " +& step,20,10,23,white)
+    label(dc,to_string(pair.matching_outputs(step)) ++ " of 16 outputs match",
+          645,16,16,phosphor)
+    label(dc,"Output",20,55,14,ghost)
+    for (channel in channels):
+      label(dc,to_string(channel),162+46*(channel-1),54,14,ghost,#true)
+    for (name in ["Broadcast","Individual writes"], run in [pair.broadcast,pair.writes], row in 0 ..):
+      def y = 79+45*row
+      label(dc,name,20,y+7,16,white)
+      for (channel in channels, mv in run.after(step)):
+        def x = 154+46*(channel-1)
+        box(dc,x,y,43,35,if mv == 0 | field | module_fill,rule)
+        label(dc,volts(mv),x+6,y+8,15,if mv == 0 | ghost | phosphor)
+  output_canvas(dc,180,draw_values)
+
+fun paint_swap_comparison(dc, comparison):
+  def swap = comparison.swap
+  fun draw_rounds():
+    label(dc,"Swap the pair",160,18,24,white)
+    label(dc,"Set both to 5 V",535,18,24,white)
+    for (left in [160,535]):
+      for (channel in [swap.first,swap.second], offset in [0,154]):
+        label(dc,"OUT " +& channel,left+offset,61,15,ghost,#true)
+    for (round in 0 ..= 2, name in ["Start","Apply once","Apply twice"]):
+      def y = 88+round*76
+      label(dc,name,22,y+12,17,white)
+      when round < 2
+      | stroke(dc,[[223,y+40],[377,y+76]],if round == 0 | phosphor | amber,2)
+        stroke(dc,[[377,y+40],[223,y+76]],if round == 0 | amber | phosphor,2)
+      for (settings in [comparison.swaps.after(round),comparison.writes.after(2*round)],
+           left in [160,535]):
+        for (channel in [swap.first,swap.second], offset in [0,154]):
+          def mv = settings[channel-1]
+          box(dc,left+offset,y,126,40,if mv == 0 | field | module_fill,rule)
+          label(dc,volts(mv),left+offset+12,y+6,21,if mv == 0 | white | phosphor)
+    def start = comparison.swaps.after(0)
+    def swap_result = if comparison.swaps.settings() == start | "Starting state restored" | "Starting state changed"
+    def write_result = if comparison.writes.settings() == start | "Already at 5 V at the start" | "Starting state changed"
+    label(dc,swap_result,160,302,18,phosphor)
+    label(dc,write_result,535,302,18,amber)
+  output_canvas(dc,350,draw_rounds)

@@ -1,0 +1,101 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "../allegory-space.rhm" open
+  "../finite-arrow.rhm".arrow_relation
+  "../../../../rhombus-redex/relations.rhm" open
+  "../../../../rhombus-redex/operand-completion.rhm" open
+
+// Each parser reports its own visible operands. The optional picture key
+// identifies artwork for this binding even when a client renames its import.
+meta:
+  fun report_part(id, label, space, prefix, parts):
+    fun key(name):
+      for any ([part, picture] in parts): syntax_meta.equal_binding(name, part, space) && picture
+    report_operand(id, label, "Choose a component.", ~space: space,
+                   ~accepts: fun (name): prefix(syntax_meta.value(name, space, #false)),
+                   ~call: fun (name): key(name) && #true, ~picture_key: key)
+    syntax_meta.error("unknown component", id)
+
+space.enforest bench:
+  space_path context/tutorial/hardware_bench
+  macro_definer macro
+  meta_namespace bench_meta:
+    reflection space
+    prefix_predicate prefix
+    identifier_parser fun (id):
+      report_part(id, "bench", bench_meta.space, bench_meta.prefix, [['pi_5', "pi5.board"]])
+    parse_syntax_class Parsed
+    parsed_packer pack
+    parsed_unpacker unpack
+
+space.enforest board:
+  space_path context/tutorial/pi_board
+  macro_definer macro
+  meta_namespace board_meta:
+    reflection space
+    prefix_predicate prefix
+    identifier_parser fun (id):
+      report_part(id, "board", board_meta.space, board_meta.prefix, [['i2c_1', "pi5.i2c1"], ['rp1', "pi5.rp1"]])
+    parse_syntax_class Parsed
+    parsed_packer pack
+    parsed_unpacker unpack
+
+expr.macro 'hardware($(body :: bench_meta.Parsed))': bench_meta.unpack(body)
+bench.macro 'pi_5($(body :: board_meta.Parsed))':
+  bench_meta.pack(board_meta.unpack(body))
+
+// The contents of i2c_1(...) use the existing relation parser. No driver is
+// loaded. Each relation models connectivity on the example Pi/HAT assembly.
+board.macro 'i2c_1($(body :: Group))':
+  board_meta.pack('(allegory(I2CBus -> OutputTerminal, $body))')
+
+// The chip and the header are two physical entrances to the same modeled bus.
+board.macro 'rp1($(body :: Group))':
+  board_meta.pack('(allegory(I2CBus -> OutputTerminal, $body))')
+
+def bus = named_domain("I2CBus", [#'bus_1])
+def data_line = named_domain("SDA", [#'gpio_2])
+def clock_line = named_domain("SCL", [#'gpio_3])
+def output_hat = #'hat_0
+def hat = named_domain("Sequent16uout", [output_hat])
+def terminal = named_domain("OutputTerminal", [#'channel_1])
+relation_table sda(bus, data_line): [[#'bus_1, #'gpio_2]]
+relation_table scl(bus, clock_line): [[#'bus_1, #'gpio_3]]
+relation_table hat_sda(data_line, hat): [[#'gpio_2, output_hat]]
+relation_table hat_scl(clock_line, hat): [[#'gpio_3, output_hat]]
+relation_table output_1(hat, terminal): [[output_hat, #'channel_1]]
+
+// This label identifies the modeled wire even inside a factored composition.
+// Keep the original evidence so its intermediate GPIO is still available.
+class WireEvidence(label, reason :: Evidence):
+  extends Evidence
+  override method lines(): ["via " ++ label, & reason.lines()]
+
+fun wire_route(label, arrow):
+  def r = arrow_relation(arrow)
+  Relation(r.name, r.source, r.target,
+           fun (x,y): for List (reason in r.derive(x,y)): WireEvidence(label, reason),
+           r.image, r.preimage)
+
+def sda_to_hat = wire_route("SDA", allegory(sda then hat_sda))
+def scl_to_hat = wire_route("SCL", allegory(scl then hat_scl))
+def bus_to_output = sda_to_hat.join(scl_to_hat).compose(arrow_relation(output_1))
+
+export:
+  output_hat
+  WireEvidence
+  sda_to_hat
+  scl_to_hat
+  bus_to_output
+  hardware
+  pi_5 only_space bench
+  i2c_1 only_space board
+  rp1 only_space board
+  sda
+  scl
+  hat_sda
+  hat_scl
+  output_1
+  then

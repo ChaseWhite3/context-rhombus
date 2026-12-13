@@ -1,0 +1,201 @@
+#lang rhombus/static/and_meta
+
+// The notation that `language`, `reduction`, `metafunction`, `judgment`
+// and `term` (in "redex.rhm") read: what each piece means.
+//
+// Redex recognizes these by name and does not leave them in the program,
+// so on their own an editor could not say what they are. Each is bound
+// here to a placeholder carrying its documentation. The forms of
+// "redex.rhm" record every use as a use of that binding, so "go to
+// definition" on a `-->` or a `hole` in a model lands on its entry below,
+// and hovering over it shows the entry's text. Nonterminals, the operators
+// and keywords of a grammar, and `E[t]` plugging are described on hover
+// from the language itself.
+//
+// Nothing here is meant to be imported: a placeholder used as an
+// expression is an error saying where it belongs.
+
+import:
+  "private/notation.rkt" as impl:
+    expose: #{define-notation}
+
+export:
+  meta:
+    notation_ref
+    notation_doc
+    keyword_doc
+
+meta:
+  // The name `name` as bound here, placed where `at` is: recorded as a
+  // use, it is what the editor follows from `at`.
+  fun notation_ref(name :: String, at :: Syntax) :: Syntax:
+    Syntax.relocate(Syntax.make_id(name, 'here'), at)
+
+  // What the notation `name` means, or #false if it is not notation here
+  fun notation_doc(name :: String) :: maybe(String):
+    impl.#{notation-doc-of}(Syntax.make_id(name, 'here'))
+
+  // Keywords and `...` cannot be bound, so their documentation is a table
+  fun keyword_doc(name :: String) :: maybe(String):
+    keyword_docs.get(name, #false)
+
+  def keyword_docs :: Map:
+    {
+      // reduction
+      "~domain": "`~domain: pattern` (in a `reduction`): the terms the relation is on. A rule's left and right sides must both match it.",
+      "~extends": "`~extends: other` (in a `language`, a parent language; in a `reduction`, a relation): start from `other` and add to it.",
+      // rule side conditions
+      "~when": "`~when: expr` (in a rule): the rule applies only where the Rhombus expression is true. Pattern variables of the rule are available inside `term(...)`.",
+      "~where": "`~where pattern: term` (in a rule): the rule applies only where `term` matches `pattern`, whose variables are then bound for the rest of the rule.",
+      "~fresh": "`~fresh: x ...` (in a rule): `x` names a variable not used anywhere in the term.",
+      // language
+      "~operators": "`~operators:` (in a `language`): the precedence of its infix operators, tightest first, one line each: `~left: op ...`, `~right: op ...`, or `op ...` (left).",
+      "~left": "`~left: op ...`: these operators group to the left, `a op b op c` = `(a op b) op c`.",
+      "~right": "`~right: op ...`: these operators group to the right, `a op b op c` = `a op (b op c)`.",
+      "~binding_forms": "`~binding_forms:` (in a `language`): which parts of which terms bind names, each written as a production with `~refers_to x` after the part `x` is bound in. Redex then treats terms up to renaming of bound names.",
+      "~refers_to": "`part ~refers_to x` (in `~binding_forms`): the names bound by `x` are in scope in `part`.",
+      "~strict": "`~strict` (in a `language`): a language for proofs. A name in a rule must be a metavariable, a literal of the grammar, or something bound, and a metafunction's clauses are unordered.",
+      "~exportable": "`~exportable` (in a `language`): `~strict`, and every definition on the language is checked against what the export to Rocq can carry.",
+      "~free_names": "`~free_names: fv: t -> xs` (in a `language`): derive `fv(t)`, the free names of a term, from the `~binding_forms`.",
+      "~substitution": "`~substitution: subst: x t t -> t` (in a `language`): derive capture-avoiding substitution `[x ↦ s] t` from the `~binding_forms`. Needs `~free_names`.",
+      // judgment and metafunction
+      "~mode": "`~mode: I ... O ...` (in a `judgment`): which positions are inputs (`I`), given when the judgment is used, and which are outputs (`O`), computed by it.",
+      "~contract": "`~contract: pattern ... -> pattern` (in a `metafunction`; in a `judgment`, `pattern ...`): what each position is. Needed for the export to Rocq.",
+      "~notation": "`~notation: Γ ⊢ t : T` (in a `judgment`): how the judgment is written. Its operators and colons are literals and everything else is a position, in order.",
+      // patterns
+      "...": "`p ...` (in a pattern): zero or more terms each matching `p`. In a template, as many terms as the pattern matched.",
+      "_": "`_` (in a pattern): matches any term, and binds nothing.",
+    }
+
+// `notation name: "doc" ...`: binds `name` to a placeholder documented by
+// the strings, joined by spaces; an empty string starts a new paragraph.
+defn.macro 'notation $(name :: Name):
+              $(doc :: String)
+              ...':
+  let id:
+    match name
+    | '$(o :: Operator)': Syntax.relocate(Syntax.make_id(to_string(Syntax.unwrap_op(o)), o), o)
+    | ~else: name
+  let text:
+    for values(s :~ String = "") (d in [Syntax.unwrap(doc), ...]):
+      cond
+      | d == "": s ++ "\n\n"
+      | s == "" || s.ends_with("\n"): s ++ d
+      | ~else: s ++ " " ++ d
+  defn_meta.pack_s_exp(['#{define-notation}', id, Syntax.make(text)])
+
+// ---------------------------------------------------------------------------
+// Rules
+
+notation -->:
+  "`lhs --> rhs`: one step of a reduction relation."
+  "A term matching the pattern `lhs` steps to `rhs`, a template whose"
+  "metavariables stand for what they matched in `lhs`."
+  ""
+  "In `E[l] --> E[r]`, with `E` a context, the step is from any term with"
+  "`l` somewhere inside it (where `E` allows) to the same term with `r` there."
+
+notation rule:
+  "`rule name: ...`: a named rule, of a `reduction` (one `lhs --> rhs`, then"
+  "side conditions such as `~when:` and `~where`) or of a `judgment` (premises,"
+  "a line of dashes, and the conclusion). The name may be an identifier or a"
+  "string, and is how a derivation says which rule it used."
+
+// ---------------------------------------------------------------------------
+// Contexts
+
+notation hole:
+  "`hole`: the hole of a context. A nonterminal with `hole` among its"
+  "productions is a context: a term with one hole in it, somewhere its other"
+  "productions allow. `E[t]` is the context `E` with `t` in place of its hole."
+  ""
+  "It may also be written `⬚`."
+
+notation ⬚:
+  "`⬚`: the hole of a context, the same as `hole`. A nonterminal with `⬚`"
+  "among its productions is a context: a term with one hole in it, somewhere"
+  "its other productions allow. `E[t]` is the context `E` with `t` in place"
+  "of its hole."
+
+notation in_hole:
+  "`in_hole(E, t)`: the context `E` with `t` in place of its hole. Usually"
+  "written `E[t]`. Redex's `in-hole`."
+
+notation hide_hole:
+  "`hide_hole(p)`: matches what `p` does, but a hole inside it does not count"
+  "as the hole of the enclosing context. Redex's `hide-hole`."
+
+// ---------------------------------------------------------------------------
+// Built-in patterns
+
+notation any:
+  "`any`: matches any term."
+
+notation number:
+  "`number`: matches any Racket number."
+
+notation natural:
+  "`natural`: matches an exact nonnegative integer: 0, 1, 2, ..."
+
+notation integer:
+  "`integer`: matches an exact integer."
+
+notation real:
+  "`real`: matches a real number."
+
+notation string:
+  "`string`: matches a string."
+
+notation boolean:
+  "`boolean`: matches `#true` or `#false`."
+
+notation variable:
+  "`variable`: matches any symbol, including the literals of the grammar."
+
+notation variable_not_otherwise_mentioned:
+  "`variable_not_otherwise_mentioned`: matches any symbol that is not a literal"
+  "of the grammar. So in `x: variable_not_otherwise_mentioned`, a name such as"
+  "`fun` or `if` used by a production is not a variable `x`."
+  "Redex's `variable-not-otherwise-mentioned`."
+
+notation variable_except:
+  "`variable_except(s, ...)`: matches any symbol other than the ones listed."
+  "Redex's `variable-except`."
+
+notation variable_prefix:
+  "`variable_prefix(s)`: matches any symbol that begins with `s`."
+  "Redex's `variable-prefix`."
+
+notation variable_not_in:
+  "`variable_not_in(t, s)`: in a template, a symbol beginning with `s` that"
+  "does not occur in the term `t`. Redex's `variable-not-in`."
+
+notation side_condition:
+  "`side_condition(p, expr)`: matches what `p` does, where the Rhombus"
+  "expression `expr` is also true. Redex's `side-condition`."
+
+notation name:
+  "`name(x, p)`: matches what `p` does, and binds the whole of it to `x`."
+
+notation cross:
+  "`cross(nt)`: the contexts with a hole wherever an `nt` may be, derived from"
+  "the grammar. Redex's `cross`."
+
+// ---------------------------------------------------------------------------
+// Templates
+
+notation substitute:
+  "`substitute(t, x, s)`: `t` with `s` for the free occurrences of `x`,"
+  "renaming bound names to avoid capture as the `~binding_forms` say."
+
+notation mf_apply:
+  "`mf_apply(f, t, ...)`: applies the metafunction `f`, where `f(t, ...)` would"
+  "be read otherwise. Redex's `mf-apply`."
+
+// ---------------------------------------------------------------------------
+// Metafunctions
+
+notation case:
+  "`case: lhs = rhs` (in a `metafunction`): a clause with side conditions"
+  "after it, `~when:` or `~where`, or premises. Without them a clause is just"
+  "`lhs = rhs`."

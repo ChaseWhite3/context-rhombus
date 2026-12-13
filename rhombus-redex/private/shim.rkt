@@ -362,19 +362,52 @@
     [(_ ctx (_ g))
      #`(rhombus-expression #,(reattach #'ctx #'g))]))
 
-;; (redex-uses id ...)
+;; (redex-uses (id ...) (binder ...) ((at span text) ...))
 ;;
 ;; Redex finds a judgment or metafunction named in a rule by its name, and
 ;; the name does not survive into the expanded program as a reference. So an
 ;; editor has nothing to follow from it: no arrow, and no "go to definition".
 ;; This records each such name as a use of what it is bound to, which is the
 ;; way a macro tells the editor about a reference it consumed.
+;;
+;; The literals of a grammar are bound to nothing, so a `language` names
+;; where each is first written as a `binder`, and the uses of it name the
+;; same symbol: the editor pairs names that are bound to nothing by name.
+;;
+;; The same for the notation a form reads (see "../notation.rhm"), and, for
+;; each `at`, the text to show while the pointer is over the `span`
+;; characters where `at` is written. The text goes to the editor the way
+;; Typed Racket sends its types: logged to `online-check-syntax`, which
+;; DrRacket and racket-langserver read as they expand the file. A tooltip
+;; left on the expanded program instead would lose to the editor's own "1
+;; bound occurrence" on a name that has an arrow, which is shown last.
+(begin-for-syntax
+  (define-logger online-check-syntax))
+
 (define-syntax (redex-uses stx)
   (syntax-case stx ()
-    [(_ id ...)
-     (syntax-property #'(void)
-                      'disappeared-use
-                      (map syntax-local-introduce (syntax->list #'(id ...))))]))
+    [(_ (id ...) (binder ...) ((at span text) ...))
+     (let ([tips (for/list ([at (in-list (syntax->list #'(at ...)))]
+                            [span (in-list (syntax->datum #'(span ...)))]
+                            [text (in-list (syntax->datum #'(text ...)))]
+                            #:when (syntax-position at))
+                   (define start (sub1 (syntax-position at)))
+                   (vector at start (+ start span) text))])
+       (unless (null? tips)
+         (log-message online-check-syntax-logger
+                      'info
+                      "rhombus-redex notation tooltips"
+                      (list (syntax-property #'(void) 'mouse-over-tooltips tips))))
+       ;; a name made by a macro, such as a reference to notation, is followed
+       ;; only if it is marked as standing for what the programmer wrote
+       (define (original id)
+         (syntax-local-introduce (syntax-property id 'original-for-check-syntax #t)))
+       (syntax-property
+        (syntax-property #'(void)
+                         'disappeared-use
+                         (map original (syntax->list #'(id ...))))
+        'disappeared-binding
+        (map original (syntax->list #'(binder ...)))))]))
 
 (define (redex-alpha-equivalent? lang a b) (and (alpha-equivalent? lang a b) #t))
 

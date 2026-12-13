@@ -12,6 +12,7 @@ const {registerReflexStatus} = require("./reflex-status.cjs");
 const {registerStepperWorkflow} = require("./stepper-workflow.cjs");
 const draftBridge = require("./stepper-mcp-provider.cjs");
 const {runDraftHelper} = require("./stepper-draft-helper.cjs");
+const {registerSpaceCompletion} = require("./space-completion.cjs");
 const {registerGrammarCursor} = require("./grammar-cursor.cjs");
 const {registerGrammarExplorer} = require("./grammar-host.cjs");
 const {registerRacketStepper, isRacketFile} = require("./rkt-stepper-host.cjs");
@@ -336,6 +337,7 @@ async function isDemoFolder(folder) {
 
 const explorers = new Map();
 function activate(context) {
+  registerSpaceCompletion(context, vscode);
   const grammar = registerGrammarExplorer(context);
   const sourceStepper = registerRacketStepper(context, vscode, undefined, grammar);
   const judgments = registerJudgmentExplorer(context);

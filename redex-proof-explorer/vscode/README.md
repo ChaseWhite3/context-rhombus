@@ -1,6 +1,14 @@
 # Reflex
 
-Open your model’s folder as a trusted workspace, then open a saved Redex `.rkt` file.
+Open your model’s folder as a trusted workspace.
+
+In the allegory tutorial, type `math(allegory(R followed_by ` and press **Ctrl+Space**. Reflex shows **Expected a relation operand.** Choose `host(…)` to put the cursor inside its parentheses. The menu now says **Expected a Rhombus expression producing a RelationTerm.** Bindings with that static hint rank first.
+
+`followed_by` is a local Rhombus macro. Its right operand uses the relation parser, so it inherits that parser’s completions. Authors of a new parser can import `rhombus-redex/operand-completion.rhm` and call `report_operand` on the operand identifier to supply their own hint, eligible bindings, and optional call snippets. Reflex expands an in-memory copy of the current buffer, which can run compile-time macros. The module’s run-time body is never invoked.
+
+For the DFAM model, try **Ctrl+Space** after `active_knob then ` inside `allegory(...)`. Suggestions show the source and target of each compatible relation. For a complete route, type `allegory(SequencerStep -> PitchCV, )` below the DFAM definitions and request completion before the closing parenthesis. Choosing a route inserts ordinary `then` code. Reflex uses visible Rhombus bindings, including inferred endpoints on named compositions. Operands with unknown endpoints remain available below typed suggestions.
+
+For the Redex explorer views, open a saved `.rkt` file.
 
 For a grammar defined with `define-language`, click **Open Grammar Tree** above the definition and place the cursor on a BNF alternative. In Chapter 4’s `4-9.rkt`, click `(C e)` on line 20 to see how the context `(hole x)` is formed. Click its inference bar to return to that alternative. To inspect your own term, choose a language and nonterminal, enter a term and click **Build tree**.
 

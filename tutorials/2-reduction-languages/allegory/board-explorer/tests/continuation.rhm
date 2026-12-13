@@ -1,0 +1,11 @@
+#lang rhombus
+
+import:
+  "../hardware.rhm" open
+  "../../allegory-space.rhm":
+    expose:
+      named_domain
+      relation_table
+
+def outputs = named_domain("OutputTerminal", [#'channel_1])
+relation_table stay(outputs, outputs): [[#'channel_1, #'channel_1]]

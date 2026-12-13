@@ -11,9 +11,10 @@
 //   x □      the target of x
 //   x ⨾ y    the composition of x and y (the book writes xy): first x, then y
 //
-// The square is not a hole. It is an operation, written on the side of x
+// The square □ is not a hole. It is an operation, written on the side of x
 // where that end of the arrow is: for x from A to B, □ x is the identity
-// on A and x □ the identity on B, and both are morphisms.
+// on A and x □ the identity on B, and both are morphisms. The hole, below,
+// is the dotted square ⬚.
 //
 // The file has four parts.
 //
@@ -53,18 +54,19 @@ export:
 // ---------------------------------------------------------------------------
 // 1. Terms and axioms
 
-// E is where an axiom may be used: anywhere.
+// E is where an axiom may be used: anywhere. ⬚ is its hole, and E[t] is E
+// with t in place of it.
 language Cat:
   ~exportable
-  m: x
-     □ m
-     m □
-     m ⨾ m
-  E: hole
-     □ E
-     E □
-     E ⨾ m
-     m ⨾ E
+  m: x     //the whole term, a variable or rather morphism 
+     □ m   //inside the argument of a source. Input: x, an arrow A->B, output: □x, the identity on A. "The hole inside the argument of the source" means the hole is somewhere inside x of □x, the thing □ is applied to.  
+     m □   //inside the argument of a target. Input: x, an arrow A->B, output: x□, the identity on B.
+     m ⨾ m //inside either side fo a composite
+  E: ⬚     //the whole term, the hole  
+     □ E   //inside the argument of a source. 
+     E □   //inside the argument of a target  
+     E ⨾ m //inside either side fo a composite. Gets two lines because composition is binary, and the hole may be in either side
+     m ⨾ E //inside either side fo a composite
   x: variable_not_otherwise_mentioned
   ~operators:
     ~left: ⨾

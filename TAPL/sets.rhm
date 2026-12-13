@@ -49,6 +49,8 @@ export:
 
 import:
   rhombus as r
+  "private/uses.rkt" as editor:
+    expose: #{record-uses}
 
 // ---------------------------------------------------------------------------
 // Operations
@@ -127,6 +129,30 @@ expr.macro '$p ⇒ $q':
 meta:
   fun name(id): Syntax.unwrap(id)
 
+  // Notation a macro here reads and drops: `[binding, where]`, so that go
+  // to definition on the `{`, `}` or `|` of a set, or on the `∈` or `⊆`
+  // that introduces a name, lands on what defines it here. See
+  // "private/uses.rkt".
+  def mutable consumed :: List = []
+
+  // `id`, as bound here, at the `span` characters from `pos` in `src`
+  fun use_at(id :: Syntax, src, pos, span :: Int = 1):
+    when src && pos
+    | consumed := consumed.add(Syntax.relocate(id, Srcloc(src, #false, #false, pos, span)))
+
+  fun use_on(id :: Syntax, t :: Syntax):
+    match Syntax.srcloc(t)
+    | s :: Srcloc: use_at(id, Srcloc.source(s), Srcloc.position(s), Srcloc.span(s) || 1)
+    | _: #void
+
+  // An expression that records what has been read and dropped, then `e`
+  fun with_uses(e :: Syntax) :: Syntax:
+    let uses = consumed
+    consumed := []
+    '(block:
+        $(expr_meta.pack_s_exp(['#{record-uses}', & uses]))
+        $e)'
+
   fun is_op(t, s):
     match t
     | '$(o :: Operator)': to_string(Syntax.unwrap_op(o)) == s
@@ -143,7 +169,7 @@ meta:
   fun split_at_op(terms :: List, s):
     for values(found = #false) (t in terms, i in 0..):
       break_when found
-      is_op(t, s) && [terms.take(i), terms.drop(i + 1)]
+      is_op(t, s) && [terms.take(i), terms.drop(i + 1), t]
 
   // Returns the clauses of a `for`, and the names the conditions introduce.
   fun conditions(quals :: List, bound :: Set) :: values(List, List):
@@ -156,12 +182,14 @@ meta:
       def values(more :: List, new :: List):
         match [in_names, by_sub]
         | [[#'each, [x, ...]], _] when !(for all (x in [x, ...]): name(x) in now):
+            use_on(Syntax.make_id("∈", 'braces'), by_in[2])
             def [rhs, ...] = by_in[1]
             for values(cs :: List = [], vs :: List = []) (x in [x, ...]):
               if name(x) in now || name(x) in (for Set (v in vs): name(v))
               | values(cs.add('keep_when $x ∈ ($rhs ...)'), vs)
               | values(cs.add('each $x in ($rhs ...)'), vs.add(x))
         | [[#'tuple, [x, ...]], _] when !(for all (x in [x, ...]): name(x) in now):
+            use_on(Syntax.make_id("∈", 'braces'), by_in[2])
             def [rhs, ...] = by_in[1]
             // a name already introduced gets a stand-in, tested for equality
             def values(pats :: List, tests :: List, vs :: List):
@@ -172,7 +200,8 @@ meta:
                 | values(pats.add(x), tests, vs.add(x))
             def [p, ...] = pats
             values(['each [$p, ...] in ($rhs ...)'] ++ tests, vs)
-        | [_, [[x :: Identifier], [rhs, ...]]] when !(name(x) in now):
+        | [_, [[x :: Identifier], [rhs, ...], op]] when !(name(x) in now):
+            use_on(Syntax.make_id("⊆", 'braces'), op)
             values(['each $x in 𝒫($rhs ...)'], [x])
         | _:
             values(['keep_when $q'], [])
@@ -202,11 +231,20 @@ expr.macro 'braces $(b :: Term)':
   match b
   | '{$g0, $q, ...}' when builder(g0):
       def [[head, ...], [q0, ...]] = builder(g0)
+      // the braces and the bar are this macro's notation
+      match Syntax.srcloc(b)
+      | s :: Srcloc when Srcloc.position(s) && Srcloc.span(s):
+          use_at('braces', Srcloc.source(s), Srcloc.position(s))
+          use_at('braces', Srcloc.source(s), Srcloc.position(s) + Srcloc.span(s) - 1)
+      | _: #void
+      match g0
+      | '$_ ... $(bar :: Term)': use_at('braces', Syntax.srcloc(bar) && Srcloc.source(Syntax.srcloc(bar)),
+                                        Syntax.srcloc(bar) && Srcloc.position(Syntax.srcloc(bar)))
       def values([clause, ...], _) = conditions([q0, ..., q, ...], Set{})
-      '(for Set:
-          $clause
-          ...
-          $head ...)'
+      with_uses('(for Set:
+                    $clause
+                    ...
+                    $head ...)')
   | _: 'r.#%braces $b'
 
 expr.macro 'parens $(p :: Term)':
@@ -219,17 +257,17 @@ expr.macro 'parens $(p :: Term)':
 
 expr.macro '∀ $t ...: $(body :: Group)':
   def values([clause, ...], _) = conditions(qualifiers([t, ...]), Set{})
-  '(for all:
-      $clause
-      ...
-      $body)'
+  with_uses('(for all:
+                $clause
+                ...
+                $body)')
 
 expr.macro '∃ $t ...: $(body :: Group)':
   def values([clause, ...], _) = conditions(qualifiers([t, ...]), Set{})
-  '(for any:
-      $clause
-      ...
-      $body)'
+  with_uses('(for any:
+                $clause
+                ...
+                $body)')
 
 // claim ∀ x ∈ A: P   checks P at each x, and says at which x it fails
 meta:
@@ -264,6 +302,6 @@ expr.macro 'claim $t ...':
                     $clause
                     ...
                     !($body) && [[#' $v, $v], ...]) ~is "holds"'
-  '(block:
-      $test
-      #void)'
+  with_uses('(block:
+                $test
+                #void)')

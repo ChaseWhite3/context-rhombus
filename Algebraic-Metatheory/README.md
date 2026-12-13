@@ -86,6 +86,12 @@ Domains are checked. Relations that do not fit are refused, not coerced:
 `phi.at(Γ).compose(phi.at(Γ))` says that it ends in `Stlc.T` where the
 other starts from `Stlc.t`.
 
+Finite table declarations check both values of each row using the corresponding
+domain’s equality. Ordinary carriers with the same name can be shared across
+modules when they use the same equality function and list the same elements
+in any order. Judgment carriers use the Redex language and contract position’s
+domain name. Tuple carriers compare their component carriers in wire order.
+
 ## Two readings of a relation
 
 **Extensional.** R(x, y) is true or false. This is `holds`.

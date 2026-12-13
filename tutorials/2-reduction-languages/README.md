@@ -9,6 +9,7 @@ Then open [the Closer bridge demo](bridge/bridge-demo.rhm) to compare that trave
 | Folder | Question | File to run |
 |---|---|---|
 | `allegory/` | Which endpoints connect through an intermediate point? | [allegory-space-demo.rhm](allegory/allegory-space-demo.rhm) |
+| `allegory/` | Which PITCH CV readings fit the active DFAM step’s knob setting? | [dfam-pitch-cv.rhm](allegory/dfam-pitch-cv.rhm) |
 | `ccg/` | Which categorized phrases combine, and what command do they build? | [ccg-space-demo.rhm](ccg/ccg-space-demo.rhm) |
 | `integration/` | How can a phrase's relational meaning reduce before CCG continues? | [ccg-allegory-demo.rhm](integration/ccg-allegory-demo.rhm) |
 | `world/` | What happens when the completed command executes in a simulated world? | [world-demo.rhm](world/world-demo.rhm) |
@@ -106,6 +107,81 @@ or the translation is wrong. Only execution is covered: the CCG application,
 the relation steps inside the object phrase and the role traversal are not
 written as MLIR here.
 
+## Read a relation as a formula
+
+Import [allegory-space.rhm](allegory/allegory-space.rhm) with `open` to
+use the relation and math forms.
+
+```rhombus
+println(math(allegory(R then S)))
+// ∃ b. R(a, b) ∧ S(b, c)
+```
+
+The formula describes when the relation connects the free endpoints `a`
+and `c`. Each composition binds a fresh intermediate variable. A converse
+swaps its endpoints. The renderer uses `R` and `S` for the lesson's two
+relation tables and shows other relation tables as sets of pairs.
+
+For an existing relation value, use `math(host(value))`. Both forms render
+the relation expression as a string before any Redex reduction.
+
+[RelationFormula.v](allegory/RelationFormula.v) proves that translating a
+relation literal, composition, or converse into a structured formula
+preserves exactly the endpoint pairs that satisfy it. The renderer uses
+the translation extracted from that proof. The Racket checks exercise
+the conversion from Redex terms and the display of the formula.
+
+With Rocq on the path, run the proof check from the repository root. It
+compiles the proof and compares fresh extraction output with the Scheme
+code the renderer includes.
+
+```sh
+raco test tutorials/2-reduction-languages/allegory/relation-formula-proof-check.rkt
+```
+
+## From a DFAM knob position to a voltage
+
+On the Moog DFAM, the active sequencer step selects the PITCH knob that controls the PITCH CV output. The tutorial follows three steps from a knob’s clock position on the front panel to a voltage at the output jack. [Moog DFAM manual, pp. 22 and 29](https://cdn.inmusicbrands.com/Moog/DFAM/DFAM_Manual.pdf#page=22)
+
+```rhombus
+def knob_voltage = allegory(knob_setting then pitch_cv)
+relation.macro 'knob_voltage': 'host(knob_voltage)'
+
+def step_voltage = allegory(active_knob then knob_voltage)
+```
+
+Run `racket tutorials/2-reduction-languages/allegory/dfam-pitch-cv.rhm`. Suppose your patch notes put knob 1 at either nine or ten o’clock. The illustrative conversion table assigns those positions −3 V and −2 V respectively. The program prints both possible readings and traces −2 V back to the ten o’clock setting. To model your own DFAM, substitute measured values in the table.
+
+Start at `step_voltage` to read the route from a sequencer step to its PITCH CV. Open the definition of `knob_voltage` to see how the knob’s clock position connects the patch notes to the voltage table. The `relation.macro` lets you write that saved relation as a bare operand of `then`. To see the mathematical formula for the whole route, use `math(host(step_voltage))`.
+
+### Finding a composition in Reflex
+
+Open `allegory/dfam-pitch-cv.rhm` in VS Code and place the cursor after `active_knob then ` in the definition of `step_voltage`. Press **Ctrl+Space**. The completed left operand ends at `PitchKnob`, so Reflex suggests `knob_setting` (to a clock position) and `knob_voltage` (straight to PITCH CV). Each `relation_table` declares its source and target using `named_domain` values. Composing tables carries their outer endpoints into the resulting definition.
+
+You can also start with just the endpoints. On a new line below the relation definitions, type `allegory(SequencerStep -> PitchCV, )` and request completion just before the closing parenthesis. Choosing `active_knob then knob_setting then pitch_cv` inserts the whole route. The two endpoint labels match the names passed to `named_domain`. The completed form checks the resulting arrow against those names when you run it. Several routes can connect the same domains, so the editor leaves the choice to you.
+
+### Checking a Sequent output setting in Rhombus
+
+The DFAM relation describes possible CVs. The [16uout module](allegory/sequent-16uout.rhm) sends one chosen setting to the Sequent HAT. Its public methods use exact integer millivolts. The setter checks the stack level (0–7), output channel (1–16), and setting (0–10000 mV) before opening the bus. The getter checks the value returned by the output register. Reading the DFAM's PITCH jack requires a separate analog input.
+
+On the Pi, enable I²C and build the vendor's communication routines as a shared library. Run this from the root of a [Sequent 16uout driver checkout](https://github.com/SequentMicrosystems/16uout-rpi).
+
+```sh
+cc -fPIC -shared src/comm.c -o lib16uout.so
+```
+
+From a Rhombus module next to `sequent-16uout.rhm`, supply the path to that library. This example reads the current output setting and tests two candidates without changing the channel.
+
+```rhombus
+import "sequent-16uout.rhm" as sequent
+def board = sequent.load_16uout("/absolute/path/to/lib16uout.so")
+def current_mv = board.read_output_setting_mv(0, 1)
+check 2500 is_a sequent.OutputMillivolts ~is #true
+check (-2000) is_a sequent.OutputMillivolts ~is #false
+```
+
+An explicit call to `board.set_output_mv(0, 1, 2500)` requests 2.5 V on output 1 of stack 0. Run `raco test tutorials/2-reduction-languages/allegory/sequent-16uout.rhm` to exercise the same range checks with an in-memory output register.
+
 ## Roles and evaluation inside an object phrase
 
 Open [event-demo.rhm](events/event-demo.rhm), press **Run**, and choose **Single Step**. The Rhombus expression macro constructs an event description:
@@ -188,6 +264,62 @@ In [ccg-allegory-model.rkt](integration/ccg-allegory-model.rkt), context `P` pla
 
 For the earlier pipeline that finishes CCG and then hands off the meaning, replace the demo's final call with `bridge.show_steps(example)`. The default `bridge.show_embedded_steps(command_example)` shows reduction inside the phrase and CCG continuing afterward.
 
+## Explore a Raspberry Pi 5 by following bindings
+
+From the repository root, open the native Rhombus window with
+
+```sh
+racket tutorials/2-reduction-languages/allegory/board-explorer/explorer.rhm
+```
+
+Click the Pi, then scroll up over the black **RP1** chip or click its label. The camera moves to the package and the photo dissolves into a functional schematic of I²C bus 1. Choose **SDA** to follow data through GPIO 2 (header pin 3), or **SCL** to follow the clock through GPIO 3 (pin 5). The header’s `i2c_1` binding offers another entrance to the same circuit. [Watch the animated route](allegory/board-explorer/rp1-route.mp4)
+
+Follow a socket or its binding card to reach the Sequent 16uout HAT and output channel 1. The Rhombus expression below the picture grows with each connection. Scroll down, press Escape, or use **Back** to retrace the camera path and try another branch. Clear **Animate zoom** for instant changes of view. The diagram illustrates the connectivity in the example and runs with the board disconnected. [Editable route](allegory/board-explorer/patch.rhm) · [Raspberry Pi’s RP1 documentation](https://www.raspberrypi.com/documentation/computers/io-controllers.html)
+
+At output channel 1, the explorer evaluates the completed expression and displays a witness from the composed relation. Following SDA gives `bus_1 → gpio_2 → hat_0 → channel_1`. Following SCL gives `bus_1 → gpio_3 → hat_0 → channel_1`. When several witnesses exist, **Next witness** cycles through them. When the domains fit but no rows connect, the result reads **No matching rows**.
+
+Pick a numbered terminal on the **16uout HAT** map beside the Pi photo to zoom into its output schematic. You can also open **Outputs**, pick a terminal on the larger map, or use the **Output** menu and **Open schematic**. At the completed channel 1 witness, **Outputs** follows that channel directly. **Terminal map** zooms back out. **Back to board** returns to the binding you were exploring with your two terminals highlighted.
+
+Choose **Set to 5 V** to write the selected output, or **Broadcast 5 V** to update all 16 simulated outputs with one command. **Write all 16 individually** issues one write per channel in numerical order. The command trace includes repeated writes to outputs already at 5 V.
+
+**Compare traces** runs the broadcast and the 16 writes on separate copies of the current settings. Both finish with every output at 5 V. Move **Replay step** to zero to see their common starting point, then advance it or select a trace row to inspect the intermediate settings. **Back to outputs** returns to the settings and trace you were editing. **Reset simulation** clears that trace and returns every channel to 0 V.
+
+To try a reversible command, select **Output** and a different channel under **Swap with**. For example, start at 0 V, set output 1 to 5 V, then swap outputs 1 and 2. The pair goes from `(5 V, 0 V)` to `(0 V, 5 V)`. Choose **Swap outputs** again to restore the starting settings. Each swap appears in the trace, including swaps of equal values.
+
+Click a swap in the command trace to watch its recorded voltage readings trade places under the fixed terminal labels. Try a broadcast after the swap, then replay the older swap to see the values it actually exchanged. **Replay again** repeats the selected step. **Return to live** restores your current channel selections and readings. Clear **Animate zoom** on the board for instant navigation and replay with the before-and-after values shown.
+
+To control a connected HAT, start the explorer with `--hardware`. This example runs the native interface on your computer and calls the Sequent executable over SSH. Replace `pi@raspberrypi.local` with your Pi's SSH destination. The account needs noninteractive SSH access and permission to use the HAT. The executable must be installed on the Pi. [Sequent driver setup](https://github.com/SequentMicrosystems/16uout-rpi#usage)
+
+```sh
+racket tutorials/2-reduction-languages/allegory/board-explorer/explorer.rhm --hardware --pi pi@raspberrypi.local --stack 0
+```
+
+Omit `--pi` when running the explorer directly on the Pi. The executable defaults to `16uout` on its PATH. Use `--executable /absolute/path/to/16uout` for a custom build with the same command interface. Stack 0 is the default. The window title identifies the hardware destination and stack.
+
+The HAT in the example has the model name `hat_0`. Launch options bind that name to a simulator or to a particular Pi and stack. Following either the SDA or SCL route opens the device identified by its witness. The assembly's **Outputs** shortcut enters the same HAT directly. Inside its panel, **Set** addresses the selected channel and **Swap** addresses two channels on that device. The label beneath the schematic shows the binding and destination. During replay it shows the origin saved with that step.
+
+On startup the explorer reads all 16 output registers. **Set to 5 V** reads the selected setting, writes 5.000 V and reads it back. **Swap outputs** reads both settings, writes the exchanged values one channel at a time, and reads both back. The two writes are sequential, so one output can change even if the second write fails. An **Unconfirmed** trace entry keeps the observed outcome and the error. **Unknown** means the readback was unavailable. These readings are the HAT's programmed settings. Selecting a trace entry or clicking **Replay again** uses the stored observations and sends zero Pi commands.
+
+**Compare swap and write** applies two swaps to one copy of the settings, and sets the same two outputs to 5 V twice on another copy. The display shows the start, first application, and second application. The fixed swap and the identity act as the two-element group C₂. Setting both outputs to 5 V overwrites their earlier values. If the selected outputs have equal voltages, the comparison opens with a labeled 0 V / 5 V example. Choose **Current output settings** to inspect your own pair. Both choices leave your live simulation and trace intact.
+
+**Check all routes** opens the board-to-schematic mapping. Pick a board route and choose **Zoom into route**. The brackets in the schematic group the contacts belonging to each board arrow. Pick any path in the **Schematic path** menu and choose **Trace back to board** to recover its route from the contacts. Opening the check at a completed circuit witness selects that path. **Close route check** returns to the binding you were exploring.
+
+The board category consists of directed paths between the bus, HAT, and output ports. SDA and SCL are parallel arrows from the bus to the HAT. Output 1 runs from the HAT to the channel. The zoom fixes these three ports and expands each arrow using the hardware relation’s witness. Schematic paths are equal when their ordered contact sequences agree. A path with one contact is an identity. Paths compose by joining at the shared contact.
+
+The checker enumerates both finite graphs. It verifies unique recovery for **all eight board routes**, preservation of **three identities** and **15 composable pairs**, and coverage of every schematic path between board ports. Recovering each route from its expansion gives a left inverse on every hom-set, which makes the zoom functor faithful. At an intermediate GPIO pin the explorer shows the board wire in progress. The check covers this declared RP1/HAT circuit. Run it directly with
+
+```sh
+racket tutorials/2-reduction-languages/allegory/board-explorer/route-functor.rhm
+```
+
+Choose **Trace sources** at the terminal to query `bus_to_output`, the join of the modeled SDA and SCL routes. Both reach channel 1 from `bus_1`, so the lookup lists the bus once with two witnesses. **Back** returns to the terminal and the witness you were viewing. A second **Back** resumes the trail toward the HAT.
+
+If a binding starts at the requested target, its card stays available beside the completed witness. You can inspect the source trace or follow the card to extend the route.
+
+The explorer asks the Reflex completion backend which bindings are visible at the dot in that expression. Each space can supply an optional `~picture_key` for a binding. The view maps that key to a caption and outline. For a space without a picture, it draws the available typed connections directly. To extend the circuit, define a relation with matching endpoints and import it into the route module. To illustrate another binding on this photo, supply a key in its operand reporter and add its caption and polygon to the picture table. [Space declarations](allegory/board-explorer/hardware.rhm) · [Navigation and picture table](allegory/board-explorer/navigation.rhm)
+
+The Pi 5 photograph is from Raspberry Pi Ltd’s documentation, licensed under CC BY-SA 4.0. The explorer crops and annotates the photograph for navigation. The adapted views of the photograph, including those in the animated preview, carry the same license. [Original photograph](https://github.com/raspberrypi/documentation/blob/master/documentation/asciidoc/computers/sbcs/images/rpi5.jpg) · [License](https://creativecommons.org/licenses/by-sa/4.0/)
+
 ## Find the implementation
 
 | Filename | Purpose |
@@ -204,6 +336,7 @@ Run the checks from the repository root:
 
 ```sh
 raco test tutorials/2-reduction-languages/allegory/redex-allegory.rkt \
+          tutorials/2-reduction-languages/allegory/allegory-space-demo.rhm \
           tutorials/2-reduction-languages/allegory/allegory-space-check.rkt \
           tutorials/2-reduction-languages/ccg/redex-ccg.rkt \
           tutorials/2-reduction-languages/ccg/ccg-space-check.rkt \

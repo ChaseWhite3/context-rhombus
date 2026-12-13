@@ -1,0 +1,121 @@
+#lang rhombus
+
+import:
+  "hardware-cli.rkt" as cli
+  "output-simulation.rhm" open
+
+export:
+  bind_outputs
+  connect_outputs
+  send_command
+
+// A panel captures this receiver when the user enters the HAT. The same
+// command can be interpreted in another binding without changing its syntax.
+class BoundOutputs(binding, run, private device):
+  constructor (binding,run,device): super(binding,run,device)
+  method hardware(): device && #true
+  method interpret(program):
+    def next:
+      if device
+      | def [command] = program
+        send_command(device,run,command)
+      | run.execute(program)
+    BoundOutputs(binding,next,device)
+  method reset_simulation():
+    when device | error("Reset simulation requires a simulated device.")
+    bind_outputs(binding)
+
+fun bind_outputs(binding :: Symbol, device = #false):
+  def location = if device | "Hardware · " ++ cli.device_label(device) | "Simulation"
+  def origin = to_string(binding) ++ " · " ++ location
+  def run = if device | connect_outputs(device,~origin: origin) | fresh_run(~origin: origin)
+  BoundOutputs(binding,run,device)
+
+// Opening hardware mode only reads the programmed output settings.
+fun connect_outputs(device, ~origin: origin = #false):
+  fresh_run((for List (ch in channels): cli.read_mv(device,ch)),~origin: origin)
+
+// A hardware step owns both of its observations. Another program can change
+// a channel between explorer commands, and a pair of writes can fail midway.
+fun send_command(device,run,command):
+  def touched:
+    cond
+    | command is_a WriteOutput: [command.channel]
+    | command is_a SwapOutputs: [command.first,command.second]
+    | ~else: error("Hardware mode supports Set and Swap.")
+  def mutable issues = []
+  fun observe(start):
+    for values(settings = start) (ch in touched):
+      try:
+        settings.set(ch-1,cli.read_mv(device,ch))
+        ~catch e :: Exn.Fail:
+          issues := issues.add(e.message)
+          settings.set(ch-1,#false)
+  def before = observe(run.settings())
+  cond
+  | issues != []:
+      run.record(command,before,before,"No writes sent. " ++ String.join(issues," "))
+  | ~else:
+      def requested = command.apply_to(before)
+      try:
+        for (ch in touched):
+          cli.write_mv(device,ch,requested[ch-1])
+        ~catch e :: Exn.Fail:
+          issues := issues.add(e.message)
+      // No retries. A failed or timed-out write may have reached the board.
+      def after = observe(before)
+      when issues == [] && after != requested
+      | issues := ["Output register readback differs from the requested setting."]
+      run.record(command,before,after,issues != [] && String.join(issues," "))
+
+module test:
+  import "tests/hardware-fixture.rkt".with_cli_fixture
+  import "navigation.rhm" as nav
+  def write = [WriteOutput(4,5000)]
+  fun check_receivers(local,_,__,local_calls):
+    def a = bind_outputs(#'hat_a,local)
+    def sim = bind_outputs(#'practice_hat)
+    check sim.interpret(write).run.recorded(1).origin ~is "practice_hat · Simulation"
+    check local_calls() ~is 16
+    with_cli_fixture(#true,fun (remote,_,__,remote_calls):
+                             def b = bind_outputs(#'hat_b,remote)
+                             def bindings = {a.binding: a,b.binding: b}
+                             def paths = [[#'bus_1,#'hat_a,#'channel_4],[#'bus_1,#'hat_b,#'channel_4]]
+                             def terminal = nav.View(nav.root,nav.Scene("relation","OutputTerminal",#false,[],paths))
+                             def first = terminal.output_scope(bindings).interpret(write)
+                             check local_calls() ~is 19
+                             check remote_calls() ~is 16
+                             def other = terminal with (witness_index = 1)
+                             def second = other.output_scope(bindings).interpret(write)
+                             check remote_calls() ~is 19
+                             check second.run.recorded(1).origin ~is "hat_b · Hardware · pi@test-pi · stack 3"
+                             check first.run.recorded(1).origin ~is "hat_a · Hardware · Local Pi · stack 3"
+                             check local_calls() ~is 19
+                             check remote_calls() ~is 19)
+  with_cli_fixture(#false,check_receivers)
+  for (remote in [#false,#true]):
+    with_cli_fixture(remote, fun (device,external,fail_write,calls):
+                               def start = connect_outputs(device)
+                               check calls() ~is 16
+                               def set_run = send_command(device,start,WriteOutput(1,5000))
+                               check calls() ~is 19
+                               check set_run.settings()[0] ~is 5000
+                               external(2,"1.234")
+                               def swapped = send_command(device,set_run,SwapOutputs(1,2))
+                               check calls() ~is 25
+                               def recorded = swapped.recorded(2)
+                               check recorded.before.take(2) ~is [5000,1234]
+                               check recorded.after.take(2) ~is [1234,5000]
+                               check recorded.problem ~is #false
+                               fail_write(2)
+                               def partial = send_command(device,swapped,SwapOutputs(1,2))
+                               check partial.recorded(3).problem is_a String ~is #true
+                               check partial.settings().take(2) ~is [5000,5000]
+                               check calls() ~is 31
+                               external(2,"bad readback")
+                               def blocked = send_command(device,partial,SwapOutputs(1,2))
+                               check blocked.settings().take(2) ~is [5000,#false]
+                               check blocked.recorded(4).problem is_a String ~is #true
+                               check calls() ~is 33
+                               check blocked.recorded(2) ~is recorded
+                               check calls() ~is 33)

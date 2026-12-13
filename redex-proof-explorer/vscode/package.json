@@ -2,7 +2,7 @@
   "name": "reflex",
   "displayName": "Reflex",
   "description": "Explore Redex grammars, trace terms to BNF productions, and step through reductions in Racket source files.",
-  "version": "0.15.2",
+  "version": "0.18.0",
   "publisher": "local",
   "engines": {
     "vscode": "^1.102.0"
@@ -14,6 +14,7 @@
     "panel-column.cjs",
     "grammar-host.cjs",
     "grammar-cursor.cjs",
+    "space-completion.cjs",
     "judgment-host.cjs",
     "stepper-workflow.cjs",
     "stepper-draft-helper.cjs",

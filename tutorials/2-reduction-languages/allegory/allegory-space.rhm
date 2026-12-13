@@ -2,16 +2,122 @@
 
 import:
   rhombus/meta open
+  "../../../rhombus-redex/term-kind.rhm" open
+  "../../../rhombus-redex/operand-completion.rhm" open
+  "../../../rhombus-redex/relations.rhm" as rel
+  "finite-arrow.rhm" as finite
   "allegory-model.rkt" as model
+
+// The model recognizes literals, compositions, and converses recursively.
+// This makes its predicate available as RelationTerm(v) and v is_a RelationTerm.
+term_kind RelationTerm:
+  ~predicate: model.is_relation_term
+
+// Endpoint names follow Domain.fits, which compares the model's domain names.
+statinfo.key domain_key:
+  ~and: fun (a, b): if a.unwrap() == b.unwrap() | a | #false
+  ~or: fun (a, b): if a.unwrap() == b.unwrap() | a | #false
+
+statinfo.key arrow_key:
+  ~and: fun (a, b): if a.unwrap_all() == b.unwrap_all() | a | #false
+  ~or: fun (a, b): if a.unwrap_all() == b.unwrap_all() | a | #false
+
+expr.macro 'named_domain($(name :: String), $(elements :: Group))':
+  statinfo_meta.wrap('(rel.Domain($name, $elements))', '((domain_key, $name))')
+
+meta:
+  // During an editor query, parse the cursor as a temporary leaf. Its
+  // immediate neighbors can then constrain it from either side of "then".
+  def parsing_allegory = Parameter.make(#false)
+  class Cursor(id, source = #'inherit, goal = #'inherit)
+  fun cursor_expr(cursor): '(#false)'.property(#'reflex_relation_cursor, cursor)
+  fun inherited(value, outer): if value == #'inherit | outer | value
+
+  fun endpoints(expr):
+    def info = statinfo_meta.lookup(expr, 'arrow_key')
+    match info
+    | '($src, $dst)': [src.unwrap(), dst.unwrap()]
+    | ~else: #false
+
+  fun with_endpoints(expr, source, target):
+    statinfo_meta.wrap(expr, '((arrow_key, ($source, $target)))')
+
+expr.macro 'table_arrow($name, $(src :: Identifier), $(dst :: Identifier), $(pairs :: Group))':
+  def expr = '(finite.finite_arrow(rel.Relation.from_pairs($name, $src, $dst, $pairs)))'
+  def source = statinfo_meta.lookup(src, 'domain_key')
+  def target = statinfo_meta.lookup(dst, 'domain_key')
+  def typed = statinfo_meta.wrap(expr, relation_information())
+  if source && target | with_endpoints(typed, source, target) | typed
+
+// Define both the ordinary value and its lexical binding inside allegory(...).
+defn.macro 'relation_table $(name :: Identifier)($src, $dst): $(pairs :: Group)':
+  def label = to_string(name.unwrap())
+  '«
+     def $name = table_arrow($label, $src, $dst, $pairs)
+     relation.macro '$name': 'host($name)'
+   »'
+
+// Expansion can carry this hint through an ordinary def such as
+// "def chosen = allegory(R then S)". host still checks the value at run time.
+meta:
+  fun relation_information():
+    let '$(annotation :: annot_meta.Parsed)' = 'RelationTerm'
+    let (_, info) = annot_meta.unpack_predicate(annotation)
+    info
+
+  // Reflex marks just the missing operand in its in-memory syntax tree.
+  // The parser that reaches it supplies the actual space and its prefix test.
+  fun missing_operand(id, label, hint, space, is_prefix, calls, start = #false, goal = #false):
+    def join = Syntax.make_id("then", id)
+    report_operand(id, label, hint, ~space: space,
+                   ~routes_from: start, ~routes_to: goal,
+                   ~join: syntax_meta.equal_binding(join, 'then', space) && "then",
+                   ~endpoints: operand_endpoints,
+                   ~accepts: fun (name): is_prefix(syntax_meta.value(name, space, #false)),
+                   ~call: fun (name):
+                            for any (form in calls): syntax_meta.equal_binding(name, form, space))
+    syntax_meta.error("unbound identifier", id)
+
+  fun host_expression(group):
+    match group
+    | '$(id :: Identifier)':
+        report_operand(id, "expression", "Expected a Rhombus expression producing a RelationTerm.",
+                       ~expected: "RelationTerm",
+                       ~preferred: fun (name):
+                                     let '(($key, $_))' = relation_information()
+                                     statinfo_meta.lookup(name, key))
+    | ~else: #void
+    match group
+    | '$(value :: expr_meta.Parsed)': value
 
 // This space interprets relation syntax; it does not introduce pattern variables.
 space.enforest relation:
   space_path context/tutorial/allegory_relation
   macro_definer macro
   meta_namespace relation_meta:
+    reflection space
+    prefix_predicate is_prefix
+    identifier_parser fun (id):
+      if parsing_allegory() && id.property(#'reflex_operand)
+      | relation_meta.pack(cursor_expr(Cursor(id)))
+      | missing_relation(id)
     parse_syntax_class Parsed
     parsed_packer pack
     parsed_unpacker unpack
+
+// Resolve each candidate through the same lexical relation parser as the
+// user's code. A shadowing macro can change the meaning of a familiar name.
+meta:
+  fun missing_relation(id, source = #false, goal = #false):
+    missing_operand(id, "relation", "Expected a relation operand.",
+                    relation_meta.space, relation_meta.is_prefix, ['host'], source, goal)
+
+  fun operand_endpoints(id):
+    try:
+      let '$(candidate :: relation_meta.Parsed)' = '$id'
+      def ends = endpoints(relation_meta.unpack(candidate))
+      ends && PairList[ends[0], ends[1]]
+      ~catch _ :: Exn.Fail: #false
 
 relation.macro 'R':
   relation_meta.pack('(model.R)')
@@ -23,24 +129,100 @@ relation.macro '$left then $right':
   ~associativity: ~left
   def lhs = relation_meta.unpack(left)
   def rhs = relation_meta.unpack(right)
-  relation_meta.pack('(model.compose($lhs, $rhs))')
+  def left_cursor = lhs.property(#'reflex_relation_cursor)
+  def right_cursor = rhs.property(#'reflex_relation_cursor)
+  def left_ends = endpoints(lhs)
+  def right_ends = endpoints(rhs)
+  cond
+  | left_cursor:
+      def goal = inherited(left_cursor.goal, right_ends && right_ends[0])
+      relation_meta.pack(cursor_expr(Cursor(left_cursor.id, left_cursor.source, goal)))
+  | right_cursor:
+      def source = inherited(right_cursor.source, left_ends && left_ends[1])
+      relation_meta.pack(cursor_expr(Cursor(right_cursor.id, source, right_cursor.goal)))
+  | ~else:
+      def expr = '(model.compose($lhs, $rhs))'
+      if left_ends && right_ends && left_ends[1] == right_ends[0]
+      | relation_meta.pack(with_endpoints(expr, left_ends[0], right_ends[1]))
+      | relation_meta.pack(expr)
 
 relation.macro '#%parens ($(body :: relation_meta.Parsed))':
   body
 
-// Re-enter ordinary expression space. The value must be Redex relation data.
-relation.macro 'host($(value :: expr_meta.Parsed))':
-  relation_meta.pack(value)
+// host(...) is available inside a relation expression. It gives that
+// expression an operand whose value comes from ordinary Rhombus code.
+relation.macro 'host($(body :: Group))':
+  def value = host_expression(body)
+  // expr_meta.Parsed reads the argument in ordinary expression space.
+  // In host(chosen_relation), it uses the caller's ordinary binding for
+  // chosen_relation. At expansion time, value holds the parsed syntax.
+  //
+  // In host(choose_relation(flag)) then S, pack gives then one whole left
+  // operand. When that operand runs, it calls choose_relation(flag) once
+  // and checks its result with :: RelationTerm before composition.
+  def checked = '($value :: RelationTerm)'
+  def ends = endpoints(value)
+  relation_meta.pack(if ends | with_endpoints(checked, ends[0], ends[1]) | checked)
 
-// Enter relation space, then return its generated expression to the caller.
-expr.macro 'allegory($(body :: relation_meta.Parsed))':
-  relation_meta.unpack(body)
+// Within a requested route, the same endpoints guide completion and check
+// the finished value. An ordinary nested allegory starts its own context.
+meta:
+  fun parse_allegory(body, source = #false, goal = #false):
+    parameterize {parsing_allegory: #true}:
+      let '$(rel :: relation_meta.Parsed)' = body
+      def expr = relation_meta.unpack(rel)
+      def cursor = expr.property(#'reflex_relation_cursor)
+      when cursor
+      | missing_relation(cursor.id, inherited(cursor.source, source), inherited(cursor.goal, goal))
+      if source
+      | with_endpoints('(finite.expect_endpoints($expr, $source, $goal))', source, goal)
+      | expr
+
+expr.macro allegory
+| 'allegory($(src :: Identifier) -> $(dst :: Identifier), $(body :: Group))':
+    statinfo_meta.wrap(parse_allegory(body, to_string(src.unwrap()), to_string(dst.unwrap())), relation_information())
+| 'allegory($(body :: Group))':
+    statinfo_meta.wrap(parse_allegory(body), relation_information())
+
+space.enforest math:
+  space_path context/tutorial/allegory_math
+  macro_definer macro
+  meta_namespace math_meta:
+    reflection space
+    prefix_predicate is_prefix
+    identifier_parser fun (id):
+      missing_operand(id, "math", "Expected a math operand.",
+                      math_meta.space, math_meta.is_prefix, ['allegory', 'host'])
+    parse_syntax_class Parsed
+    parsed_packer pack
+    parsed_unpacker unpack
+
+math.macro allegory
+| 'allegory($(src :: Identifier) -> $(dst :: Identifier), $(body :: Group))':
+    def expr = parse_allegory(body, to_string(src.unwrap()), to_string(dst.unwrap()))
+    math_meta.pack('(model.relation_formula($expr))')
+| 'allegory($(body :: Group))':
+    math_meta.pack('(model.relation_formula($(parse_allegory(body))))')
+
+math.macro 'host($(body :: Group))':
+  def value = host_expression(body)
+  // math(host(chosen_relation)) checks the host value before rendering it.
+  math_meta.pack('(model.relation_formula($value :: RelationTerm))')
+
+expr.macro 'math($(body :: math_meta.Parsed))':
+  math_meta.unpack(body)
 
 export:
+  named_domain
+  relation_table
+  RelationTerm
   relation
+  math
   allegory
+  allegory only_space math
   R
   S
   then
   host
+  host only_space math
   #%parens only_space relation

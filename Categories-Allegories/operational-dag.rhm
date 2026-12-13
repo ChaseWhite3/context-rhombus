@@ -1,0 +1,190 @@
+#lang rhombus
+// Lower a finite dataflow graph to a composition of named relations.
+import:
+  "../rhombus-redex/redex.rhm" open
+  "../rhombus-redex/relations.rhm" open
+  "allegory.rhm" open
+
+export:
+  Wire
+  DagNode
+  LoweredDag
+  tuple_domain
+  lower_dag
+  interpret_allegory
+
+class Wire(name :: Symbol, domain :: Domain)
+
+// The operation takes a tuple in input-wire order and produces one value.
+// The output wire takes its domain from the operation's target.
+class DagNode(output :: Symbol, inputs :: List.of(Symbol), operation :: Relation)
+
+class LoweredDag(expression, arrows :: Map):
+  method relation() :: Relation: interpret_allegory(expression, arrows)
+
+// Tuple values are lists. Internal frame domains need equality, but the
+// transition images let us compose without enumerating those domains.
+class TupleDomain(parts):
+  extends Domain
+  override method carrier_key(): [#'tuple, parts.map(fun (d :: Domain): d.carrier_key())]
+
+fun tuple_domain(domains :: List.of(Domain), ~enumerate: enumerate :: Boolean = #true) :: Domain:
+  let names = (for List (domain in domains): domain.name)
+  let finite = enumerate && (for all (domain in domains): domain.is_finite())
+  fun tuples(ports :: List) :: List:
+    match ports
+    | []: [[]]
+    | [first :: Domain, & rest]:
+        let suffixes = tuples(rest)
+        for List:
+          each value in first.listed(#'tuple_domain)
+          each suffix in suffixes
+          [value, & suffix]
+  fun same_tuple(left :: List, right :: List):
+    left.length() == domains.length() && right.length() == domains.length()
+      && (for all (domain in domains, x in left, y in right): domain.same(x, y))
+  TupleDomain("tuple " ++ to_string(names, ~mode: #'expr), finite && tuples(domains), same_tuple, domains)
+
+fun interpret_allegory(expression, arrows :: Map) :: Relation:
+  match expression
+  | PairList[left, #'#{⨾}, right]:
+      interpret_allegory(left, arrows).compose(interpret_allegory(right, arrows))
+  | PairList[left, #'#{∩}, right]:
+      interpret_allegory(left, arrows).meet(interpret_allegory(right, arrows))
+  | PairList[body, #'#{°}]:
+      interpret_allegory(body, arrows).converse()
+  | name :: Symbol: arrows[name]
+
+fun wire_positions(wires :: List.of(Wire)) :: Map:
+  for Map (wire in wires, i in 0 ..): values(wire.name, i)
+
+fun project(frame :: List, positions :: List) :: List:
+  for List (i in positions): frame[i]
+
+fun frame_arrow(name :: Symbol, source :: Domain, target :: Domain, outcomes) :: Relation:
+  Relation(to_string(name), source, target,
+           fun (frame, next):
+             for List (result in outcomes(frame)):
+               keep_when target.same(result, next)
+               Listed(frame, next),
+           outcomes,
+           #false)
+
+fun lower_dag(inputs :: List.of(Wire), nodes :: List.of(DagNode),
+              outputs :: List.of(Symbol)) :: LoweredDag:
+  let wires = inputs ++ (for List (node in nodes): Wire(node.output, node.operation.target))
+  let all_positions = wire_positions(wires)
+  unless all_positions.length() == wires.length()
+  | error(~who: #'lower_dag, "a wire has more than one producer")
+  for (node in nodes):
+    let domains:
+      for List (wire in node.inputs):
+        unless all_positions.has_key(wire)
+        | error(~who: #'lower_dag, "unknown input wire " +& wire +& " for " +& node.output)
+        (wires[all_positions[wire]] :~ Wire).domain
+    unless node.operation.source.fits(tuple_domain(domains, ~enumerate: #false))
+    | error(~who: #'lower_dag, "input types do not match the operation for " +& node.output)
+  for (wire in outputs):
+    unless all_positions.has_key(wire)
+    | error(~who: #'lower_dag, "unknown output wire " +& wire)
+
+  let initial = tuple_domain(for List (wire in inputs): wire.domain)
+  fun lower(remaining :: List.of(DagNode), available :: List.of(Wire),
+            source :: Domain, expression, arrows :: Map) :: LoweredDag:
+    let positions = wire_positions(available)
+    fun append_arrow(name :: Symbol, arrow :: Relation):
+      let atom = term(Allegory, $name)
+      let next = if expression | term(Allegory, $expression ⨾ $atom) | atom
+      values(next, arrows ++ { name: arrow })
+    cond
+    | remaining == []:
+        let target = tuple_domain(for List (wire in outputs): (available[positions[wire]] :~ Wire).domain)
+        let slots = (for List (wire in outputs): positions[wire])
+        let select = frame_arrow(#'outputs, source, target, fun (frame): [project(frame, slots)])
+        let (result, environment) = append_arrow(#'outputs, select)
+        LoweredDag(result, environment)
+    | ~else:
+        let ready:
+          for any (node in remaining):
+            keep_when (for all (wire in node.inputs): positions.has_key(wire))
+            node
+        unless ready
+        | error(~who: #'lower_dag, "the graph contains a dependency cycle")
+        let node :~ DagNode = ready
+        let extended = available.add(Wire(node.output, node.operation.target))
+        let target = tuple_domain(for List (wire in extended): wire.domain, ~enumerate: #false)
+        let slots = (for List (wire in node.inputs): positions[wire])
+        let name = Symbol.from_string("run-" +& node.output)
+        let transition:
+          frame_arrow(name, source, target,
+                      fun (frame :: List):
+                        for List (value in node.operation.solve(project(frame, slots))):
+                          frame.add(value))
+        let (next, environment) = append_arrow(name, transition)
+        lower((for List (pending in remaining):
+                 skip_when pending.output == node.output
+                 pending),
+              extended, target, next, environment)
+  lower(nodes, inputs, initial, #false, {})
+
+// The join's table accepts mixed branches. Only the compiled graph's
+// shared choice rules those rows out.
+def requests = Domain("request", [#'request])
+def choices = Domain("choice", [#'red, #'blue])
+def left_values = Domain("left value", [#'red_left, #'blue_left])
+def right_values = Domain("right value", [1, 2])
+def results = Domain("result", [#'red_joined, #'blue_joined, #'mixed])
+
+def choose = Relation.from_pairs("P", tuple_domain([requests]), choices,
+                                 [[[#'request], #'red], [[#'request], #'blue]])
+def left_branch = Relation.from_pairs("Q", tuple_domain([choices]), left_values,
+                                      [[[#'red], #'red_left], [[#'blue], #'blue_left]])
+def right_branch = Relation.from_pairs("R", tuple_domain([choices]), right_values,
+                                       [[[#'red], 1], [[#'blue], 2]])
+def join_branches = Relation.from_pairs("J", tuple_domain([left_values, right_values]), results,
+                                        [[[#'red_left, 1], #'red_joined],
+                                         [[#'blue_left, 2], #'blue_joined],
+                                         [[#'red_left, 2], #'mixed],
+                                         [[#'blue_left, 1], #'mixed]])
+def diamond_inputs = [Wire(#'a, requests)]
+def diamond_nodes = [DagNode(#'e, [#'c, #'d], join_branches),
+                     DagNode(#'c, [#'b], left_branch),
+                     DagNode(#'d, [#'b], right_branch),
+                     DagNode(#'b, [#'a], choose)]
+
+module main:
+  def diamond = lower_dag(diamond_inputs, diamond_nodes, [#'e])
+  println(surface_string(Allegory, diamond.expression))
+  println(diamond.relation().solve([#'request]))
+
+module test:
+  def diamond = lower_dag(diamond_inputs, diamond_nodes, [#'e])
+  def relation = diamond.relation()
+  check redex_match(Allegory, m, diamond.expression) ~is #true
+  // This is the composition interpreted by diamond_denotes in Rocq.
+  check diamond.expression ~is term(Allegory, #{run-b} ⨾ #{run-c} ⨾ #{run-d} ⨾ #{run-e} ⨾ outputs)
+  check relation.solve([#'request]) ~is [[#'red_joined], [#'blue_joined]]
+  check join_branches.holds([#'red_left, 2], #'mixed) ~is #true
+  check join_branches.holds([#'blue_left, 1], #'mixed) ~is #true
+  check relation.holds([#'request], [#'mixed]) ~is #false
+  def reversed = lower_dag(diamond_inputs, diamond_nodes.reverse(), [#'e])
+  check reversed.relation().pairs() ~is relation.pairs()
+  check lower_dag(diamond_inputs, diamond_nodes, [#'d, #'c]).relation().solve([#'request]) \
+    ~is [[1, #'red_left], [2, #'blue_left]]
+  check lower_dag(diamond_inputs, [], [#'a]).relation().solve([#'request]) ~is [[#'request]]
+
+  def expression = diamond.expression
+  def doubled = term(Allegory, ($expression °) °)
+  check judgment_holds((order_proof (forward double $doubled) m_1 m_2), (m_1 m_2)) \
+    ~is [PairList[doubled, expression]]
+  check interpret_allegory(doubled, diamond.arrows).pairs() ~is relation.pairs()
+
+  check lower_dag([], [DagNode(#'b, [#'b], Relation.identity(tuple_domain([choices])))], [#'b]) \
+    ~throws "input types do not match"
+  def loops = Relation.from_pairs("loop", tuple_domain([choices]), choices, [])
+  check lower_dag([], [DagNode(#'b, [#'b], loops)], [#'b]) ~throws "dependency cycle"
+  check lower_dag(diamond_inputs, [DagNode(#'b, [#'missing], choose)], [#'b]) \
+    ~throws "unknown input wire"
+  check lower_dag(diamond_inputs, [DagNode(#'a, [#'a], choose)], [#'a]) \
+    ~throws "more than one producer"
+  check lower_dag(diamond_inputs, diamond_nodes, [#'missing]) ~throws "unknown output wire"

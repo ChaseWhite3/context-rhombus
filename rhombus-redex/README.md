@@ -188,6 +188,7 @@ can look like `fun (x): e`, `e(e)`, `e + e`, or `if0 e | e | e`.
 | `match e \| p: a \| ...` | `(match e (p a) ...)` | |
 | `[x: t, ...]` | `((x t) ...)` | |
 | `E[e]` | `(in-hole E e)` | brackets *touching* the previous term plug a context |
+| `⬚` | `hole` | the dotted square is another spelling of `hole` |
 | `e_1`, `n ...` | `e_1`, `n ...` | subscripts and ellipses as in Redex |
 | `$x`, `$(a + b)` | `,x`, `,(+ a b)` | escape to a Rhombus expression (templates only) |
 | `~refers_to` | `#:refers-to` | keywords; `_` becomes `-` |
@@ -1056,6 +1057,31 @@ Expressions and functions:
 | `test_equal(expr, expr)`, `test_judgment((j term ...))`, `test_results()` | Redex's test forms |
 | `j.handle` | the judgment as a `JudgmentHandle`; see "Judgments as relations" |
 | `rocq(Lang)`, `rocq(Lang, path)` | the language and its judgments as Rocq definitions; see "Exporting to Rocq" |
+
+## In the editor
+
+In DrRacket, or VS Code with racket-langserver (Magic Racket), a model
+written with these forms can be looked up like ordinary code:
+
+- **Go to definition** on `-->`, `rule`, `case`, `hole`, `number`,
+  `variable_not_otherwise_mentioned` and the rest of Redex's notation lands
+  on its entry in [notation.rhm](notation.rhm), which says what it means.
+  On a nonterminal it lands where the language defines it; on an operator
+  or keyword of the grammar, such as `⨾` or `if`, on the first production
+  that writes it; and on a metafunction or judgment named in a rule, on
+  that definition.
+- **Hover** shows what the piece under the pointer is: for a notation
+  entry, its text; for a nonterminal or a metavariable such as `m_1`, its
+  productions (`E ::= hole | □ E | ...`), whether it is a context, and what
+  it means in a pattern or a template; for an operator or keyword of the
+  grammar, the productions it is written in and how it groups; for the
+  brackets of `E[t]`, plugging (go to definition on a bracket opens
+  `in_hole`); and for clause keywords such as
+  `~domain:`, `~when:` and `~mode:`, what the clause does.
+
+Hover text is sent the way Typed Racket sends types, on the
+`online-check-syntax` log, so it shows up only while the editor expands the
+file. See `redex-uses` in [private/shim.rkt](private/shim.rkt).
 
 ## How it works
 

@@ -63,17 +63,18 @@ export:
 // ---------------------------------------------------------------------------
 // Domains
 
-// What a relation is from and to. Two relations fit together when their
-// domains have the same name. `elements` is every element, when they can be
-// listed; `same` is equality in the domain, which for terms with binding
-// is equality up to bound names.
+// A carrier includes its equality. Independently declared ordinary finite
+// domains can agree when they list the same values in a different order.
+fun value_equal(a, b): a == b
 class Domain(name :: String, elements :: maybe(List), same):
+  nonfinal
   constructor
-  | (name :: String): super(name, #false, fun (a, b): a == b)
-  | (name :: String, elements :: maybe(List)): super(name, elements, fun (a, b): a == b)
+  | (name :: String): super(name, #false, value_equal)
+  | (name :: String, elements :: maybe(List)): super(name, elements, value_equal)
   | (name :: String, elements :: maybe(List), same): super(name, elements, same)
   method is_finite() :: Boolean: elements != #false
-  method fits(other :: Domain) :: Boolean: name == other.name
+  method carrier_key(): [#'domain, name, Set.by(===){same}, elements && Set(& elements)]
+  method fits(other :: Domain) :: Boolean: this === other || carrier_key() == other.carrier_key()
   method member(x, xs :: List) :: Boolean: for any (y in xs): same(x, y)
   // a list without repeats, by this domain's equality
   method distinct(xs :: List) :: List:
@@ -298,7 +299,9 @@ class Relation(name :: String, source :: Domain, target :: Domain,
   // R;S: x to z when x R y and y S z for some y. The y is kept.
   method compose(other :: Relation) :: Relation:
     unless target.fits(other.source)
-    | error(~who: #'compose,
+    | when target.name == other.source.name
+      | error(~who: #'compose, "incompatible carriers named " ++ target.name ++ " in " ++ name ++ " and " ++ other.name)
+      error(~who: #'compose,
             name ++ " ends in " ++ target.name ++ ", but " ++ other.name ++ " starts from "
               ++ other.source.name)
     let middle = target
@@ -434,11 +437,18 @@ class Relation(name :: String, source :: Domain, target :: Domain,
 
 
 // The judgment with some positions fixed, as a relation between two others
+class JudgmentDomain(language):
+  extends Domain
+  override method carrier_key(): [#'judgment, Set.by(===){language}, name]
+
+fun judgment_domain(judgment :: JudgmentHandle, at):
+  JudgmentDomain(judgment.domains()[at], #false, fun (a, b): judgment.same(a, b), judgment.language)
+
 fun judgment_view(judgment :: JudgmentHandle, fixed_at :: List, fixed :: List,
                   source_at :: Int, target_at :: Int, source_given, target_given) :: Relation:
   let n = judgment.arity()
   fun domain(given, at) :: Domain:
-    given || Domain(judgment.domains()[at], #false, fun (a, b): judgment.same(a, b))
+    given || judgment_domain(judgment, at)
   let source :: Domain = domain(source_given, source_at)
   let target :: Domain = domain(target_given, target_at)
   // a term for every position, from those fixed and the two asked about;
@@ -476,6 +486,15 @@ fun judgment_view(judgment :: JudgmentHandle, fixed_at :: List, fixed :: List,
 
 // the pairs given, and no others
 fun Relation.from_pairs(name :: String, source :: Domain, target :: Domain, pairs :: List) :: Relation:
+  fun check_value(domain :: Domain, value):
+    when domain.is_finite() && !domain.member(value, domain.elements)
+    | error(~who: #'from_pairs, name ++ " has " ++ written(value) ++ " outside domain " ++ domain.name)
+  for (row in pairs):
+    match row
+    | [x, y]:
+        check_value(source, x)
+        check_value(target, y)
+    | ~else: error(~who: #'from_pairs, name ++ " expected a two-element row, got " ++ written(row))
   Relation(name, source, target,
            fun (x, y):
              for List (p :: List in pairs):
@@ -598,8 +617,7 @@ fun DependentRelation.from_judgment(judgment :: JudgmentHandle,
   | error(~who: #'from_judgment,
           judgment.name ++ " as a family needs three positions: an index, a source and a target")
   DependentRelation(judgment.name,
-                    index || Domain(judgment.domains()[index_at], #false,
-                                    fun (a, b): judgment.same(a, b)),
+                    index || judgment_domain(judgment, index_at),
                     fun (i):
                       judgment_view(judgment, [index_at], [i], source_at, target_at, source, target))
 

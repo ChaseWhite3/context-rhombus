@@ -1,5 +1,5 @@
 #lang rhombus
-// Writes Cat.v, the terms and axioms of 1.1 as Rocq definitions:
+// Writes Cat.v and Allegory.v as Rocq definitions:
 //
 //   racket export.rhm
 //
@@ -7,5 +7,7 @@
 import:
   "../../rhombus-redex/redex.rhm" open
   "../1.1-basic-definitions.rhm" open
+  "../allegory.rhm" open
 
 rocq(Cat, "Cat.v")
+rocq(Allegory, "Allegory.v")

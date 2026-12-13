@@ -4,10 +4,10 @@ Reflex lets you explore a Redex model from its Racket source in VS Code. Use **R
 
 ## Install in VS Code
 
-In desktop VS Code 1.102 or newer, run **Extensions: Install from VSIX…** from the Command Palette and select [reflex-0.15.2.vsix](reflex-0.15.2.vsix). You can also install it from a terminal in this directory.
+In desktop VS Code 1.102 or newer, run **Extensions: Install from VSIX…** from the Command Palette and select [reflex-0.18.0.vsix](reflex-0.18.0.vsix). You can also install it from a terminal in this directory.
 
 ```sh
-code --install-extension ./reflex-0.15.2.vsix
+code --install-extension ./reflex-0.18.0.vsix
 ```
 
 VS Code needs `racket` on its PATH and the Redex packages your model imports. If you installed **Redex Proof Explorer** previously, uninstall that extension when switching to **Reflex**. VS Code lists them under separate extension IDs.

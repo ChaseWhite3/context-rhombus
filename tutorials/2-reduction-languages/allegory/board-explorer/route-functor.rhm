@@ -1,0 +1,195 @@
+#lang rhombus
+
+import:
+  "hardware.rhm" as hw
+  "hardware.rhm".WireEvidence
+  "../finite-arrow.rhm".arrow_relation
+  "../../../../rhombus-redex/relations.rhm" open
+
+export:
+  Via
+  decode_witness
+  witness_paths
+  circuit_zoom
+  RouteReview
+  start_review
+  route_label
+  contact_label
+
+class Via(branch, points)
+
+// Read the derivation in path order. A join selects a proof, a composition
+// supplies an intermediate value, and the wire itself supplies its label.
+fun decode_witness(source, reason, target):
+  def mutable points = [source]
+  def mutable labels = []
+  fun visit(proof):
+    match proof
+    | WireEvidence(label, inner):
+        labels := labels.add(label)
+        visit(inner)
+    | Through(mid, left, right):
+        visit(left)
+        points := points.add(mid)
+        visit(right)
+    | OnLeft(inner): visit(inner)
+    | OnRight(inner): visit(inner)
+    | ~else: #void
+  visit(reason)
+  Via(String.join(labels, " → "), points.add(target))
+
+fun witness_paths(relation :: Relation):
+  for List:
+    each x in relation.source.listed(#'witness_paths)
+    each y in relation.solve(x)
+    each reason in relation.derive(x, y)
+    decode_witness(x, reason, y).points
+
+// A board path is a starting port and an ordered list of named arrows.
+// The schematic is a simple directed graph of contacts and table rows.
+// Equality there compares the entire contact sequence, including its start.
+class Wire(name, source, target)
+class BoardRoute(start, wires):
+  method target(): if wires == [] | start | wires.last.target
+  method then_route(next):
+    unless target() == next.start | error("Board routes meet at different ports.")
+    BoardRoute(start, wires ++ next.wires)
+
+fun contact_label(points): String.join(points.map(to_string), " → ")
+fun route_label(route):
+  if route.wires == []
+  | "Identity at " +& route.start
+  | String.join(route.wires.map(fun (wire): wire.name), " → ")
+
+// Walk both DAGs to their leaves. Revisiting a vertex on the current path
+// makes the free path category infinite, so a finite check cannot succeed.
+fun enumerate_paths(starts, identity, target, successors, extend):
+  fun visit(path, seen):
+    def at = target(path)
+    when at in seen | error("Cycle at " +& at ++ ". Exhaustive finite enumeration is unavailable.")
+    for values(paths = [path]) (edge in successors(at)):
+      paths ++ visit(extend(path, edge), seen.add(at))
+  for values(paths = []) (start in starts): paths ++ visit(identity(start), Set())
+
+class Audit(routes, schematics, identities, compositions)
+class Zoom(ports, images, segments):
+  method outgoing(port):
+    for List (wire in images.keys()):
+      keep_when wire.source == port
+      wire
+
+  method expand(route):
+    for values(points = [route.start]) (wire in route.wires):
+      unless points.last == wire.source | error("Disconnected board route.")
+      points ++ images[wire].drop(1)
+
+  // Match the actual schematic contacts against each outgoing wire image.
+  // Keep every possible parse so an ambiguous inverse produces a counterexample.
+  method recover(points):
+    cond
+    | points == [] || !(points[0] in ports): []
+    | points.length() == 1: [BoardRoute(points[0], [])]
+    | ~else:
+        for values(routes = []) (wire in outgoing(points[0])):
+          def image = images[wire]
+          if image.length() > 1 && image.length() <= points.length() && points.take(image.length()) == image
+          | routes ++ (for List (suffix in recover(points.drop(image.length()-1))):
+                         BoardRoute(points[0], [wire]).then_route(suffix))
+          | routes
+
+  method verify():
+    for ((wire, points) in images):
+      unless wire.source in ports && wire.target in ports && points.length() >= 2
+             && points[0] == wire.source && points.last == wire.target
+      | error("Ill-typed expansion for " ++ wire.name)
+      for (a in points, b in points.drop(1)):
+        unless [a,b] in segments | error("Missing schematic connection " ++ contact_label([a,b]))
+
+    def routes = enumerate_paths(ports, fun (p): BoardRoute(p, []), fun (r): r.target(),
+                                 fun (p): outgoing(p), fun (r,w): r.then_route(BoardRoute(w.source,[w])))
+    def all_paths = enumerate_paths(ports, fun (p): [p], fun (p): p.last,
+                                    fun (p): segments.filter(~keep: fun (s): s[0] == p),
+                                    fun (p,s): p.add(s[1]))
+    def schematics = all_paths.filter(~keep: fun (p): p.last in ports)
+    def mutable identities = 0
+    def mutable compositions = 0
+    for (route in routes):
+      def points = expand(route)
+      unless recover(points) == [route]
+      | error("Cannot uniquely recover " ++ route_label(route) ++ " from " ++ contact_label(points))
+      when route.wires == []
+      | unless points == [route.start]
+        | error("Identity failed at " +& route.start)
+        identities := identities+1
+      for (next in routes):
+        when route.target() == next.start
+        | def joined = route.then_route(next)
+          unless expand(joined) == (points ++ expand(next).drop(1))
+          | error("Composition failed for " ++ route_label(joined))
+          compositions := compositions+1
+
+    // Coverage is a separate property. Enumerate the target paths from its
+    // own wiring tables, so an omitted board generator cannot hide a path.
+    for (points in schematics):
+      def recovered = recover(points)
+      unless recovered.length() == 1 && expand(recovered[0]) == points
+      | error("No unique board route for " ++ contact_label(points))
+    Audit(routes,schematics,identities,compositions)
+
+def data = Wire("SDA", #'bus_1, #'hat_0)
+def clock = Wire("SCL", #'bus_1, #'hat_0)
+def output = Wire("Output 1", #'hat_0, #'channel_1)
+fun generator_image(relation):
+  match witness_paths(relation)
+  | [points]: points
+  | ~else: error("Expected one schematic path for " ++ relation.name)
+
+def circuit_zoom:
+  def segments:
+    for values(rows = []) (arrow in [hw.sda,hw.scl,hw.hat_sda,hw.hat_scl,hw.output_1]):
+      rows ++ arrow_relation(arrow).pairs()
+  Zoom([#'bus_1,#'hat_0,#'channel_1],
+       {data: generator_image(hw.sda_to_hat), clock: generator_image(hw.scl_to_hat),
+        output: generator_image(arrow_relation(hw.output_1))},
+       segments)
+
+// In schematic mode the only selected value is the contact sequence.
+// Reversing a zoom works just as well for a path picked directly here.
+class RouteReview(audit, selected, schematic):
+  method choices(): if schematic | audit.schematics | audit.routes
+  method points(): if schematic | selected | circuit_zoom.expand(selected)
+  method board(): if schematic | circuit_zoom.recover(selected)[0] | selected
+  method zoom_in(): RouteReview(audit, points(), #true)
+  method zoom_out(): RouteReview(audit, board(), #false)
+
+fun start_review(witness = #false):
+  def audit = circuit_zoom.verify()
+  cond
+  | witness && witness in audit.schematics: RouteReview(audit,witness,#true)
+  | ~else:
+      // Inside a GPIO leg, select the first complete route through that pin.
+      def extension = witness && audit.schematics.find(fun (path):
+                                                         path.length() > witness.length()
+                                                           && path.take(witness.length()) == witness)
+      def first = if extension | circuit_zoom.recover(extension)[0] | BoardRoute(data.source,[data,output])
+      RouteReview(audit,first,#false)
+
+module main:
+  def audit = circuit_zoom.verify()
+  for (points in audit.schematics):
+    println(contact_label(points) ++ "   ↦   " ++ route_label(circuit_zoom.recover(points)[0]))
+  println("Verified " +& audit.routes.length() +& " routes, " +& audit.identities
+            +& " identities and " +& audit.compositions +& " composable pairs.")
+
+module test:
+  def audit = circuit_zoom.verify()
+  check [audit.routes.length(),audit.schematics.length(),audit.identities,audit.compositions] ~is [8,8,3,15]
+  check circuit_zoom.recover([#'bus_1,#'gpio_3,#'hat_0,#'channel_1]) ~is [BoardRoute(#'bus_1,[clock,output])]
+  check circuit_zoom.recover([#'hat_0]) ~is [BoardRoute(#'hat_0,[])]
+  check circuit_zoom.recover([#'bus_1,#'channel_1]) ~is []
+  def collapsed = circuit_zoom with (images = circuit_zoom.images.set(clock,circuit_zoom.images[data]))
+  check collapsed.verify() ~throws "uniquely recover"
+  def extra_wire = circuit_zoom with (segments = circuit_zoom.segments.add([#'bus_1,#'hat_0]))
+  check extra_wire.verify() ~throws "No unique board route"
+  def cyclic = circuit_zoom with (segments = circuit_zoom.segments.add([#'hat_0,#'bus_1]))
+  check cyclic.verify() ~throws "Cycle"

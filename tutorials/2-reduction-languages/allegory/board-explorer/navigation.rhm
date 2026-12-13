@@ -1,0 +1,400 @@
+#lang rhombus
+
+import:
+  rhombus/runtime_path
+  rhombus/shrubbery
+  rhombus/meta open
+  "../finite-arrow.rhm" open
+  "../allegory-space.rhm".allegory
+  "hardware.rhm":
+    expose:
+      bus_to_output
+      output_hat
+      output_1
+  "route-functor.rhm" open
+  "../../../../rhombus-redex/relations.rhm" open
+  "../../../../redex-proof-explorer/vscode/racket/space-completion.rkt" as compiler
+
+export:
+  Entry
+  Choice
+  Scene
+  View
+  root
+  follow
+  inspect
+  photo_path
+  picture_region
+  photo_crop
+  hit
+  fit_scale
+  card_y
+  node_rect
+  picture_focus
+  photo_polygon
+  photo_callout
+  board_crop
+
+runtime_path.def patch_path: "patch.rhm"
+runtime_path.def photo_path: "raspberry-pi-5.jpg"
+
+// before/after describe the insertion point, just as they do in Reflex.
+// Opening a macro moves inside its parentheses. Following a relation leaves
+// the cursor after the selected binding and its lexical composition operator.
+class Entry(before, after, title, opaque = #false, finished = #false, circuit_body = #false)
+class Choice(id, label, note, picture, call, ends)
+class Scene(space, source, join, choices, witnesses = #false, prefixes = #false)
+class SourceTrace(target, groups)
+class SourceGroup(source, routes)
+
+def hat_to_terminal = arrow_relation(output_1)
+
+// A source inquiry sits on top of the terminal view. Dismissing it restores
+// the same route and witness index without popping the navigation trail.
+class View(entry, scene = #false, hover = #false, problem = #false, witness_index = 0, trace = #false, review = #false):
+  method current_path():
+    cond
+    | !scene: #false
+    | scene.witnesses: scene.witnesses != [] && scene.witnesses[witness_index]
+    | scene.prefixes && scene.prefixes.length() == 1: scene.prefixes[0]
+    | ~else: #false
+
+  method output_target():
+    cond
+    | !scene || !scene.witnesses || scene.source != bus_to_output.target.name: #false
+    | scene.witnesses != []: scene.witnesses[witness_index].last
+    | bus_to_output.target.elements.length() == 1: bus_to_output.target.elements[0]
+    | ~else: #false
+  method output_scope(bindings):
+    fun terminal_owner(points):
+      // A continuation can visit a terminal more than once. The preceding
+      // HAT is the owner even when another HAT uses the same channel number.
+      points.reverse().drop(1).find(fun (p): p != points.last && !(p in hat_to_terminal.target.elements))
+    def owner:
+      cond
+      | review && !(review is_a String):
+          def points = review.points()
+          cond
+          | points.last in hat_to_terminal.target.elements:
+              if points.length() > 1
+              | terminal_owner(points)
+              | match hat_to_terminal.sources(points.last)
+                | [only]: only
+                | ~else: #false
+          | points.last in hat_to_terminal.source.elements || bindings.has_key(points.last): points.last
+          | points.last in bus_to_output.source.elements: output_hat
+          | ~else: #false
+      | !scene: entry == root && output_hat
+      | scene.source == hat_to_terminal.source.name:
+          def path = current_path()
+          def paths = if path | [path] | scene.prefixes || []
+          def owners = Set(& paths.map(fun (p): p.last))
+          if owners.length() == 1 | paths[0].last | #false
+      | scene.source == hat_to_terminal.target.name:
+          def path = current_path()
+          path && terminal_owner(path)
+      | scene.space in {"bench","board"} || scene.source in {"I2CBus","SDA","SCL"}:
+          // The assembly's Outputs shortcut explicitly enters this HAT.
+          output_hat
+      | ~else: #false
+    bindings.get(owner,#false)
+  method trace_sources():
+    def target = output_target()
+    if target | this with (trace = sources_of_output(target)) | this
+  method close_trace(): this with (trace = #false)
+
+def root = Entry("hardware(", ")", "Hardware bench")
+
+// Coordinates are in the photograph's 680 × 453 reference frame. Each list
+// follows the component's outline, including the diagonal GPIO header.
+def pictures = {
+  "pi5.board": ["Raspberry Pi 5", "Explore the chips and GPIO header.",
+                [[89,211], [401,68], [488,29], [590,194], [578,265], [214,408]]],
+  "pi5.rp1": ["RP1 I/O controller", "I²C controller · data and clock",
+              [[344,172], [392,152], [424,189], [372,211]]],
+  "pi5.i2c1": ["I²C bus 1", "GPIO header · SDA and SCL",
+               [[117,189], [339,99], [348,144], [126,225]]]
+}
+def circuit_notes = {
+  "SDA": "GPIO 2 · physical pin 3",
+  "SCL": "GPIO 3 · physical pin 5",
+  "Sequent16uout": "Sequent 16uout · output HAT",
+  "OutputTerminal": "Analog output · channel 1"
+}
+
+fun picture_region(key): pictures.get(key, [#false, #false, []])[2]
+
+fun sources_of_output(target, relation :: Relation = bus_to_output):
+  def groups:
+    for List (source in relation.sources(target)):
+      def routes = for List (reason in relation.derive(source, target)): decode_witness(source, reason, target)
+      SourceGroup(source, routes)
+  SourceTrace(target, groups)
+
+fun route_witnesses(expression, path, ~prefix: prefix = #false):
+  // Resolve the exact expression shown by the GUI with the patch's imports,
+  // aliases and local definitions. Its value retains the original relation.
+  def mod = ModulePath('file($(path.string()))')
+  Evaluator.instantiate(mod)
+  def raw = shrubbery.read(~in: Port.Input.open_string(expression))
+  def form:
+    if prefix
+    | match raw
+      | '$(body :: Group)': 'allegory($body)'
+      | ~else: error("Expected a circuit path.")
+    | raw
+  def route = parameterize {Evaluator.current: Evaluator.from_module(mod)}:
+                eval(form)
+  witness_paths(arrow_relation(route))
+
+fun inspect(entry, ~patch: path = patch_path):
+  if entry.opaque
+  | Scene("binding", #false, #false, [])
+  | block:
+      def source = filesystem.read_string(path) ++ "\n" ++ entry.before
+      def answer = compiler.complete(path, source, entry.after)
+      unless answer | error("The parser did not report a space at this point.")
+      def start = answer[#'source]
+      def choices:
+        for List:
+          each item in answer[#'items]
+          def ends = item.get(#'endpoints, #false)
+          keep_when !start || (ends && ends[0] == start)
+          def id = String.snapshot(item[#'name])
+          def key = item.get(#'picture, #false)
+          def visual = pictures.get(key, #false)
+          def label = if visual | visual[0] | id
+          def note:
+            cond
+            | visual: visual[1]
+            | ends: circuit_notes.get(ends[1], ends[1])
+            | ~else: answer[#'hint]
+          Choice(id, label, note, visual && key, item[#'call], ends)
+      def at_goal = !answer[#'goal] || start == answer[#'goal]
+      def witnesses = entry.finished && at_goal && route_witnesses(entry.finished, path)
+      // Evaluate an unfinished circuit in the patch's relation space, before
+      // the outer RP1 macro requires it to reach OutputTerminal.
+      def prefixes:
+        cond
+        | witnesses || !entry.circuit_body: #false
+        | entry.circuit_body == "": (for List (bus in bus_to_output.source.elements): [bus])
+        | ~else:
+            // A custom binding can be navigable even when its finite rows
+            // cannot be inspected. Keep its lexical choices available.
+            try:
+              route_witnesses(entry.circuit_body,path,~prefix: #true)
+              ~catch _ :: Exn.Fail: #false
+      Scene(answer[#'space], start, answer[#'join], choices.sort(fun (a, b): a.id < b.id), witnesses, prefixes)
+
+fun follow(entry, scene, choice):
+  def prefix = entry.before ++ choice.id
+  cond
+  | choice.call:
+      def circuit = choice.picture in {"pi5.rp1","pi5.i2c1"}
+      Entry(prefix ++ "(", ")" ++ entry.after, choice.label, #false, #false, circuit && "")
+  | choice.ends && scene.join:
+      def body:
+        cond
+        | !entry.circuit_body: #false
+        | entry.circuit_body == "": choice.id
+        | ~else: entry.circuit_body ++ " " ++ scene.join ++ " " ++ choice.id
+      Entry(prefix ++ " " ++ scene.join ++ " ", entry.after, choice.ends[1], #false, prefix ++ entry.after, body)
+  | ~else: Entry(prefix, entry.after, choice.label, #true)
+
+// Crop coordinates use the same reference frame as the component polygons.
+def board_crop = [60, 56, 400]
+fun photo_crop(scene): if scene.space == "board" | board_crop | [0, 0, 680]
+
+// Frame the selected package in the same 3:2 viewport as the board.
+fun picture_focus(key):
+  def pts = picture_region(key)
+  def xs = pts.map(fun (pt): pt[0])
+  def ys = pts.map(fun (pt): pt[1])
+  def l = math.min(& xs)
+  def r = math.max(& xs)
+  def t = math.min(& ys)
+  def b = math.max(& ys)
+  def span = math.min(680, 1.4 * math.max(r-l, (b-t)*1.5))
+  [math.max(0, math.min(680-span, (l+r-span)/2)),
+   math.max(0, math.min((680-span)*2/3, (t+b-span*2/3)/2)), span]
+
+fun photo_polygon(c, crop):
+  def [left,top,span] = crop
+  for List ([x,y] in picture_region(c.picture)): [28+(x-left)*600/span,100+(y-top)*600/span]
+
+// Attach the tag to the silhouette where its leader actually crosses the
+// component edge. The long header has clear space above it in the photo.
+fun photo_callout(c, pts):
+  def cx = (for math.sum ([x,y] in pts): x) / pts.length()
+  def edges:
+    for List:
+      each i in 0 .. pts.length()
+      def [x1,y1] = pts[i]
+      def [x2,y2] = pts[(i+1) mod pts.length()]
+      keep_when (x1 > cx) != (x2 > cx)
+      y1+(y2-y1)*(cx-x1)/(x2-x1)
+  def above = c.picture == "pi5.i2c1"
+  def cy = if above | math.min(& edges) | math.max(& edges)
+  def w = 18+8*c.id.length()
+  def x = math.min(620-w, math.max(36,cx-w/2))
+  def y = math.max(110,math.min(468, cy+(if above | -32 | 9)))
+  [[x,y,w,23],[cx,cy],[cx,if above | y+23 | y]]
+
+// Schematic sockets are also navigation targets. Painting, picking and the
+// camera all use these same bounds in logical canvas coordinates.
+fun node_rect(scene, i):
+  def n = scene.choices.length()
+  def pitch = math.min(98, 240/math.max(1,n))
+  def h = math.min(66, pitch-4)
+  [363, 308 + (i-(n-1)/2)*pitch - h/2, 228, h]
+
+fun fit_scale(w, h): math.min(w / 960, h / 560)
+fun card_y(i): 148 + i * 86
+fun inside(x, y, left, top, w, h):
+  left <= x && x <= left + w && top <= y && y <= top + h
+
+// Ray crossing works for the board silhouette and the narrow header alike.
+fun in_polygon(x, y, points):
+  def mutable crossed = #false
+  for (i in 0 .. points.length()):
+    def [ax, ay] = points[i]
+    def [bx, by] = points[(i + 1) mod points.length()]
+    when (ay > y) != (by > y) && x < ax + (bx - ax) * (y - ay) / (by - ay)
+    | crossed := !crossed
+  crossed
+
+// Paint and hit testing share a letterboxed 960 × 560 logical canvas.
+fun hit(scene, width, height, px, py):
+  def k = fit_scale(width, height)
+  if k <= 0
+  | #false
+  | block:
+      def x = (px - (width - 960*k)/2) / k
+      def y = (py - (height - 560*k)/2) / k
+      def [left, top, span] = photo_crop(scene)
+      for any (c in scene.choices, i in 0 ..):
+        def card = inside(x, y, 654, card_y(i), 278, 70)
+        def shape:
+          if c.picture
+          | block:
+              def pts = photo_polygon(c,[left,top,span])
+              def tag = photo_callout(c,pts)[0]
+              !scene.witnesses && inside(x,y,28,100,600,400) && (in_polygon(x,y,pts) || inside(x,y, & tag))
+          | !scene.witnesses && !(for any (other in scene.choices): other.picture) && inside(x, y, & node_rect(scene, i))
+        (card || shape) && c
+
+module test:
+  import "hardware.rhm" as hw
+  runtime_path.def continuation_patch: "tests/continuation.rhm"
+  def bench = inspect(root)
+  def bindings = {output_hat: "first device", #'hat_b: "second device"}
+  check View(root,bench).output_scope(bindings) ~is "first device"
+  def two_hats = Scene("relation","Sequent16uout",#false,[],#false,[[#'bus_1,#'hat_0],[#'bus_1,#'hat_b]])
+  check View(root,two_hats).output_scope(bindings) ~is #false
+  def shared_channel = Scene("relation","OutputTerminal",#false,[],
+                             [[#'bus_1,#'hat_0,#'channel_1],[#'bus_1,#'hat_b,#'channel_1]])
+  check View(root,shared_channel).output_scope(bindings) ~is "first device"
+  check (View(root,shared_channel) with (witness_index = 1)).output_scope(bindings) ~is "second device"
+  check (View(root,shared_channel) with (witness_index = 1)).output_scope({output_hat: "first device"}) ~is #false
+  check bench.space ~is "bench"
+  def board_id = hit(bench, 960, 560, 308, 300)
+  check board_id.id ~is "pi_5"
+  check hit(bench, 960, 560, 32, 105) ~is #false
+  def board = follow(root, bench, board_id)
+  def header = inspect(board)
+  check header.space ~is "board"
+  // The same header pin after doubling and letterboxing the canvas.
+  def bus_id = hit(header, 1920, 1200, 2*260, 2*260 + 40)
+  check bus_id.id ~is "i2c_1"
+  def bus = follow(board, header, bus_id)
+  def wires = inspect(bus)
+  check [wires.space, wires.source] ~is ["relation", "I2CBus"]
+  check wires.choices.map(fun (c): c.id) ~is ["scl", "sda"]
+  for (wire in wires.choices):
+    def pin = follow(bus, wires, wire)
+    def pins = inspect(pin)
+    check pins.choices.map(fun (c): c.id) ~is ["hat_" ++ wire.id]
+    def hat = follow(pin, pins, pins.choices[0])
+    def channels = inspect(hat)
+    check channels.choices.map(fun (c): c.id) ~is ["output_1"]
+    def end = follow(hat, channels, channels.choices[0])
+    def final_scene = inspect(end)
+    check final_scene.choices ~is []
+    def gpio = if wire.id == "sda" | #'gpio_2 | #'gpio_3
+    check final_scene.witnesses ~is [[#'bus_1, gpio, #'hat_0, #'channel_1]]
+    def terminal = View(end, final_scene)
+    check View(hat,channels).output_scope(bindings) ~is "first device"
+    check terminal.output_scope(bindings) ~is "first device"
+    def inquiry = terminal.trace_sources()
+    check inquiry.trace.target ~is #'channel_1
+    check inquiry.trace.groups.map(fun (g): g.source) ~is [#'bus_1]
+    def both_routes = [["SDA", [#'bus_1, #'gpio_2, #'hat_0, #'channel_1]],
+                       ["SCL", [#'bus_1, #'gpio_3, #'hat_0, #'channel_1]]]
+    check inquiry.trace.groups[0].routes.map(fun (r): [r.branch, r.points]) ~is both_routes
+    def restored = inquiry.close_trace()
+    check restored.trace ~is #false
+    check restored.entry ~is end
+    check restored.scene.witnesses[restored.witness_index] ~is [#'bus_1, gpio, #'hat_0, #'channel_1]
+    check end.finished ~is "hardware(pi_5(i2c_1(" ++ wire.id ++ " then hat_" ++ wire.id ++ " then output_1)))"
+    def extendible = inspect(end, ~patch: continuation_patch)
+    check extendible.witnesses ~is final_scene.witnesses
+    check View(end, extendible).trace_sources().trace.target ~is #'channel_1
+    check extendible.choices.map(fun (c): c.id) ~is ["stay"]
+    check hit(extendible, 960, 560, 330, 170) ~is #false
+    def stay = hit(extendible, 960, 560, 700, 170)
+    def continued = follow(end, extendible, stay)
+    def continued_paths = inspect(continued, ~patch: continuation_patch).witnesses
+    check continued_paths ~is [[#'bus_1, gpio, #'hat_0, #'channel_1, #'channel_1]]
+
+  // Both physical entrances resolve live bindings and evaluate the route.
+  def chip = hit(header,960,560,512,290)
+  check [chip.id,chip.picture] ~is ["rp1","pi5.rp1"]
+  def chip_entry = follow(board,header,chip)
+  def circuit = inspect(chip_entry)
+  check circuit.choices ~is wires.choices
+  check View(chip_entry,circuit).current_path() ~is [#'bus_1]
+  for (part in header.choices):
+    def [[x,y,w,h],_,_] = photo_callout(part,photo_polygon(part,board_crop))
+    check hit(header,960,560,x+w/2,y+h/2) ~is part
+  for (wire in circuit.choices, i in 0 ..):
+    def [x,y,w,h] = node_rect(circuit,i)
+    check hit(circuit,1920,1200,2*(x+w/2),2*(y+h/2)+40) ~is wire
+    def pin = follow(chip_entry,circuit,wire)
+    def pins = inspect(pin)
+    def hat = follow(pin,pins,pins.choices[0])
+    def channels = inspect(hat)
+    def end = follow(hat,channels,channels.choices[0])
+    def gpio = if wire.id == "sda" | #'gpio_2 | #'gpio_3
+    check View(pin,pins).current_path() ~is [#'bus_1,gpio]
+    def leg = View(hat,channels).current_path()
+    check leg ~is [#'bus_1,gpio,#'hat_0]
+    def selected = start_review(leg)
+    check route_label(selected.board()) ~is (if wire.id == "sda" | "SDA" | "SCL")
+    check start_review([#'bus_1,gpio]).board() ~is selected.board()
+    check inspect(end).witnesses ~is [[#'bus_1,gpio,#'hat_0,#'channel_1]]
+
+  // Compare labeled paths independent of the ordering of reasons in a join.
+  def output = arrow_relation(hw.output_1)
+  def expected = Set(Via("SDA", [#'bus_1, #'gpio_2, #'hat_0, #'channel_1]),
+                     Via("SCL", [#'bus_1, #'gpio_3, #'hat_0, #'channel_1]))
+  def distributed = hw.sda_to_hat.compose(output).join(hw.scl_to_hat.compose(output))
+  def swapped = hw.scl_to_hat.join(hw.sda_to_hat).compose(output)
+  for (variant in [distributed, swapped, bus_to_output]):
+    def groups = sources_of_output(#'channel_1, variant).groups
+    check groups.map(fun (g): g.source) ~is [#'bus_1]
+    check groups[0].routes.length() ~is 2
+    check Set(& groups[0].routes) ~is expected
+
+  // Both tables share the Pin domain. Only a pin present in both rows can
+  // witness a connection. Adding a second matching pin gives a second reason.
+  def buses = Domain("Bus", [#'bus])
+  def pins = Domain("Pin", [#'p2, #'p3])
+  def outputs = Domain("Output", [#'out])
+  def to_pin = Relation.from_pairs("to_pin", buses, pins, [[#'bus, #'p2]])
+  def from_pin = Relation.from_pairs("from_pin", pins, outputs, [[#'p3, #'out]])
+  check witness_paths(to_pin.compose(from_pin)) ~is []
+  check sources_of_output(#'unconnected).groups ~is []
+  check View(bus, wires).output_target() ~is #false
+  def both_pins = Relation.from_pairs("both_pins", buses, pins, [[#'bus, #'p2], [#'bus, #'p3]])
+  def either_pin = Relation.from_pairs("either_pin", pins, outputs, [[#'p2, #'out], [#'p3, #'out]])
+  check witness_paths(both_pins.compose(either_pin)) ~is [[#'bus, #'p2, #'out], [#'bus, #'p3, #'out]]

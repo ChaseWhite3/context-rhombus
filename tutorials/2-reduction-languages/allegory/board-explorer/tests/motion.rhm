@@ -1,0 +1,119 @@
+#lang rhombus
+
+import:
+  draw
+  "../display.rhm".paint
+  "../route-functor.rhm" open
+  "../passage.rhm" open
+  "../navigation.rhm" open
+
+module test:
+  def pi = Choice("pi_5","Pi","board","pi5.board",#true,#false)
+  def chip = Choice("rp1","RP1","controller","pi5.rp1",#true,#false)
+  def wire = Choice("sda","SDA","physical pin 3",#false,#false,["I2CBus","SDA"])
+  def bench = Scene("bench",#false,#false,[pi])
+  def board = Scene("board",#false,#false,[chip])
+  def bus = Scene("relation","I2CBus","then",[wire])
+  def mutable v = View(root)
+  def mutable travel = #false
+  def mutable deliver = #false
+  def mutable tick = #false
+  def mutable clock = 0
+  def nav = navigator(fun (view,cross): (block: v := view; travel := cross),
+                      fun (entry,done): deliver := done,
+                      fun (cb): tick := cb,
+                      fun (): clock)
+  fun elapse(ms):
+    clock := clock+ms
+    def cb = tick
+    tick := #false
+    cb()
+
+  deliver(bench,#false)
+  nav.enter(pi)
+  check travel.position ~is 0
+  elapse(1300)
+  check travel.position ~is reveal_at
+  check tick ~is #false // no timers spin while the compiler is working
+  def stale = deliver
+  nav.back()
+  check travel.position ~is reveal_at
+  check travel.inward ~is #false
+  // A late reply can warm the cache without reopening the abandoned route.
+  stale(board,#false)
+  elapse(900)
+  check [v.entry,v.scene,travel] ~is [root,bench,#false]
+
+  nav.enter(pi)
+  check v.scene ~is board
+  elapse(820)
+  check travel ~is #false
+  nav.enter(chip)
+  nav.enter(wire) // repeated input during a transition cannot skip a level
+  elapse(1000)
+  deliver(bus,#false)
+  elapse(820)
+  check [v.entry.title,v.scene,travel] ~is ["RP1",bus,#false]
+
+  nav.enter(wire)
+  elapse(100)
+  def before = travel.position
+  def abandoned_tick = tick
+  nav.back()
+  check travel.position ~is before
+  abandoned_tick()
+  check travel.position ~is before
+  elapse(820)
+  check v.scene ~is bus
+
+  nav.back()
+  nav.set_motion(#false)
+  check [v.scene,travel] ~is [board,#false]
+  nav.enter(chip)
+  check [v.scene,travel] ~is [bus,#false]
+  nav.enter(wire)
+  deliver(#false,"Cannot resolve this binding.")
+  check v.problem ~is "Cannot resolve this binding."
+  nav.back()
+  check v.scene ~is bus
+
+  check camera_crop(bench,pi,0) ~is photo_crop(bench)
+  check camera_crop(bench,pi,1) ~is photo_crop(board)
+  check camera_crop(board,chip,1) ~is picture_focus(chip.picture)
+  for (t in [0,0.2,0.5,0.7,1]):
+    def [l,top,w] = camera_crop(board,chip,t)
+    for ([x,y] in picture_region(chip.picture)):
+      check (l <= x && x <= l+w && top <= y && y <= top+w*2/3) ~is #true
+
+  // Render both directions to an offscreen canvas with letterboxing. The
+  // picture at a given position must be independent of travel direction.
+  def photo = draw.Bitmap.read(photo_path)
+  def parent = View(follow(root,bench,pi),board,chip.id)
+  def child = View(follow(parent.entry,board,chip),bus)
+  fun pixels(p,inward):
+    def bitmap = draw.Bitmap([640,420])
+    paint(bitmap.make_dc(),if inward | child | parent,photo,Crossing(parent,chip,child,p,inward))
+    bitmap.argb_pixels().snapshot()
+  check (pixels(0.70,#true) == pixels(0.70,#false)) ~is #true
+  check (pixels(0,#true) == pixels(0.70,#true)) ~is #false
+  check (pixels(0.70,#true) == pixels(1,#true)) ~is #false
+
+
+  // Choose a schematic directly, then recover a different board route than
+  // the one that opened the review. Closing restores the underlying scene.
+  nav.check_routes()
+  nav.zoom_route()
+  def picked = [#'bus_1,#'gpio_3,#'hat_0,#'channel_1]
+  nav.select_route(picked)
+  nav.back()
+  check route_label(v.review.selected) ~is "SCL → Output 1"
+  nav.set_motion(#true)
+  nav.zoom_route()
+  elapse(240)
+  def reversed_at = travel.position
+  nav.back()
+  check travel.position ~is reversed_at
+  check route_label(v.review.selected) ~is "SCL → Output 1"
+  elapse(1000)
+  nav.close_routes()
+  check [v.review,v.scene] ~is [#false,bus]

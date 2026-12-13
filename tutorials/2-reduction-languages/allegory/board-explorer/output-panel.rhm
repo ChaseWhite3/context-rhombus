@@ -1,0 +1,258 @@
+#lang rhombus
+
+import:
+  gui
+  rhombus/thread
+  lib("racket/gui/base.rkt").#{queue-callback} as queue_gui
+  "output-simulation.rhm" open
+  "terminal-motion.rhm" open
+  "display.rhm":
+    expose:
+      paint_terminal_workspace
+      paint_output_comparison
+      paint_swap_comparison
+
+export output_panel
+
+fun comparison_view(pair, close):
+  def end = pair.writes.trace.length()
+  def step = gui.Obs(end)
+  fun describe_at(run,index):
+    if index < run.trace.length() | run.trace[index].description() | ""
+  def rows:
+    for Array (i in 0 .. end):
+      Array(to_string(i+1),describe_at(pair.broadcast,i),describe_at(pair.writes,i))
+  def settings_result = if pair.same_final_settings() | "Final settings match" | "Final settings differ"
+  def trace_result = if pair.same_trace() | "identical traces" | "different traces"
+  fun choose_step(event,_,index):
+    when event in {#'select,#'double_click} && index is_a Int
+    | step.value := index+1
+  gui.VPanel(
+    ~align: [#'left,#'top], ~spacing: 7, ~margin: [10,8],
+    gui.HPanel(
+      ~stretch: [#true,#false], ~spacing: 12,
+      gui.Button("Back to outputs", ~action: close),
+      gui.Label(settings_result ++ " · " ++ trace_result)),
+    gui.Canvas(step,fun (dc,n): paint_output_comparison(dc,pair,n),~min_size: [710,160],~stretch: [#true,#false]),
+    gui.Slider(~label: "Replay step", ~min_value: 0, ~max_value: end, ~value: step,
+               ~action: fun (n): step.value := n),
+    gui.Table(
+      ["Step","Broadcast (" +& pair.broadcast.trace.length() ++ " command)",
+       "Individual writes (" +& end ++ " commands)"],rows,
+      ~label: "Command traces from the same starting settings",
+      ~selection: step.map(fun (n): n > 0 && n-1),
+      ~style: [#'single,#'column_headers],
+      ~column_widths: [[0,74],[1,290],[2,290]], ~action: choose_step))
+
+fun swap_comparison_view(start,swap,close):
+  def current = "Current output settings"
+  def example = "Example pair (0 V, 5 V)"
+  def source = gui.Obs(if start[swap.first-1] == start[swap.second-1] | example | current)
+  fun experiment(choice):
+    def initial = if choice == current | start | start.set(swap.first-1,0).set(swap.second-1,5000)
+    compare_swap_and_write(initial,swap)
+  gui.VPanel(
+    ~align: [#'left,#'top], ~spacing: 10, ~margin: [10,8],
+    gui.HPanel(
+      ~stretch: [#true,#false], ~spacing: 12,
+      gui.Button("Back to outputs", ~action: close),
+      gui.Choice([current,example], ~label: "Starting settings", ~selection: source,
+                 ~action: fun (choice): source.value := choice)),
+    gui.Canvas(source.map(experiment),paint_swap_comparison,~min_size: [710,310],~stretch: [#true,#false]),
+    gui.Label("The identity and this swap form the two-element group C₂. Two swaps act as the identity."),
+    gui.Label("Each write round sets both outputs to 5 V. Repeating it keeps both at 5 V."))
+
+fun output_panel(scope,first,second,schematic,player,return_to_board):
+  def session = gui.Obs(scope)
+  def live = session.map(fun (bound): bound.run)
+  def physical = scope.hardware()
+  def selected = gui.Obs(first)
+  def partner = gui.Obs(second)
+  def distinct = gui.Obs.combine(fun (a,b): a != b,selected,partner)
+  def detail = gui.Obs(#false)
+  def zoom = gui.Obs(if schematic | 1 | 0)
+  def in_schematic = gui.Obs(schematic)
+  def playback = gui.Obs(#false)
+  def inspected = gui.Obs(#false)
+  def trace_index = gui.Obs(#false)
+  def mutable live_pair = #false
+  def idle = gui.Obs(#true)
+  def status = gui.Obs("Ready")
+  def editing = gui.Obs.combine(fun (ready,step): ready && !step,idle,inspected)
+  def can_swap = gui.Obs.combine(fun (edit,pair): edit && pair,editing,distinct)
+  fun close_detail(): detail.value := #false
+  fun clear_playback():
+    player.cancel()
+    playback.value := #false
+    inspected.value := #false
+    trace_index.value := #false
+    when live_pair
+    | selected.value := live_pair[0]
+      partner.value := live_pair[1]
+      live_pair := #false
+    zoom.value := (if in_schematic.value | 1 | 0)
+  fun focus_channel(channel):
+    when channel == partner.value && selected.value != channel | partner.value := selected.value
+    selected.value := channel
+  fun leave_playback():
+    live_pair := #false
+    inspected.value := #false
+    trace_index.value := #false
+    playback.value := #false
+  fun leave():
+    when idle.value
+    | player.cancel()
+      leave_playback()
+      return_to_board(in_schematic.value,selected.value,partner.value,session.value)
+  fun travel(inward,finish):
+    in_schematic.value := inward
+    def start = zoom.value
+    def end = if inward | 1 | 0
+    if start == end
+    | finish()
+    | player.play(620*math.abs(end-start),fun (t):
+                                            zoom.value := (if t >= 1 | end | start+(end-start)*t),
+                  finish)
+  fun toggle_camera():
+    player.cancel()
+    leave_playback()
+    travel(!in_schematic.value,fun (): #void)
+  fun play_step(step,history):
+    player.cancel()
+    when history
+    | live_pair := live_pair || [selected.value,partner.value]
+      def [first,second] = step.terminals(& live_pair)
+      selected.value := first
+      partner.value := second
+    inspected.value := history && step
+    trace_index.value := history && live.value.trace.length()-step.number
+    fun frame(t): playback.value := TerminalPlayback(step,t,history)
+    frame(0)
+    travel(#true,fun ():
+                   player.play(1100,frame,fun ():
+                                            unless history | playback.value := #false))
+  fun show_run(bound):
+    session.value := bound
+    def run = bound.run
+    def step = run.recorded(run.trace.length())
+    when physical
+    | status.value := (if step.problem | step.problem | "Readback confirmed")
+    when step.command is_a SwapOutputs && !step.problem | play_step(step,#false)
+  fun execute(program):
+    when editing.value
+    | clear_playback()
+      def receiver = session.value
+      cond
+      | !physical: show_run(receiver.interpret(program))
+      | ~else:
+          def [command] = program
+          idle.value := #false
+          status.value := "Sending " ++ command.description()
+          thread.Thread(fun ():
+                          try:
+                            def result = receiver.interpret(program)
+                            queue_gui(fun ():
+                                        show_run(result)
+                                        idle.value := #true)
+                            ~catch e :: Exn.Fail:
+                              queue_gui(fun ():
+                                          status.value := e.message
+                                          idle.value := #true))
+  fun choose_row(event,entries,index):
+    when idle.value && event in {#'select,#'double_click} && index is_a Int
+    | def step = entries.length()-index
+      play_step(live.value.recorded(step),#true)
+  fun pick_terminal(ev,ctx):
+    when idle.value && !in_schematic.value && zoom.value <= 0
+    | def ch = output_bank.hit(ctx.client_size.width,ctx.client_size.height,ev.x,ev.y)
+      when ch
+      | clear_playback()
+        focus_channel(ch)
+        travel(#true,fun (): #void)
+  fun mouse(ev,ctx):
+    when ev.is_button_press(#'left) | pick_terminal(ev,ctx)
+  fun key(ev,ctx):
+    cond
+    | ev.code in {#'wheel_up,#'#{wheel-up}}: pick_terminal(ev,ctx)
+    | ev.code in {#'wheel_down,#'#{wheel-down},#'escape,#'left} && idle.value && in_schematic.value: toggle_camera()
+    | ~else: #void
+  fun selected_swap(): SwapOutputs(selected.value,partner.value)
+  def current = gui.Obs.combine(fun (run,ch,other): [run.settings(),ch,other],live,selected,partner)
+  def frame = gui.Obs.combine(fun (data,z,p): [& data,z,p],current,zoom,playback)
+  fun pair_hint([settings,a,b]):
+    cond
+    | a == b: "Choose two different outputs."
+    | settings[a-1] == 0 && settings[b-1] == 0: "Set one output to 5 V to see it move."
+    | settings[a-1] == settings[b-1]: "Equal voltages. The trace records the swap."
+    | ~else: ""
+  fun newest_first(run):
+    for Array (command in run.trace.reverse(), i in 0 ..):
+      def step = run.trace.length()-i
+      def entry = run.recorded(step)
+      def change:
+        cond
+        | command is_a SwapOutputs: command.pair_text(entry.before) ++ " → " ++ command.pair_text(entry.after)
+        | physical && command is_a WriteOutput: volts(entry.before[command.channel-1]) ++ " → " ++ volts(entry.after[command.channel-1])
+        | ~else: ""
+      def prefix = if entry.problem | "Unconfirmed · " | ""
+      Array(to_string(step),prefix ++ command.description() ++ (if change == "" | "" | "    " ++ change))
+  fun simulation_controls(views): if physical | [] | views
+  fun compare_traces():
+    clear_playback()
+    detail.value := comparison_view(compare_outputs(live.value.settings()),close_detail)
+  fun reset_simulation():
+    clear_playback()
+    session.value := session.value.reset_simulation()
+  fun compare_swap():
+    clear_playback()
+    detail.value := swap_comparison_view(live.value.settings(),selected_swap(),close_detail)
+  fun scope_status(message,step):
+    cond
+    | step: step.origin ++ " · " ++ (step.problem || "Recorded step " +& step.number)
+    | physical: scope.run.origin ++ " · " ++ message
+    | ~else: scope.run.origin
+  def controls:
+    gui.VPanel(
+      ~align: [#'left,#'top], ~spacing: panel_spacing, ~margin: panel_margin,
+      gui.HPanel(
+        ~stretch: [#true,#false], ~spacing: 8,
+        gui.Button("Back to board", ~enable: idle, ~action: leave),
+        gui.Button(in_schematic.map(fun (inside): if inside | "Terminal map" | "Open schematic"), ~enable: idle, ~action: toggle_camera),
+        & simulation_controls([gui.Button("Compare traces", ~action: compare_traces),
+                               gui.Spacer(),gui.Button("Reset simulation", ~action: reset_simulation)])),
+      gui.Canvas(frame,fun (dc,data): paint_terminal_workspace(dc,& data),
+                 ~mouse: mouse, ~key: key, ~min_size: [710,terminal_canvas_height], ~stretch: [#true,#false]),
+      gui.Label(gui.Obs.combine(scope_status,status,inspected)),
+      gui.HPanel(
+        ~stretch: [#true,#false], ~spacing: 6,
+        gui.Choice(channels, ~label: "Output", ~choice_to_label: to_string,
+                   ~enable: editing, ~selection: selected,
+                   ~action: fun (ch):
+                              clear_playback()
+                              selected.value := ch),
+        gui.Button("Set to 5 V", ~enable: editing, ~action: fun (): execute([WriteOutput(selected.value,5000)])),
+        & simulation_controls([gui.Button("Broadcast 5 V", ~enable: editing, ~action: fun (): execute(five_volt_broadcast)),
+                               gui.Button("Write all 16 individually", ~enable: editing, ~action: fun (): execute(five_volt_writes))])),
+      gui.HPanel(
+        ~stretch: [#true,#false], ~spacing: 6,
+        gui.Choice(channels, ~label: "Swap with", ~choice_to_label: to_string,
+                   ~enable: editing, ~selection: partner,
+                   ~action: fun (ch):
+                              clear_playback()
+                              partner.value := ch),
+        gui.Button("Swap outputs", ~enable: can_swap,
+                   ~action: fun (): execute([selected_swap()])),
+        & simulation_controls([gui.Button("Compare swap and write", ~enable: can_swap, ~action: compare_swap)]),
+        gui.Label(gui.Obs.combine(fun (step,data): if step | "" | pair_hint(data),inspected,current))),
+      inspected.map(fun (step):
+                      if step
+                      | gui.HPanel(~stretch: [#true,#false],
+                                   gui.Label("Replaying step " +& step.number ++ " · " ++ step.command.description()),
+                                   gui.Button("Replay again", ~action: fun (): play_step(step,#true)),
+                                   gui.Button("Return to live", ~action: clear_playback))
+                      | gui.Spacer(~stretch: [#false,#false], ~min_size: [0,0])),
+      gui.Table(["Step","Command"],live.map(newest_first),
+                ~label: "Command trace · select a step to replay (newest first)",
+                ~selection: trace_index, ~enable: idle,
+                ~action: choose_row, ~style: [#'single,#'column_headers], ~column_widths: [[0,74],[1,490]]))
+  gui.VPanel(detail.map(fun (page): page || controls))

@@ -1,0 +1,20 @@
+#lang rhombus
+
+import rhombus/meta open
+export term_kind
+
+// A declaration such as "term_kind Value" introduces two lexical bindings.
+// The expression binding holds the predicate supplied after ~predicate:.
+// In "t is_a Value", Rhombus looks up Value in annotation space. Its
+// annotation checks the same function that Value(t) calls and supplies a
+// fresh static-information key. A binding checked with :: keeps that hint.
+defn.macro 'term_kind $(name :: Identifier):
+              ~predicate: $(pred :: Group)':
+  '«
+     def $name = $pred
+     statinfo.key kind_key:
+       ~and: fun (a, b): a
+       ~or: fun (a, b): a
+     annot.macro '$name':
+       annot_meta.pack_predicate('$name', '((kind_key, #true))')
+   »'

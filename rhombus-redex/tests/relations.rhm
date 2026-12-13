@@ -171,6 +171,22 @@ module test:
   check AB[3].opt() ~throws "reflexive closure"
   check AB[3].star() ~throws "transitive closure"
 
+  def strict = Domain("Pin", [#'p, #'q])
+  def coarse = Domain("Pin", [#'p, #'q], fun (x, y): #true)
+  def left = Relation.from_pairs("left", A, coarse, [[0, #'p]])
+  def right = Relation.from_pairs("right", strict, B, [[#'q, #'a]])
+  check left.compose(right) ~throws "incompatible carriers named Pin"
+  check strict.fits(Domain("Pin", [#'q, #'p])) ~is #true
+  check strict.fits(Domain("Pin", [#'p])) ~is #false
+  check Relation.from_pairs("bad input", strict, B, [[#'typo, #'a]]) ~throws "outside domain Pin"
+  check Relation.from_pairs("bad output", A, strict, [[0, #'typo]]) ~throws "outside domain Pin"
+  check Relation.from_pairs("bad row", A, strict, [[0]]) ~throws "two-element row"
+  // Membership uses the carrier's equality. Here 3 represents the listed odd value.
+  def parity = Domain("Parity", [0, 1], fun (x, y): x mod 2 == y mod 2)
+  def odd = Relation.from_pairs("odd", parity, B, [[3, #'a]])
+  check odd.holds(1, #'a) ~is #true
+  check Relation.from_pairs("free", Domain("Unlisted"), B, [[42, #'a]]).solve(42) ~is [#'a]
+
   // THE REASONS. Operations keep what their parts gave.
   def r = Relation.from_pairs("r", A, B, [[0, #'a], [0, #'b], [1, #'b]])
   def s = Relation.from_pairs("s", B, C, [[#'a, "p"], [#'b, "p"]])

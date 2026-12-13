@@ -12,9 +12,11 @@
 import:
   "../rhombus-redex/redex.rhm" open
   "../rhombus-redex/relations.rhm" open
+  "../rhombus-redex/term-kind.rhm" open
   "stlc.rhm" open
 
 export:
+  Value
   phi
   reduces
   rename_in
@@ -32,6 +34,10 @@ def phi = DependentRelation.from_judgment(types.handle, ~index: 0, ~source: 1, ~
 
 // ⟶: one relation from terms to terms. Homogeneous, so it has closures.
 def reduces = Relation.from_judgment(evaluates.handle)
+
+// Value(t), t is_a Value, and a restriction of φ all use Stlc's value grammar.
+term_kind Value:
+  ~predicate: fun (t): redex_match(Stlc, v, t)
 
 def g1 = term(Stlc, [x: Nat])
 def g2 = term(Stlc, [x: Nat, y: Bool])
@@ -153,7 +159,7 @@ module main:
             ++ show(rename_in(term(Stlc, λ x: Nat. y), #'y, x)))
   println("")
   println("φ(Γ₂) on values only, by a coreflexive:")
-  def on_values = phi.at(g2).restrict("is a value", fun (t): redex_match(Stlc, v, t))
+  def on_values = phi.at(g2).restrict("is a value", Value)
   println("  succ zero: " +& on_values.solve(term(Stlc, succ zero)).map(show)
             ++ "   succ x: " +& on_values.solve(term(Stlc, succ x)).map(show))
   println("")
@@ -259,8 +265,15 @@ module test:
   check phi.respects(s, g2, typed_pairs) ~is #true
 
   // RESTRICTING by a coreflexive
-  def is_value = fun (t): redex_match(Stlc, v, t)
-  def on_values = phi.at(g2).restrict("is a value", is_value)
+  def literal = term(Stlc, succ zero)
+  def open_term = term(Stlc, succ x)
+  check Value(literal) ~is #true
+  check literal is_a Value ~is #true
+  check Value(open_term) ~is #false
+  check open_term is_a Value ~is #false
+  // Γ₂ gives x type Nat. Thus succ x has type Nat even though it fails Value.
+  check phi.at(g2).solve(open_term) ~is [Nat]
+  def on_values = phi.at(g2).restrict("is a value", Value)
   check on_values.solve(term(Stlc, succ zero)) ~is [Nat]
   check on_values.solve(term(Stlc, succ x)) ~is []
   check on_values.derive(term(Stlc, zero), Nat)[0] is_a Through ~is #true
@@ -269,8 +282,8 @@ module test:
   check nats.pairs().length() ~is 4
   // a coreflexive is below the identity; all of it only if every element has the property
   def id = Relation.identity(terms)
-  check Relation.coreflexive(terms, "is a value", is_value).leq(id) ~is #true
-  check id.leq(Relation.coreflexive(terms, "is a value", is_value)) ~is #false
+  check Relation.coreflexive(terms, "is a value", Value).leq(id) ~is #true
+  check id.leq(Relation.coreflexive(terms, "is a value", Value)) ~is #false
   check id.leq(Relation.coreflexive(terms, "is a term", fun (t): redex_match(Stlc, t, t))) ~is #true
 
   // COMBINING compatible relations
@@ -321,7 +334,7 @@ module test:
   check Set(& phi.at(term(Stlc, [x: Nat, x: Bool])).solve(x)) ~is Set(Nat, Bool)
   // progress: a typed term is a value or steps. As coreflexives: typed ≤ value ∨ steps
   def typed = Relation.coreflexive(closed, "has a type", fun (t): phi_c.solve(t) != [])
-  def value = Relation.coreflexive(closed, "is a value", is_value)
+  def value = Relation.coreflexive(closed, "is a value", Value)
   def steps = Relation.coreflexive(closed, "steps", fun (t): step_c.solve(t) != [])
   check typed.leq(value.join(steps)) ~is #true
   // and the terms without a type show it is not vacuous
