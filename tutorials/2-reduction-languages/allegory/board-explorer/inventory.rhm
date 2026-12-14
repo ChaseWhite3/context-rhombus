@@ -3,27 +3,17 @@
 import:
   gui
   draw
-  rhombus/runtime_path
-  rhombus/meta open
+  "placements.rhm" open
+  "attachment-rack.rhm" open
   rhombus/thread
   lib("racket/gui/base.rkt").#{queue-callback} as queue_gui
   "inventory-store.rkt" as store
   "navigation.rhm".node_label
-  "device-panel.rhm".signal_panel
+  "device-panel.rhm".part_editor
 
-export inventory_sidebar
+export inventory_workspace
 
-runtime_path.def photos: "parts"
-class Part(id,label,total,photo,crop)
-def parts = [
-  Part("gp8630n","DFR1230 DAC",8,"gp8630n.jpg",[0.06,0.08,0.89,0.46]),
-  Part("sn74ahct125n","SN74AHCT125N buffer",8,"sn74ahct125n.jpg",[0.25,0.39,0.32,0.16]),
-  Part("midi","DataPoint MIDI",1,"datapoint-midi.jpg",[0.30,0.25,0.50,0.31]),
-  Part("pico","Pico 2 W",1,"pico-2-w.jpg",[0.14,0.50,0.62,0.22]),
-  Part("resistor","1 kΩ resistors",100,"edgelec-1k.jpg",[0.29,0.35,0.42,0.20])
-]
-
-fun inventory_sidebar(db,receiver):
+fun inventory_workspace(db,receiver):
   def plan = gui.Obs(store.planned_counts(db))
   def index = gui.Obs(0)
   def message = gui.Obs("")
@@ -51,7 +41,6 @@ fun inventory_sidebar(db,receiver):
                                     retry.value := problem && #true
                                     sending.value := #false))
   receiver.observe(fun (_): share())
-  def images = MutableMap{}
   fun nodes(all,part): all.get(part.id,{})
   fun available(all,part):
     math.max(0,part.total - (for math.sum (n in nodes(all,part).values()): n))
@@ -62,68 +51,189 @@ fun inventory_sidebar(db,receiver):
   fun planned_rows(all,p):
     def assigned = nodes(all,p)
     for Array (n in assigned.keys().sort()): Array(node_label(n),to_string(assigned[n]))
-  fun picture(dc :: draw.DC,part):
-    unless images.has_key(part.id)
-    | images[part.id] := draw.Bitmap.read(photos.add(part.photo))
-    def bitmap = images[part.id]
-    def [x,y,w,h] = part.crop
-    def width = bitmap.width*w
-    def height = bitmap.height*h
-    def k = math.min(dc.width/width,dc.height/height)
-    dc.save_and_restore:
-      dc.translate((dc.width-k*width)/2,(dc.height-k*height)/2)
-      dc.scale(k)
-      dc.bitmap(bitmap,~source: [[x*bitmap.width,y*bitmap.height],[width,height]])
-  def signal_part = gui.Obs(#false)
-  fun sidebar(node,connect):
+  def editor_mode = gui.Obs(#false)
+  def editor_ready = gui.Obs(#true)
+  fun workspace(body,view_sites,pick_surface,connect,~detail: detail = gui.Obs(#false)):
     def part = index.map(fun (i): parts[i])
-    def state = gui.Obs.combine(fun (all,p,n,busy): [available(all,p),nodes(all,p).get(n,0),n && !busy],
-                                plan,part,node,sending)
-    fun change(delta):
-      when node.value && !sending.value
-      | try:
-          def p = part.value
-          plan.value := store.change_plan(db,p.id,node.value,p.total,delta)
-          share()
-          ~catch e :: Exn.Fail:
-            plan.value := store.planned_counts(db)
-            message.value := e.message
-    def photo = gui.Canvas(part,picture,~min_size: [226,116], ~stretch: [#true,#false])
-    def controllable = {"gp8630n","midi","pico"}
-    fun open_controls():
-      def id = part.value.id
-      when id in controllable | signal_part.value := id
+    def sites = gui.Obs.combine(fun (s,mode): if mode | [] | s,view_sites,editor_mode)
+    def chosen = gui.Obs(#false)
+    def drag = gui.Obs(#false)
+    def over = gui.Obs(#false)
+    def mutable start_sites = []
+    def mutable source_site = #false
+    def mutable pressed_card = #false
+    def mutable origin = [0,0]
+    def mutable moved = #false
+    def location = gui.Obs.combine(fun (all,p,choice):
+                                     if choice && choice[0] == all && choice[1] == p
+                                     | choice[2]
+                                     | def site = all.find(fun (s): s.part == p)
+                                       site && site.node,
+                                   sites,part,chosen)
+    def state = gui.Obs.combine(fun (all,p,n,live,busy):
+                                  def site = live.find(fun (s): s.part == p && s.node == n)
+                                  [!busy && site && available(all,p) > 0 && #true,
+                                   !busy && live != [] && nodes(all,p).get(n,0) > 0],
+                                plan,part,location,sites,sending)
+    fun change(p,node,delta,~from: from = #false):
+      try:
+        plan.value := (if from
+                       | store.move_plan(db,p.id,from,node)
+                       | store.change_plan(db,p.id,node,p.total,delta))
+        share()
+        ~catch e :: Exn.Fail:
+          plan.value := store.planned_counts(db)
+          message.value := e.message
+    fun select(site):
+      index.value := parts.index(site.part)
+      chosen.value := [sites.value,site.part,site.node]
+    fun cancel():
+      when drag.value
+      | drag.value := #false
+        over.value := #false
+    fun begin(source,ev,p,card):
+      when !sending.value && (card || available(plan.value,p) > 0) && sites.value.find(fun (s): s.part == p)
+      | def (x,y) = source.client_to_screen(ev.x,ev.y)
+        origin := [x,y]
+        moved := #false
+        start_sites := sites.value
+        pressed_card := card
+        source_site := card && nodes(plan.value,p).get(card.node,0) > 0 && card
+        drag.value := p
+    def rack = gui.Canvas(gui.Obs.combine(fun (a,b,c,d): [a,b,c,d],sites,plan,drag,over),
+                          fun (dc,data): paint_rack(dc,& data),
+                          ~label: "Attachment points", ~min_size: [300,114], ~stretch: [#true,#false],
+                          ~mouse: fun (ev,ctx):
+                                    cond
+                                    | ev.kind == #'left_down:
+                                        def s = rack_hit(sites.value,ctx.client_size.width,ctx.client_size.height,ev.x,ev.y)
+                                        when s
+                                        | select(s)
+                                          begin(rack,ev,s.part,s)
+                                    | ~else: track(rack,ev))
+    fun card_at(x,y):
+      pick_on(rack,x,y,fun (w,h,px,py): rack_hit(sites.value,w,h,px,py))
+    fun target(x,y):
+      fun inside(_,_,_,_): #true
+      def returned = source_site && (pick_on(photo,x,y,inside) || pick_on(stock_table,x,y,inside))
+      def s = card_at(x,y) || pick_surface(drag.value,x,y)
+      if returned | #'inventory | s && s.part == drag.value && (source_site || available(plan.value,drag.value) > 0) && s
+    fun track(source,ev):
+      cond
+      | !drag.value: #false
+      | start_sites != sites.value || sending.value || (ev.kind == #'motion && !ev.is_down(#'left)):
+          cancel()
+          #false
+      | ev.kind in {#'left_up,#'motion,#'enter,#'leave}:
+          def (x,y) = source.client_to_screen(ev.x,ev.y)
+          moved := moved || math.abs(x-origin[0]) + math.abs(y-origin[1]) >= 5
+          def s = moved && target(x,y)
+          unless over.value == s | over.value := s
+          when ev.kind == #'left_up
+          | def p = drag.value
+            cancel()
+            cond
+            | !moved && pressed_card && card_at(x,y) == pressed_card: inspect_part()
+            | s == #'inventory: change(p,source_site.node,-1)
+            | s && source_site && source_site.node != s.node:
+                select(s)
+                change(p,s.node,1,~from: source_site.node)
+            | s && !source_site && available(plan.value,p) > 0:
+                select(s)
+                change(p,s.node,1)
+            | ~else: #void
+          #true
+      | ~else: #false
+    def photo = gui.Canvas(part,fun (dc :: draw.DC,p): part_image(dc,p,0,0,dc.width,dc.height),
+                           ~label: "Inventory part photo", ~min_size: [226,105], ~stretch: [#true,#false],
+                           ~mouse: fun (ev,_):
+                                     cond
+                                     | ev.kind == #'left_down:
+                                         def p = part.value
+                                         unless editor_mode.value | begin(photo,ev,p,#false)
+                                     | ~else: track(photo,ev))
+    def can_inspect = gui.Obs.combine(fun (ready,page): ready && !page,editor_ready,detail)
+    fun inspect_part():
+      when can_inspect.value && editor_mode.value != #'inspect
+      | cancel()
+        editor_mode.value := #'inspect
+    fun close_part(): when editor_ready.value | editor_mode.value := #false
+    def stock_table = gui.Table(
+      ["On hand","Free"],plan.map(stock_rows),~selection: index,~column_widths: [[0,159],[1,59]],
+      ~style: [#'single,#'column_headers], ~min_size: [226,142], ~stretch: [#true,#false], ~enable: editor_ready,
+      ~action: fun (event,_,i):
+                 when editor_ready.value && event in {#'select,#'double_click} && i is_a Int
+                 | (unless index.value == i | index.value := i)
+                   when event == #'double_click | inspect_part())
     def stock = gui.VPanel(~align: [#'left,#'top], ~spacing: 5,
-                           gui.Table(["On hand","Free"],plan.map(stock_rows),
-                                     ~selection: index, ~column_widths: [[0,159],[1,59]],
-                                     ~style: [#'single,#'column_headers], ~min_size: [226,142], ~stretch: [#true,#false],
-                                     ~action: fun (event,_,i):
-                                                when event in {#'select,#'double_click} && i is_a Int
-                                                | index.value := i),
+                           stock_table,
                            photo,
-                           part.map(fun (p):
-                                      if p.id in controllable
-                                      | gui.Button("Device controls…",~action: open_controls)
-                                      | gui.Spacer(~stretch: [#false,#false])),
-                           gui.Label(node.map(fun (n): if n | "At " ++ node_label(n) | "Choose a live node")),
                            gui.HPanel(~stretch: [#true,#false], ~align: [#'left,#'center],
-                                      gui.Button("Plan here", ~enable: state.map(fun ([free,_,n]): n && free > 0),
-                                                 ~action: fun (): change(1)),
-                                      gui.Button("Remove one", ~enable: state.map(fun ([_,here,n]): n && here > 0 && #true),
-                                                 ~action: fun (): change(-1))),
+                                      gui.Button("Inspect part",~action: inspect_part,~enable: can_inspect),
+                                      gui.Button("Device controls…",~action: fun (): editor_mode.value := #'sidebar,
+                                                 ~enable: editor_ready)),
+                           gui.Label(part.map(fun (p): p.detail)),
+                           gui.Label(gui.Obs.combine(fun (p,live,busy,stock,held,target):
+                                                       cond
+                                                       | held && target == #'inventory: "Return one to inventory"
+                                                       | held && target: "Drop on " ++ target.port
+                                                       | held && source_site: "Drop on a target or return to stock"
+                                                       | held: "Drop on a highlighted attachment"
+                                                       | busy: "Sharing plan…"
+                                                       | live == []: "Placement unavailable in this view"
+                                                       | !live.find(fun (s): s.part == p): "Choose a compatible hardware view"
+                                                       | available(stock,p) == 0: "All units are planned"
+                                                       | ~else: "Drag photo or use Plan here",
+                                                     part,sites,sending,plan,drag,over)),
+                           gui.Label(location.map(fun (n): if n | "At " ++ node_label(n) | " ")),
+                           gui.HPanel(~stretch: [#true,#false], ~align: [#'left,#'center],
+                                      gui.Button("Plan here", ~enable: state.map(fun ([add,_]): add),
+                                                 ~action: fun (): when state.value[0] | change(part.value,location.value,1)),
+                                      gui.Button("Remove one", ~enable: state.map(fun ([_,remove]): remove),
+                                                 ~action: fun (): when state.value[1] | change(part.value,location.value,-1))),
                            gui.Table(["Planned at","Qty"],gui.Obs.combine(planned_rows,plan,part),
                                      ~style: [#'single,#'column_headers], ~column_widths: [[0,159],[1,59]],
-                                     ~min_size: [226,90]),
+                                     ~min_size: [226,75],
+                                     ~action: fun (event,_,i):
+                                                when event == #'select && i is_a Int
+                                                | def ns = nodes(plan.value,part.value).keys().sort()
+                                                  when i < ns.length()
+                                                  | chosen.value := [sites.value,part.value,ns[i]]),
                            gui.Label(message),
                            retry.map(fun (failed):
                                        if failed
                                        | gui.Button("Resend plan",~action: share)
                                        | gui.Spacer(~stretch: [#false,#false])))
-    gui.GroupPanel("Parts inventory", ~align: [#'left,#'top], ~margin: [6,6],
+    // Keep each part's draft while switching rows. A new receiver starts fresh
+    // editors so fields and receipts belong to the displayed destination.
+    def editors = receiver.map(fun (target):
+                                 for Map (p in parts): values(p.id,part_editor(p.id,target,editor_ready,connect)))
+    fun quick(p,controls):
+      gui.VPanel(~align: [#'left,#'top],~spacing: 4,
+                 gui.Button("Back to inventory",~action: close_part,~enable: editor_ready),
+                 gui.Canvas(p,fun (dc :: draw.DC,item): part_image(dc,item,0,0,dc.width,dc.height),
+                            ~label: "Device photo",~min_size: [226,105],~stretch: [#true,#false]),
+                 controls)
+    def sidebar = gui.GroupPanel(
+                   "Parts inventory", ~align: [#'left,#'top], ~margin: [6,6],
                    ~min_size: [248,#false], ~stretch: [#false,#true],
-                   gui.Obs.combine(fun (id,_):
-                                     if id
-                                     | signal_panel(id,photo,receiver,fun (): signal_part.value := #false,connect)
-                                     | stock,
-                                   signal_part,receiver))
-  values(sidebar,sending)
+                   gui.Obs.combine(fun (mode,all,p): if mode == #'sidebar | quick(p,all[p.id]) | stock,
+                                   editor_mode,editors,part))
+    fun sheet(p,controls):
+      gui.VPanel(gui.HPanel(~stretch: [#true,#false],~align: [#'left,#'center],
+                            gui.Button("Back to explorer",~action: close_part,~enable: editor_ready)),
+                 gui.HPanel(~align: [#'left,#'top],~spacing: 10,
+                            gui.Canvas(p,paint_part,~label: "Part connections",~min_size: [300,330]),
+                            gui.VPanel(~margin: [6,10],~align: [#'left,#'top],controls)))
+    def no_rack = gui.Spacer(~stretch: [#false,#false])
+    gui.HPanel(~window_callbacks: gui.WindowCallbacks(
+                 ~sub_mouse: fun (source,ev): track(source,ev),
+                 ~sub_key: fun (_,ev):
+                             if drag.value && ev.code == #'escape | cancel(); #true | #false,
+                 ~super_show: fun (shown): unless shown | cancel(),
+                 ~super_activate: fun (active): unless active | cancel()),
+               gui.VPanel(gui.Obs.combine(fun (mode,page,all,p): page || (if mode == #'inspect | sheet(p,all[p.id]) | body),
+                                          editor_mode,detail,editors,part),
+                          sites.map(fun (s): if s != [] | rack | no_rack)),
+               sidebar)
+  values(workspace,sending,plan)

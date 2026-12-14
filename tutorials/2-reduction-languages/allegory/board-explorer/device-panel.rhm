@@ -9,7 +9,7 @@ import:
   "hardware-cli.rkt".parse_voltage_mv
   "peripheral-signals.rkt".deliver_signal
 
-export: signal_panel; guide_link
+export: part_editor; guide_link
 
 fun guide_link(label,url): gui.Button(label,~action: fun (): open_url(url))
 
@@ -49,11 +49,51 @@ fun fields(part,ready):
               guide_link("MicroPython firmware","https://micropython.org/download/RPI_PICO2_W/"),
               guide_link("mpremote USB tool","https://docs.micropython.org/en/latest/reference/mpremote.html")])
 
-fun signal_panel(part,photo,receiver,back,connect):
-  def ready = gui.Obs(#true)
+fun gate_output(input_high,enabled): if enabled | (if input_high | "HIGH" | "LOW") | "Z"
+
+fun buffer_editor():
+  fun gate(n):
+    def high = gui.Obs(#false)
+    def enabled = gui.Obs(#false)
+    gui.HPanel(~stretch: [#true,#false], ~align: [#'left,#'center],
+               gui.Checkbox(to_string(n) ++ "A high",~checked: high,~action: fun (on): high.value := on),
+               gui.Checkbox(to_string(n) ++ "OE low",~checked: enabled,~action: fun (on): enabled.value := on),
+               gui.Label(gui.Obs.combine(fun (a,en): to_string(n) ++ "Y = " ++ gate_output(a,en),high,enabled)))
+  gui.VPanel(~align: [#'left,#'top],~spacing: 6,
+             gui.Label("Quad buffer · local simulation"),
+             gui.Label("Pull OE low to drive the output."),
+             gui.Label("Z means high impedance."),
+             & (for List (n in 1 ..= 4): gate(n)),
+             guide_link("TI buffer data sheet","https://www.ti.com/product/SN74AHCT125"))
+
+// The slider steps in tenths of a volt. For a nominal 1 kΩ resistor,
+// the signed current in mA equals the voltage in V, and power in mW is V².
+fun resistor_readings(tenths):
+  def voltage = tenths/10
+  [voltage,voltage,voltage**2]
+
+fun resistor_editor():
+  def voltage = gui.Slider(~label: "Voltage A − B",~value: 0,~min_value: -200,~max_value: 200,
+                           ~style: [#'horizontal,#'plain,#'vertical_label],~stretch: [#true,#false])
+  def readings = voltage.at_value.map(resistor_readings)
+  fun number(n): if n is_a Int | to_string(n) | to_string(math.inexact(n))
+  gui.VPanel(~align: [#'left,#'top],~spacing: 6,
+             gui.Label("1 kΩ resistor · local simulation"),
+             voltage,
+             gui.Label(readings.map(fun ([v,_,_]): "Across A − B   " ++ number(v) ++ " V")),
+             gui.Label(readings.map(fun ([_,ma,_]): "Current A → B   " ++ number(ma) ++ " mA")),
+             gui.Label(readings.map(fun ([_,_,mw]): "Dissipation   " ++ number(mw) ++ " mW")),
+             gui.Label(readings.map(fun ([_,_,mw]): if mw > 250 | "Above the 250 mW rating" | "Rated power   250 mW")))
+
+fun part_editor(part,target,ready,connect):
+  match part
+  | "sn74ahct125n": buffer_editor()
+  | "resistor": resistor_editor()
+  | ~else: signal_editor(part,target,ready,connect)
+
+fun signal_editor(part,target,ready,connect):
   def result = gui.Obs("")
   def (controls,command,links) = fields(part,ready)
-  def target = receiver.value
   def mode = if target | target.signal_mode() | "simulation"
   fun send():
     when ready.value && mode
@@ -75,8 +115,7 @@ fun signal_panel(part,photo,receiver,back,connect):
                                       ready.value := #true))
         ~catch e :: Exn.Fail: result.value := e.message
   gui.VPanel(~align: [#'left,#'top],~spacing: 4,
-             gui.Button("Back to inventory",~action: back,~enable: ready),
-             photo, & controls,
+             & controls,
              gui.Label(if target | target.device_label() | "Local simulation"),
              gui.HPanel(~stretch: [#true,#false],~align: [#'left,#'center],
                         gui.Button(if mode == "live" | "Send signal" | "Simulate signal",
@@ -86,3 +125,12 @@ fun signal_panel(part,photo,receiver,back,connect):
              gui.Input(result,~label: "Result",~style: [#'multiple,#'vertical_label],
                        ~enable: #false,~stretch: [#true,#false],~min_size: [200,60]),
              & links)
+
+module test:
+  check gate_output(#false,#false) ~is "Z"
+  check gate_output(#true,#false) ~is "Z"
+  check gate_output(#false,#true) ~is "LOW"
+  check gate_output(#true,#true) ~is "HIGH"
+  check resistor_readings(0) ~is [0,0,0]
+  check resistor_readings(33) ~is [33/10,33/10,1089/100]
+  check resistor_readings(-200) ~is [-20,-20,400]

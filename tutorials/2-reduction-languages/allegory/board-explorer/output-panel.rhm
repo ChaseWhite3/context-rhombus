@@ -8,11 +8,13 @@ import:
   "hardware-output.rhm".bind_outputs
   "receiver-client.rhm".connect_receiver
   "device-panel.rhm".guide_link
-  "navigation.rhm".output_node
+  "placements.rhm".terminal_site
+  "attachment-rack.rhm".pick_on
   "output-simulation.rhm" open
   "terminal-motion.rhm" open
   "display.rhm":
     expose:
+      paint_planned_terminals
       paint_terminal_workspace
       paint_live_sockets
       paint_output_comparison
@@ -139,7 +141,7 @@ fun connection_view(binding,connected,back,~parts_first: parts_first = #false):
                          | m == receiver_hat: "Runs Rhombus and 16uout on the Pi for live HAT and peripheral commands."
                          | ~else: "Requires SSH key access and the 16uout command on the Pi.")))
 
-fun output_panel(scope,first,second,schematic,player,return_to_board,change_device,sidebar,sharing_plan):
+fun output_panel(scope,first,second,schematic,player,return_to_board,change_device,workspace,sharing_plan,plan):
   def session = gui.Obs(scope)
   def live = session.map(fun (bound): bound.run)
   def physical = scope.hardware()
@@ -271,17 +273,23 @@ fun output_panel(scope,first,second,schematic,player,return_to_board,change_devi
     gui.HPanel(~align: [#'center,#'center],
                gui.Input(content, ~label: "OUT " +& ch ++ " (V)", ~action: edit, ~enable: editing,
                          ~min_size: [150,#false], ~stretch: [#false,#false]))
+  def sockets = gui.Canvas(
+    gui.Obs.combine(fun (a,b): [a,b],selected,partner),
+    fun (dc,[a,b]): paint_live_sockets(dc,a,b),
+    ~label: "Output sockets", ~key: key, ~min_size: [710,120], ~stretch: [#true,#false])
   def input_schematic = gui.VPanel(
-    ~stretch: [#true,#false], ~min_size: [710,terminal_canvas_height],
-    gui.Canvas(gui.Obs.combine(fun (a,b): [a,b],selected,partner),
-               fun (dc,[a,b]): paint_live_sockets(dc,a,b),
-               ~key: key, ~min_size: [710,120], ~stretch: [#true,#false]),
+    ~stretch: [#true,#false], ~min_size: [710,terminal_canvas_height], sockets,
     current.map(fun ([settings,a,b]):
                   gui.HPanel(voltage_input(a,settings[a-1]),
                              & (if a == b | [] | [voltage_input(b,settings[b-1])]))),
     gui.Label("Enter 0–10 V in an output field and press Enter to set it."))
-  def animated_canvas = gui.Canvas(frame,fun (dc,data): paint_terminal_workspace(dc,& data),
-                                   ~mouse: mouse, ~key: key, ~min_size: [710,terminal_canvas_height], ~stretch: [#true,#false])
+  def animated_canvas = gui.Canvas(
+    gui.Obs.combine(fun (f,stock): [f,stock],frame,plan),
+    fun (dc,[data,stock]):
+      paint_terminal_workspace(dc,& data)
+      when data[3] == 0 && !data[4]
+      | paint_planned_terminals(dc,output_bank,scope.binding,stock),
+    ~label: "Terminal map", ~mouse: mouse, ~key: key, ~min_size: [710,terminal_canvas_height], ~stretch: [#true,#false])
   fun pair_hint([settings,a,b]):
     cond
     | a == b: "Choose two different outputs."
@@ -368,10 +376,25 @@ fun output_panel(scope,first,second,schematic,player,return_to_board,change_devi
                 ~label: "Command trace · select a step to replay (newest first)",
                 ~selection: trace_index, ~enable: idle,
                 ~action: choose_row, ~style: [#'single,#'column_headers], ~column_widths: [[0,74],[1,490]]))
-  def node = gui.Obs.combine(fun (ch,page,step,ready): !page && !step && ready && output_node(scope.binding,ch),
-                             selected,detail,inspected,idle)
+  def sites = gui.Obs.combine(fun (a,b,page,step,ready,play,z,inside):
+                                cond
+                                | page || step || !ready || play: []
+                                | z == 1 && inside:
+                                    (if a == b | [a] | [a,b]).map(fun (ch): terminal_site(scope.binding,ch))
+                                | z == 0 && !inside: [terminal_site(scope.binding,a)]
+                                | ~else: [],
+                              selected,partner,detail,inspected,idle,playback,zoom,in_schematic)
+  fun terminal_target(p,sx,sy):
+    cond
+    | sites.value == []: #false
+    | ~else:
+        def ch:
+          if in_schematic.value
+          | pick_on(sockets,sx,sy,fun (w,h,x,y): live_socket_hit(w,h,x,y,selected.value,partner.value))
+          | pick_on(animated_canvas,sx,sy,fun (w,h,x,y): output_bank.hit(w,h,x,y))
+        ch && terminal_site(scope.binding,ch)
   fun connect_parts():
     when idle.value
     | clear_playback()
       detail.value := connection_view(scope.binding,switch_device,close_detail,~parts_first: #true)
-  gui.HPanel(gui.VPanel(detail.map(fun (page): page || controls)),sidebar(node,connect_parts))
+  workspace(controls,sites,terminal_target,connect_parts,~detail: detail)

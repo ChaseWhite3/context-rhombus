@@ -9,6 +9,8 @@ import:
   "terminal-motion.rhm" open
 
 export:
+  box; label; stroke; via
+  field; module_fill; rule; phosphor; amber; white; ghost
   paint
   paint_output_settings
   paint_output_comparison
@@ -17,6 +19,7 @@ export:
   paint_terminal_workspace
   paint_live_sockets
   paint_connected_board
+  paint_planned_terminals
 
 def ink = draw.Color(25, 46, 44)
 def paper = draw.Color(244, 245, 239)
@@ -381,6 +384,21 @@ fun channel_color(ch,selected,partner):
   | ch == partner: phosphor
   | ~else: rule
 
+fun paint_planned_terminals(dc :: draw.DC,bank,binding,plan):
+  def counts = plan.get("resistor",{})
+  def k = math.min(dc.width/bank.view_w,dc.height/bank.view_h)
+  when k > 0 && counts.length() > 0
+  | dc.save_and_restore:
+      dc.translate((dc.width-bank.view_w*k)/2,(dc.height-bank.view_h*k)/2)
+      dc.scale(k)
+      for (ch in channels):
+        def n = counts.get(output_node(binding,ch),0)
+        when n > 0
+        | def [x,y,w,h] = bank.cell(ch)
+          if bank == board_bank
+          | box(dc,x+w-7,y+3,4,4,phosphor)
+          | label(dc,"R ×" +& n,x+6,y+h-18,12,phosphor,#true)
+
 fun paint_board_bank(dc,settings,selected,partner):
   box(dc,650,306,288,75,module_fill,rule)
   via(dc,659,318,ghost,2)
@@ -494,8 +512,7 @@ fun paint_live_sockets(dc :: draw.DC,first,second):
   def height = 120
   def k = math.min(dc.width/920,dc.height/height)
   when k > 0
-  | def offset = dc.width/(4*k)
-    def sockets = if first == second | [[first,460]] | [[first,460-offset],[second,460+offset]]
+  | def sockets = live_sockets(dc.width,k,first,second)
     output_canvas(dc,height,fun (): schematic_sockets(dc,first,sockets,"LIVE OUTPUTS"))
 
 // The sockets stay fixed while the recorded readings move on separate arcs.

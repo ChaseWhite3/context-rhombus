@@ -1,0 +1,79 @@
+#lang rhombus
+
+import:
+  "navigation.rhm":
+    expose: output_node; hit; fit_scale
+
+export: parts; Site; board_sites; board_picture_site; terminal_site
+
+class Part(id,label,short,detail,photo,crop,total,interfaces)
+def dac = Part("gp8630n","DFR1230 DAC","DFR1230","GP8630N DAC module","gp8630n.jpg",[0.06,0.08,0.89,0.46],8,
+               ["I²C control from Pi 5","Analog voltage output"])
+def buffer = Part("sn74ahct125n","SN74AHCT125N buffer","AHCT125","SN74AHCT125N · quad logic buffer","sn74ahct125n.jpg",[0.25,0.39,0.32,0.16],8,
+                  ["Four logic inputs","Four three-state outputs","Independent output enables"])
+def midi = Part("midi","DataPoint MIDI","DataPoint MIDI","MIDI serial interface · Rev 3.0","datapoint-midi.jpg",[0.30,0.25,0.50,0.31],1,
+                ["UART header to Pi 5","MIDI IN","MIDI OUT"])
+def pico = Part("pico","Pico 2 W","Pico 2 W","Raspberry Pi Pico 2 W","pico-2-w.jpg",[0.14,0.50,0.62,0.22],1,
+                ["USB connection to Pi 5","GPIO headers","Onboard LED"])
+def resistor = Part("resistor","1 kΩ resistors","1 kΩ resistor","1 kΩ · ¼ W · ±1% metal film","edgelec-1k.jpg",[0.29,0.35,0.42,0.20],100,
+                    ["Two interchangeable leads","GPIO circuit or HAT terminal"])
+def parts = [dac,buffer,midi,pico,resistor]
+
+// A site pairs one inventory type with a stable planning node. Drawing,
+// picking and the keyboard alternative all consume these same pairings.
+class Site(part,node,port)
+def i2c = Site(dac,"pi5.i2c1","I²C bus 1")
+def board = [i2c,Site(midi,"pi5.uart","UART"),Site(pico,"pi5.usb","USB"),
+             Site(buffer,"pi5.gpio","GPIO logic"),Site(resistor,"pi5.gpio","GPIO circuit")]
+
+fun terminal_site(binding,ch): Site(resistor,output_node(binding,ch),"OUT " +& ch)
+
+fun board_sites(v,binding,ch):
+  cond
+  | !v.scene || v.problem || v.trace || v.review: []
+  | v.scene.space in {"bench","board"}: board
+  | ~else:
+      def node = v.inventory_node()
+      cond
+      | !node: []
+      | v.scene.source == "I2CBus" && node in {"pi5.rp1","pi5.i2c1","bus_1"}: [i2c]
+      | v.scene.source in {"SDA","SCL"}: [Site(resistor,node,v.scene.source)]
+      | v.scene.source == "OutputTerminal": [Site(resistor,node,node.split("/").last.replace("channel_","OUT "))]
+      | v.scene.source == "Sequent16uout" && binding: [terminal_site(binding,ch)]
+      | ~else: []
+
+fun board_picture_site(v,sites,part,w,h,x,y):
+  def matching = sites.find(fun (s): s.part == part)
+  cond
+  | !matching || w <= 0 || h <= 0: #false
+  | v.scene.space in {"bench","board"}:
+      def choice = hit(v.scene,w,h,x,y)
+      choice && (choice.picture == "pi5.board" || (choice.picture == "pi5.i2c1" && matching == i2c)) && matching
+  | !v.scene.witnesses && v.scene.source in {"I2CBus","SDA","SCL"}:
+      def k = fit_scale(w,h)
+      def px = (x-(w-960*k)/2)/k
+      def py = (y-(h-560*k)/2)/k
+      61 <= px && px <= 217 && 266 <= py && py <= 350 && matching
+  | ~else: #false
+
+module test:
+  import "navigation.rhm" open
+  def bench = View(root,Scene("bench",#false,#false,[]))
+  check board_sites(bench,#'hat_0,1).map(fun (s): s.part.id).sort() ~is parts.map(fun (p): p.id).sort()
+  check board_sites(bench with (trace = #true),#'hat_0,1) ~is []
+  check board_sites(bench with (review = #true),#'hat_0,1) ~is []
+  def bus = Scene("relation","I2CBus",#false,[],#false,[[#'bus_1]])
+  check board_sites(View(root,bus),#false,1) ~is [i2c]
+  check board_sites(View(root,bus with (prefixes = [])),#false,1) ~is []
+  check board_sites(View(root,bus with (prefixes = [[#'bus_2]])),#false,1) ~is []
+  check terminal_site(#'hat_b,16).node ~is "hat_b/channel_16"
+  def pins = View(root,Scene("relation","SDA",#false,[],#false,[[#'bus_1,#'gpio_2]]))
+  def pin_sites = board_sites(pins,#false,1)
+  check pin_sites ~is [Site(resistor,"gpio_2","SDA")]
+  check board_picture_site(pins,pin_sites,resistor,960,560,100,300) ~is pin_sites[0]
+  check board_picture_site(pins,pin_sites,dac,960,560,100,300) ~is #false
+  check board_picture_site(pins,pin_sites,resistor,0,560,0,300) ~is #false
+  def ambiguous = pins with (scene = pins.scene with (prefixes = [[#'bus_1,#'gpio_2],[#'bus_2,#'gpio_3]]))
+  check board_sites(ambiguous,#false,1) ~is []
+  def terminal = View(root,Scene("relation","OutputTerminal",#false,[],[[#'bus_1,#'hat_b,#'channel_16]]))
+  check board_sites(terminal,#'hat_b,1) ~is [terminal_site(#'hat_b,16)]

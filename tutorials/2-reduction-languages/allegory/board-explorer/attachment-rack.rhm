@@ -1,0 +1,94 @@
+#lang rhombus
+
+import:
+  gui
+  draw
+  rhombus/runtime_path
+  rhombus/meta open
+  lib("racket/class.rkt").#{dynamic-send} as send
+  "display.rhm":
+    expose: box; label; stroke; via; field; module_fill; rule; phosphor; amber; white; ghost
+
+export: part_image; paint_part; paint_rack; rack_hit; pick_on
+
+runtime_path.def photos: "parts"
+def images = MutableMap{}
+
+fun part_image(dc :: draw.DC,part,x,y,w,h):
+  unless images.has_key(part.id)
+  | images[part.id] := draw.Bitmap.read(photos.add(part.photo))
+  def bitmap = images[part.id]
+  def [left,top,sw,sh] = part.crop
+  def width = bitmap.width*sw
+  def height = bitmap.height*sh
+  def k = math.min(w/width,h/height)
+  dc.save_and_restore:
+    dc.translate(x+(w-k*width)/2,y+(h-k*height)/2)
+    dc.scale(k)
+    dc.bitmap(bitmap,~source: [[left*bitmap.width,top*bitmap.height],[width,height]])
+
+fun pick_on(canvas,sx,sy,pick):
+  def handle = canvas.gui_handle
+  cond
+  | !handle || !send(handle,#'#{is-shown?}): #false
+  | ~else:
+      def (x,y) = canvas.screen_to_client(sx,sy)
+      def (w,h) = send(handle,#'#{get-client-size})
+      0 <= x && x < w && 0 <= y && y < h && pick(w,h,x,y)
+
+fun card_width(w,sites): math.min(205,(w-12)/sites.length())
+fun rack_hit(sites,w,h,x,y):
+  cond
+  | sites == [] || y < 24 || y >= h-5 || x < 6 || w < 40: #false
+  | ~else:
+      def pitch = card_width(w,sites)
+      def i = math.floor((x-6)/pitch)
+      i < sites.length() && x < 6+(i+1)*pitch-5 && sites[i]
+
+fun paint_part(dc :: draw.DC,p):
+  box(dc,0,0,dc.width,dc.height,field)
+  def k = math.min(dc.width/330,dc.height/395)
+  when k > 0
+  | dc.save_and_restore:
+      dc.translate((dc.width-330*k)/2,(dc.height-395*k)/2)
+      dc.scale(k)
+      label(dc,p.label,14,10,24,white)
+      label(dc,p.detail,15,44,13,phosphor,#true)
+      box(dc,14,72,302,158,module_fill,rule)
+      part_image(dc,p,20,78,290,146)
+      label(dc,"CONNECTIONS",15,249,12,ghost,#true)
+      for (port in p.interfaces,i in 0 ..):
+        def y = 289+35*i
+        stroke(dc,[[18,y],[46,y]],phosphor,2)
+        via(dc,18,y,phosphor)
+        label(dc,port,56,y-10,16,white)
+
+fun paint_rack(dc :: draw.DC,sites,plan,drag,over):
+  box(dc,0,0,dc.width,dc.height,field)
+  label(dc,"PLANNED ATTACHMENTS",8,5,12,phosphor,#true)
+  label(dc,"Click a card to inspect · Drag to place",174,5,12,ghost)
+  unless sites == []
+  | def pitch = card_width(dc.width,sites)
+    for (s in sites,i in 0 ..):
+      def x = 6+i*pitch
+      def w = pitch-5
+      def qty = plan.get(s.part.id,{}).get(s.node,0)
+      def edge:
+        cond
+        | over == s: amber
+        | drag == s.part || qty > 0: phosphor
+        | ~else: rule
+      box(dc,x,24,w,dc.height-29,module_fill,edge)
+      when over == s | stroke(dc,[[x,25],[x+w,25]],amber,3)
+      label(dc,s.port,x+7,28,12,if edge == rule | ghost | edge,#true)
+      label(dc,"×" +& qty,x+w-36,28,12,white,#true)
+      dc.using_alpha (if drag && drag != s.part | 0.38 | 1):
+        part_image(dc,s.part,x+6,45,w-12,dc.height-74)
+      label(dc,s.part.short,x+7,dc.height-25,14,white)
+
+module test:
+  check rack_hit(["UART","USB"],500,100,50,45) ~is "UART"
+  check rack_hit(["UART","USB"],500,100,215,45) ~is "USB"
+  check rack_hit(["UART","USB"],500,100,208,45) ~is #false
+  check rack_hit(["UART","USB"],500,100,50,18) ~is #false
+  check rack_hit([],500,100,50,45) ~is #false

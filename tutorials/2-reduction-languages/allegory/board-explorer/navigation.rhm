@@ -140,7 +140,12 @@ def circuit_notes = {
 
 fun picture_region(key): pictures.get(key, [#false, #false, []])[2]
 fun node_label(id):
-  if pictures.has_key(id) | pictures[id][0] | id.replace("/channel_"," / OUT ")
+  cond
+  | pictures.has_key(id): pictures[id][0]
+  | id == "pi5.uart": "Pi 5 / UART"
+  | id == "pi5.usb": "Pi 5 / USB"
+  | id == "pi5.gpio": "Pi 5 / GPIO"
+  | ~else: id.replace("/channel_"," / OUT ")
 
 fun sources_of_output(target, relation :: Relation = bus_to_output):
   def groups:

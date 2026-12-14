@@ -280,7 +280,13 @@ At output channel 1, the explorer evaluates the completed expression and display
 
 Pick a numbered terminal on the **16uout HAT** map beside the Pi photo to zoom into its output schematic. You can also open **Outputs**, pick a terminal on the larger map, or use the **Output** menu and **Open schematic**. At the completed channel 1 witness, **Outputs** follows that channel directly. **Terminal map** zooms back out. **Back to board** returns to the binding you were exploring with your two terminals highlighted.
 
-The **Parts inventory** on the right lists eight GP8630N DAC modules, eight SN74AHCT125N buffers, one DataPoint MIDI serial interface, one Pico 2 W, and 100 EDGELEC 1 kΩ metal-film resistors (¼ W, ±1%). Select a row to see the photographed part and its planned locations. Open a pictured node or choose a live HAT output, then use **Plan here** or **Remove one**. The Free column tracks the remaining stock across all nodes. [DFRobot DFR1230 module](https://wiki.dfrobot.com/dfr1230/) · [TI SN74AHCT125 buffer](https://www.ti.com/product/SN74AHCT125)
+The **Parts inventory** on the right lists eight DFR1230 GP8630N DAC modules, eight SN74AHCT125N buffers, one DataPoint MIDI serial interface, one Pico 2 W, and 100 EDGELEC 1 kΩ metal-film resistors (¼ W, ±1%). Click an attachment card, double-click an inventory row, or select **Inspect part** to open its photo, connections and controls. While inspecting, select another inventory row to try that part. **Back to explorer** restores the diagram. [DFRobot DFR1230 module](https://wiki.dfrobot.com/dfr1230/) · [TI SN74AHCT125 buffer](https://www.ti.com/product/SN74AHCT125)
+
+Set the DAC voltage and I²C address, send a MIDI Control Change, or toggle the Pico LED in the inspector. The buffer and resistor run local simulations even with the Pi connected. On the buffer, toggle each gate’s **A high** and **OE low** boxes to see its **Y** output switch between LOW, HIGH and high impedance (Z). On the resistor, move **Voltage A − B** to see signed current and dissipated power. At 5 V, the nominal 1 kΩ resistor carries 5 mA and dissipates 25 mW.
+
+Drag the selected inventory photo onto a compatible card under **Planned attachments**. The bench and Pi views pair the DAC with I²C, MIDI with UART, Pico with USB, and buffers and resistors with GPIO. Inside the I²C view you can place a DAC on the bus. On the SDA or SCL view you can place a resistor at the resolved pin. On a HAT map or live schematic, drop a resistor directly on a numbered output. Route checks, trace replay and comparisons are read-only for placement.
+
+Each card shows how many units you have assigned there. Drag a card with a positive count to another compatible target to move one unit, or back onto the inventory photo or stock list to return it. **Plan here** and **Remove one** also work without dragging. The **Free** column tracks remaining stock across the whole plan.
 
 The explorer saves this wiring plan between launches in `reflex/board-inventory.sqlite` under Racket’s preferences directory. Set `REFLEX_INVENTORY_DB` to use another plan file. The viewer derives route witnesses from the circuit model in the patch. Planning a loose part records an intended attachment and sends zero electrical commands.
 
@@ -390,6 +396,8 @@ From the desktop repository root, copy the [standalone setup script](allegory/bo
 scp tutorials/2-reduction-languages/allegory/board-explorer/setup-pi.sh pi@raspberrypi.local:setup-pi.sh
 ssh -t pi@raspberrypi.local 'bash ~/setup-pi.sh'
 ```
+
+If the Pi reports `bash\r` or `$'\r': command not found`, run `sed -i 's/\r$//' ~/setup-pi.sh` on the Pi, then run setup again.
 
 Run the script as the SSH user. It checks each tool, uses sudo for system installs, and installs the receiver’s missing Racket packages for that account. To preview the checks, run `bash ~/setup-pi.sh --check` on the Pi. Exit code 0 means the checks passed. Exit code 1 means a requirement is missing or a check failed. Running setup again skips passing checks.
 

@@ -1,7 +1,7 @@
 #lang racket/base
 (require db racket/file racket/match racket/path)
 
-(provide open_plan close_plan planned_counts change_plan)
+(provide open_plan close_plan planned_counts change_plan move_plan)
 
 (define (open_plan [path (or (and (getenv "REFLEX_INVENTORY_DB") (string->path (getenv "REFLEX_INVENTORY_DB")))
                              (build-path (find-system-path 'pref-dir) "reflex" "board-inventory.sqlite"))])
@@ -20,19 +20,34 @@
     (hash-update parts (string->immutable-string part)
                  (lambda (nodes) (hash-set nodes (string->immutable-string node) qty)) hash)))
 
+(define (adjust! db part node delta)
+  (define current
+    (or (query-maybe-value db "SELECT qty FROM planned WHERE part=? AND node=?" part node) 0))
+  (define next (+ current delta))
+  (cond [(negative? next) (raise-user-error 'inventory "No unit is planned here.")]
+        [(zero? next) (query-exec db "DELETE FROM planned WHERE part=? AND node=?" part node)]
+        [else (query-exec db "INSERT OR REPLACE INTO planned(part,node,qty) VALUES(?,?,?)"
+                          part node next)]))
+
 (define (change_plan db part node limit delta)
   (unless (and (string? node) (not (equal? node "")) (member delta '(-1 1)))
     (raise-user-error 'inventory "Choose a node and add or remove one part."))
   (call-with-transaction
    db
    (lambda ()
-     (define here (or (query-maybe-value db "SELECT qty FROM planned WHERE part=? AND node=?" part node) 0))
-     (define total (query-value db "SELECT COALESCE(SUM(qty),0) FROM planned WHERE part=?" part))
-     (cond
-       [(and (= delta 1) limit (>= total limit)) (raise-user-error 'inventory "All units are already planned.")]
-       [(and (= delta -1) (= here 0)) (raise-user-error 'inventory "No unit is planned here.")]
-       [(zero? (+ here delta)) (query-exec db "DELETE FROM planned WHERE part=? AND node=?" part node)]
-       [else (query-exec db "INSERT OR REPLACE INTO planned(part,node,qty) VALUES(?,?,?)" part node (+ here delta))])
+     (when (and (= delta 1) limit)
+       (define total (query-value db "SELECT COALESCE(SUM(qty),0) FROM planned WHERE part=?" part))
+       (when (>= total limit) (raise-user-error 'inventory "All units are already planned.")))
+     (adjust! db part node delta)
+     (planned_counts db))
+   #:option 'immediate))
+
+(define (move_plan db part source destination)
+  (call-with-transaction
+   db
+   (lambda ()
+     (adjust! db part source -1)
+     (adjust! db part destination 1)
      (planned_counts db))
    #:option 'immediate))
 
@@ -50,6 +65,10 @@
   (check-exn exn:fail:user? (lambda () (change_plan db "resistor" "hat_0" 100 1)))
   (change_plan db "resistor" "pi5.board" 100 -1)
   (check-equal? (change_plan db "resistor" "hat_0" 100 1) (hash "resistor" (hash "hat_0" 13 "pi5.board" 87)))
+  (check-equal? (hash-ref (move_plan db "resistor" "pi5.board" "hat_0/channel_8") "resistor")
+                (hash "hat_0" 13 "pi5.board" 86 "hat_0/channel_8" 1))
+  (check-exn exn:fail:user? (lambda () (move_plan db "pico" "pi5.board" "pi5.usb")))
+  (check-false (hash-has-key? (planned_counts db) "pico"))
   (close_plan db)
   (define path (make-temporary-file "reflex-inventory-~a.sqlite"))
   (dynamic-wind

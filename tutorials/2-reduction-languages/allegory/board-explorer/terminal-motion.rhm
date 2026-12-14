@@ -6,6 +6,8 @@ import:
 export:
   board_bank
   output_bank
+  live_sockets
+  live_socket_hit
   panel_margin
   panel_spacing
   terminal_canvas_height
@@ -27,6 +29,19 @@ class TerminalBank(view_w,view_h,left,top,pitch_x,pitch_y,cell_w,cell_h):
 
 def board_bank = TerminalBank(960,560,655,331,35,25,32,22)
 def output_bank = TerminalBank(920,240,22,55,110,78,102,68)
+fun live_sockets(w,k,first,second):
+  def offset = w/(4*k)
+  if first == second | [[first,460]] | [[first,460-offset],[second,460+offset]]
+
+fun live_socket_hit(w,h,x,y,first,second):
+  def k = math.min(w/920,h/120)
+  if k <= 0
+  | #false
+  | def px = (x-(w-920*k)/2)/k
+    def py = (y-(h-120*k)/2)/k
+    58 <= py && py <= 109 && (for any ([ch,cx] in live_sockets(w,k,first,second)):
+                                 cx-130 <= px && px <= cx+94 && ch)
+
 def panel_margin = [10,8]
 def panel_spacing = 7
 def terminal_canvas_height = 235
@@ -54,6 +69,11 @@ fun frame_player(next_frame, now, motion_enabled):
   Player(play,cancel)
 
 module test:
+  check live_socket_hit(920,120,230,99,3,13) ~is 3
+  check live_socket_hit(920,120,690,99,3,13) ~is 13
+  check live_socket_hit(920,120,460,99,3,13) ~is #false
+  check live_socket_hit(920,120,460,99,3,3) ~is 3
+  check live_socket_hit(920,0,460,0,3,3) ~is #false
   for (bank in [board_bank,output_bank]):
     for (ch in channels):
       def [x,y,w,h] = bank.cell(ch)

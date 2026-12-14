@@ -16,10 +16,13 @@ import:
     expose:
       paint
       has_terminal_bank
+      paint_planned_terminals
       paint_connected_board
   "output-panel.rhm":
     expose: output_panel; connection_view
-  "inventory.rhm".inventory_sidebar
+  "inventory.rhm".inventory_workspace
+  "placements.rhm" open
+  "attachment-rack.rhm".pick_on
   "inventory-store.rkt" as store
   "receiver-client.rhm".RemoteOutputs
   "hardware.rhm".output_hat
@@ -43,11 +46,8 @@ fun run(device = #false):
 
   def review_controls = gui.Obs(#false)
   def can_select = gui.Obs(#true)
-  def board_node = gui.Obs(#false)
   fun publish(v,c):
     state.value := [v,c]
-    def node = !c && v.inventory_node()
-    unless node == board_node.value | board_node.value := node
     unless v.review == review_controls.value | review_controls.value := v.review
     unless (!c) == can_select.value | can_select.value := !c
 
@@ -62,12 +62,15 @@ fun run(device = #false):
   def bindings = gui.Obs({output_hat: if device | bind_outputs(output_hat,device) | simulation})
   def db = store.open_plan()
   def plan_receiver = gui.Obs(#false)
-  def (sidebar,sharing_plan) = inventory_sidebar(db,plan_receiver)
+  def (workspace,sharing_plan,plan) = inventory_workspace(db,plan_receiver)
   def scope = gui.Obs.combine(fun ([view,_],devices): view.output_scope(devices),state,bindings)
   def selected = gui.Obs(1)
   def partner = gui.Obs(2)
   def terminals = gui.Obs.combine(fun (bound,ch,other): bound && [bound.run.settings(),ch,other],scope,selected,partner)
-  def board_frame = gui.Obs.combine(fun (s,outputs,t): [s,outputs,t],state,terminals,focus)
+  def board_frame = gui.Obs.combine(fun (s,outputs,t,stock): [s,outputs,t,stock],state,terminals,focus,plan)
+  def sites = gui.Obs.combine(fun ([v,c],busy,bound,ch):
+                                if c || busy | [] | board_sites(v,bound && bound.binding,ch),
+                              state,focus,scope,selected)
   def interactive = gui.Obs.combine(fun (ready,t): ready && !t,can_select,focus)
 
   fun return_board(inside,first,second,bound):
@@ -80,7 +83,7 @@ fun run(device = #false):
     | focus.value := #false
     output_view.value := #false
   fun show_outputs(bound,first,second,inside):
-    output_view.value := output_panel(bound,first,second,inside,player(),return_board,change_device,sidebar,sharing_plan)
+    output_view.value := output_panel(bound,first,second,inside,player(),return_board,change_device,workspace,sharing_plan,plan)
   fun change_device(previous,connected,first,second,inside):
     if previous.connected() | previous.disconnect() | simulation := previous
     def bound = connected || simulation
@@ -147,6 +150,24 @@ fun run(device = #false):
 
   def several = state.map(fun ([v,c]): !c && !v.review && !v.trace && v.scene && v.scene.witnesses && v.scene.witnesses.length() > 1)
   def can_trace = state.map(fun ([v,c]): !c && !v.review && !v.trace && v.output_target() && #true)
+  fun draw_board(dc,[[v,c],settings,t,stock]):
+    if t
+    | paint_connected_board(dc,v,photo,c,settings,t)
+    | paint(dc,v,photo,c,settings)
+      when !c && scope.value && has_terminal_bank(v)
+      | paint_planned_terminals(dc,board_bank,scope.value.binding,stock)
+  def board_canvas = gui.Canvas(board_frame,draw_board,~label: "Board diagram",
+                                ~mouse: mouse, ~key: key, ~min_size: [710,420])
+  fun board_target(p,sx,sy):
+    pick_on(board_canvas,sx,sy,fun (w,h,x,y):
+                                 def [v,c] = state.value
+                                 cond
+                                 | c || focus.value || sites.value == []: #false
+                                 | ~else:
+                                     def ch = scope.value && has_terminal_bank(v) && board_bank.hit(w,h,x,y)
+                                     if ch
+                                     | terminal_site(scope.value.binding,ch)
+                                     | board_picture_site(v,sites.value,p,w,h,x,y))
   def board = gui.VPanel(
     gui.HPanel(
       ~stretch: [#true,#false], ~align: [#'left,#'center],
@@ -184,9 +205,7 @@ fun run(device = #false):
                                                   ~choice_to_label: (if review.schematic | contact_label | route_label)),
                                        gui.Button(if review.schematic | "Trace back to board" | "Zoom into route",
                                                   ~action: nav.zoom_route, ~enable: can_select))),
-    gui.Canvas(board_frame, fun (dc,[[v,c],settings,t]):
-                              if t | paint_connected_board(dc,v,photo,c,settings,t) | paint(dc,v,photo,c,settings),
-               ~mouse: mouse, ~key: key, ~min_size: [710,420]))
+    board_canvas)
   def title = bindings.map(fun (devices):
                              def label = devices[output_hat].device_label()
                              def prefix = if devices[output_hat].hardware() | " · Hardware · " | " · "
@@ -198,7 +217,7 @@ fun run(device = #false):
                                            change_device(previous,bound,selected.value,partner.value,#false),
                                          fun (): output_view.value := #false,
                                          ~parts_first: #true)
-  def bench = gui.HPanel(board,sidebar(board_node,connect_parts))
+  def bench = workspace(board,sites,board_target,connect_parts)
   try:
     gui.Window(~title: title, ~size: [1200,650], output_view.map(fun (view): view || bench)).run()
     ~finally:
