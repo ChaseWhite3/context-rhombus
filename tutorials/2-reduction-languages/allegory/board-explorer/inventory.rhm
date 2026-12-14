@@ -1,0 +1,129 @@
+#lang rhombus
+
+import:
+  gui
+  draw
+  rhombus/runtime_path
+  rhombus/meta open
+  rhombus/thread
+  lib("racket/gui/base.rkt").#{queue-callback} as queue_gui
+  "inventory-store.rkt" as store
+  "navigation.rhm".node_label
+  "device-panel.rhm".signal_panel
+
+export inventory_sidebar
+
+runtime_path.def photos: "parts"
+class Part(id,label,total,photo,crop)
+def parts = [
+  Part("gp8630n","DFR1230 DAC",8,"gp8630n.jpg",[0.06,0.08,0.89,0.46]),
+  Part("sn74ahct125n","SN74AHCT125N buffer",8,"sn74ahct125n.jpg",[0.25,0.39,0.32,0.16]),
+  Part("midi","DataPoint MIDI",1,"datapoint-midi.jpg",[0.30,0.25,0.50,0.31]),
+  Part("pico","Pico 2 W",1,"pico-2-w.jpg",[0.14,0.50,0.62,0.22]),
+  Part("resistor","1 kΩ resistors",100,"edgelec-1k.jpg",[0.29,0.35,0.42,0.20])
+]
+
+fun inventory_sidebar(db,receiver):
+  def plan = gui.Obs(store.planned_counts(db))
+  def index = gui.Obs(0)
+  def message = gui.Obs("")
+  def sending = gui.Obs(#false)
+  def retry = gui.Obs(#false)
+  def mutable version = 0
+  fun share():
+    version := version+1
+    def ticket = version
+    def target = receiver.value
+    retry.value := #false
+    sending.value := target && #true
+    message.value := (if target | "Sharing plan…" | "")
+    when target
+    | def snapshot = plan.value
+      thread.Thread(fun ():
+                      def problem:
+                        try:
+                          target.share_plan(snapshot)
+                          #false
+                          ~catch e :: Exn.Fail: e.message
+                      queue_gui(fun ():
+                                  when ticket == version
+                                  | message.value := (if problem | "Plan saved locally. Pi sync failed." | "Plan shared with Pi")
+                                    retry.value := problem && #true
+                                    sending.value := #false))
+  receiver.observe(fun (_): share())
+  def images = MutableMap{}
+  fun nodes(all,part): all.get(part.id,{})
+  fun available(all,part):
+    math.max(0,part.total - (for math.sum (n in nodes(all,part).values()): n))
+  fun stock_rows(all):
+    for Array (p in parts):
+      def free = available(all,p)
+      Array(p.label,to_string(free) ++ "/" +& p.total)
+  fun planned_rows(all,p):
+    def assigned = nodes(all,p)
+    for Array (n in assigned.keys().sort()): Array(node_label(n),to_string(assigned[n]))
+  fun picture(dc :: draw.DC,part):
+    unless images.has_key(part.id)
+    | images[part.id] := draw.Bitmap.read(photos.add(part.photo))
+    def bitmap = images[part.id]
+    def [x,y,w,h] = part.crop
+    def width = bitmap.width*w
+    def height = bitmap.height*h
+    def k = math.min(dc.width/width,dc.height/height)
+    dc.save_and_restore:
+      dc.translate((dc.width-k*width)/2,(dc.height-k*height)/2)
+      dc.scale(k)
+      dc.bitmap(bitmap,~source: [[x*bitmap.width,y*bitmap.height],[width,height]])
+  def signal_part = gui.Obs(#false)
+  fun sidebar(node,connect):
+    def part = index.map(fun (i): parts[i])
+    def state = gui.Obs.combine(fun (all,p,n,busy): [available(all,p),nodes(all,p).get(n,0),n && !busy],
+                                plan,part,node,sending)
+    fun change(delta):
+      when node.value && !sending.value
+      | try:
+          def p = part.value
+          plan.value := store.change_plan(db,p.id,node.value,p.total,delta)
+          share()
+          ~catch e :: Exn.Fail:
+            plan.value := store.planned_counts(db)
+            message.value := e.message
+    def photo = gui.Canvas(part,picture,~min_size: [226,116], ~stretch: [#true,#false])
+    def controllable = {"gp8630n","midi","pico"}
+    fun open_controls():
+      def id = part.value.id
+      when id in controllable | signal_part.value := id
+    def stock = gui.VPanel(~align: [#'left,#'top], ~spacing: 5,
+                           gui.Table(["On hand","Free"],plan.map(stock_rows),
+                                     ~selection: index, ~column_widths: [[0,159],[1,59]],
+                                     ~style: [#'single,#'column_headers], ~min_size: [226,142], ~stretch: [#true,#false],
+                                     ~action: fun (event,_,i):
+                                                when event in {#'select,#'double_click} && i is_a Int
+                                                | index.value := i),
+                           photo,
+                           part.map(fun (p):
+                                      if p.id in controllable
+                                      | gui.Button("Device controls…",~action: open_controls)
+                                      | gui.Spacer(~stretch: [#false,#false])),
+                           gui.Label(node.map(fun (n): if n | "At " ++ node_label(n) | "Choose a live node")),
+                           gui.HPanel(~stretch: [#true,#false], ~align: [#'left,#'center],
+                                      gui.Button("Plan here", ~enable: state.map(fun ([free,_,n]): n && free > 0),
+                                                 ~action: fun (): change(1)),
+                                      gui.Button("Remove one", ~enable: state.map(fun ([_,here,n]): n && here > 0 && #true),
+                                                 ~action: fun (): change(-1))),
+                           gui.Table(["Planned at","Qty"],gui.Obs.combine(planned_rows,plan,part),
+                                     ~style: [#'single,#'column_headers], ~column_widths: [[0,159],[1,59]],
+                                     ~min_size: [226,90]),
+                           gui.Label(message),
+                           retry.map(fun (failed):
+                                       if failed
+                                       | gui.Button("Resend plan",~action: share)
+                                       | gui.Spacer(~stretch: [#false,#false])))
+    gui.GroupPanel("Parts inventory", ~align: [#'left,#'top], ~margin: [6,6],
+                   ~min_size: [248,#false], ~stretch: [#false,#true],
+                   gui.Obs.combine(fun (id,_):
+                                     if id
+                                     | signal_panel(id,photo,receiver,fun (): signal_part.value := #false,connect)
+                                     | stock,
+                                   signal_part,receiver))
+  values(sidebar,sending)

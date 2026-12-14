@@ -1,0 +1,72 @@
+#lang rhombus
+
+import:
+  rhombus/json
+  "receiver-link.rkt" as link
+  "receiver-protocol.rhm" open
+  "output-simulation.rhm" open
+
+export: connect_receiver; RemoteOutputs
+
+fun request(stream,data,seconds):
+  def reply = json.from_string(link.exchange(stream,json.to_string(data),seconds))
+  unless reply is_a Map | error("Expected a receiver reply.")
+  when reply.has_key("error") | error(reply["error"])
+  reply
+
+class RemoteOutputs(binding,run,private stream,private physical,private label,private mode):
+  constructor (binding,run,stream,physical,label,mode): super(binding,run,stream,physical,label,mode)
+  method device_label(): label
+  method signal_mode(): mode
+  method hardware(): physical
+  method connected(): #true
+  method share_plan(plan):
+    def reply = request(stream,["plan",plan],15)
+    unless reply.get("planned",#false) == #true | error("The Pi did not acknowledge the attachment plan.")
+  method send_signal(command):
+    unless mode | error("This receiver does not support peripheral signals.")
+    def reply = request(stream,command,35)
+    unless reply.get("mode",#false) == mode && reply.get("signal",#false) is_a String
+    | error("Peripheral command acknowledgement unavailable.")
+    reply["signal"]
+  method disconnect(): link.close_link(stream)
+  method interpret(program):
+    def mutable next = run
+    for:
+      each cmd in program
+      def step:
+        try:
+          def reply = request(stream,encode_command(cmd),70)
+          def problem :: maybe(String) = reply["problem"]
+          next.record(cmd,checked_settings(reply["before"]),checked_settings(reply["after"]),problem)
+          ~catch e :: Exn.Fail:
+            disconnect()
+            def unknown:
+              match cmd
+              | WriteOutput(ch,_): next.settings().set(ch-1,#false)
+              | SwapOutputs(a,b): next.settings().set(a-1,#false).set(b-1,#false)
+              | Broadcast(_): channels.map(fun (_): #false)
+            next.record(cmd,unknown,unknown,"Receiver reply unavailable. " ++ e.message)
+      next := step
+      break_when next.recorded(next.trace.length()).problem
+    RemoteOutputs(binding,next,stream,physical,label,mode)
+
+fun connect_receiver(binding,host,script,physical,stack,~peripherals: peripherals = #false):
+  def stream = link.open_link(host,script,physical,stack,peripherals)
+  try:
+    def reply = request(stream,["snapshot"],60)
+    unless reply["version"] == 1 && reply["hardware"] == physical
+    | error("The receiver reported a different protocol version or hardware mode.")
+    def mode = reply.get("signals",#false)
+    when mode && !(mode in {"simulation","live"}) | error("Unknown receiver signal mode.")
+    when peripherals && mode != "live" | error("This receiver needs support for live peripherals.")
+    when !physical && !peripherals && mode == "live" | error("Expected simulated peripherals.")
+    def label = host ++ " · Rhombus · " ++ (cond
+                                            | physical: "stack " +& stack
+                                            | peripherals: "Live peripherals · HAT simulated"
+                                            | ~else: "Simulation")
+    def origin = to_string(binding) ++ " · " ++ label
+    RemoteOutputs(binding,fresh_run(checked_settings(reply["settings"]),~origin: origin),stream,physical,label,mode)
+    ~catch e :: Exn.Fail:
+      link.close_link(stream)
+      throw e

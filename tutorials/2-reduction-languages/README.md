@@ -280,7 +280,13 @@ At output channel 1, the explorer evaluates the completed expression and display
 
 Pick a numbered terminal on the **16uout HAT** map beside the Pi photo to zoom into its output schematic. You can also open **Outputs**, pick a terminal on the larger map, or use the **Output** menu and **Open schematic**. At the completed channel 1 witness, **Outputs** follows that channel directly. **Terminal map** zooms back out. **Back to board** returns to the binding you were exploring with your two terminals highlighted.
 
-Choose **Set to 5 V** to write the selected output, or **Broadcast 5 V** to update all 16 simulated outputs with one command. **Write all 16 individually** issues one write per channel in numerical order. The command trace includes repeated writes to outputs already at 5 V.
+The **Parts inventory** on the right lists eight GP8630N DAC modules, eight SN74AHCT125N buffers, one DataPoint MIDI serial interface, one Pico 2 W, and 100 EDGELEC 1 kΩ metal-film resistors (¼ W, ±1%). Select a row to see the photographed part and its planned locations. Open a pictured node or choose a live HAT output, then use **Plan here** or **Remove one**. The Free column tracks the remaining stock across all nodes. [DFRobot DFR1230 module](https://wiki.dfrobot.com/dfr1230/) · [TI SN74AHCT125 buffer](https://www.ti.com/product/SN74AHCT125)
+
+The explorer saves this wiring plan between launches in `reflex/board-inventory.sqlite` under Racket’s preferences directory. Set `REFLEX_INVENTORY_DB` to use another plan file. The viewer derives route witnesses from the circuit model in the patch. Planning a loose part records an intended attachment and sends zero electrical commands.
+
+In the live schematic, click the voltage field under either **OUT** label and press **Enter** to set that channel. Enter volts from 0 to 10 with up to three decimal places, such as `2.375`. Leaving the field discards an unsubmitted edit. The same fields work in simulation and on a connected Pi.
+
+Choose **Set to 5 V** for a quick write to the selected output, or **Broadcast 5 V** to update all 16 simulated outputs with one command. **Write all 16 individually** issues one write per channel in numerical order. The command trace includes repeated writes to outputs already at 5 V.
 
 **Compare traces** runs the broadcast and the 16 writes on separate copies of the current settings. Both finish with every output at 5 V. Move **Replay step** to zero to see their common starting point, then advance it or select a trace row to inspect the intermediate settings. **Back to outputs** returns to the settings and trace you were editing. **Reset simulation** clears that trace and returns every channel to 0 V.
 
@@ -288,7 +294,15 @@ To try a reversible command, select **Output** and a different channel under **S
 
 Click a swap in the command trace to watch its recorded voltage readings trade places under the fixed terminal labels. Try a broadcast after the swap, then replay the older swap to see the values it actually exchanged. **Replay again** repeats the selected step. **Return to live** restores your current channel selections and readings. Clear **Animate zoom** on the board for instant navigation and replay with the before-and-after values shown.
 
-To control a connected HAT, start the explorer with `--hardware`. This example runs the native interface on your computer and calls the Sequent executable over SSH. Replace `pi@raspberrypi.local` with your Pi's SSH destination. The account needs noninteractive SSH access and permission to use the HAT. The executable must be installed on the Pi. [Sequent driver setup](https://github.com/SequentMicrosystems/16uout-rpi#usage)
+To control the HAT over Wi-Fi, enable SSH and I²C on the Pi and install the Sequent `16uout` command there. From your computer, sign in once with `ssh pi@raspberrypi.local` using your Pi username and hostname or Wi-Fi IP address. The explorer uses your SSH client and key or agent. To check access, run the following read-only command from the same computer, substituting your destination and HAT stack number. It should print output 1's setting in volts without prompting. [Sequent driver setup](https://github.com/SequentMicrosystems/16uout-rpi#usage)
+
+```sh
+ssh -o BatchMode=yes pi@raspberrypi.local 16uout 0 uoutrd 1
+```
+
+In **Outputs**, choose **Connect to Pi…**, enter that SSH destination, choose the HAT stack and click **Connect**. When all 16 readings arrive, the window title shows the Pi and stack. An error keeps the connection form open for correction. **Disconnect** returns to your previous simulation.
+
+To select the hardware destination at launch, run
 
 ```sh
 racket tutorials/2-reduction-languages/allegory/board-explorer/explorer.rhm --hardware --pi pi@raspberrypi.local --stack 0
@@ -298,7 +312,110 @@ Omit `--pi` when running the explorer directly on the Pi. The executable default
 
 The HAT in the example has the model name `hat_0`. Launch options bind that name to a simulator or to a particular Pi and stack. Following either the SDA or SCL route opens the device identified by its witness. The assembly's **Outputs** shortcut enters the same HAT directly. Inside its panel, **Set** addresses the selected channel and **Swap** addresses two channels on that device. The label beneath the schematic shows the binding and destination. During replay it shows the origin saved with that step.
 
-On startup the explorer reads all 16 output registers. **Set to 5 V** reads the selected setting, writes 5.000 V and reads it back. **Swap outputs** reads both settings, writes the exchanged values one channel at a time, and reads both back. The two writes are sequential, so one output can change even if the second write fails. An **Unconfirmed** trace entry keeps the observed outcome and the error. **Unknown** means the readback was unavailable. These readings are the HAT's programmed settings. Selecting a trace entry or clicking **Replay again** uses the stored observations and sends zero Pi commands.
+On connection the explorer reads all 16 output registers. Submitting a voltage field reads that channel, writes the entered voltage, and reads its setting back. **Swap outputs** reads both settings, writes the exchanged values one channel at a time, and reads both back. The two writes are sequential, so one output can change even if the second write fails. An **Unconfirmed** trace entry keeps the observed outcome and the error. **Unknown** means the readback was unavailable. These readings are the HAT's programmed settings. Selecting a trace entry or clicking **Replay again** uses the stored observations and sends zero Pi commands.
+
+### Run the same commands in a headless Rhombus program
+
+With this checkout and Rhombus installed on the Pi, open **Outputs → Connect to Pi…**, choose **Rhombus receiver · simulation**, and enter the receiver module’s path on the Pi. Relative paths start in the SSH account’s home directory. **Connect** starts the module over SSH and keeps its standard input and output open for the session. You can use this mode with all the parts still in their packages. **Rhombus receiver · HAT** uses the installed Sequent driver and selected stack for writes and swaps. **Sequent driver** retains direct driver access.
+
+The desktop shares the current attachment plan on connection and after each edit. The Pi receives stable part and node IDs such as `gp8630n`, `pi5.i2c1`, and `hat_0/channel_11`. A failed sync leaves the saved desktop plan available to resend. **Disconnect** ends the receiver session and restores the desktop simulation.
+
+You can also run the receiver directly on the Pi from the repository root.
+
+```sh
+racket tutorials/2-reduction-languages/allegory/board-explorer/receiver.rhm
+```
+
+Enter one JSON array per line. Voltages are integer millivolts. This simulated session plans a DAC at the I²C header, sets output 2 to 2.375 V, swaps it with output 3, and queries the resulting state.
+
+```jsonl
+["plan",{"gp8630n":{"pi5.i2c1":1}}]
+["write",2,2375]
+["swap",2,3]
+["snapshot"]
+```
+
+Each output command returns its before and after settings and any readback problem. Simulation also accepts `["broadcast",5000]`. A snapshot includes the plan, hardware mode, protocol version, and all 16 settings. EOF ends the session. Supply `--hardware --stack 0` when launching the receiver directly to address a connected HAT.
+
+To receive the same commands in your own Rhombus module, save it beside the supplied receiver and enter its path in the connection form. This example logs which parts are planned at the destination of each HAT write and records the receipt for each peripheral command. It sends diagnostics to standard error and protocol replies to standard output.
+
+```rhombus
+#lang rhombus
+import:
+  "receiver.rhm".serve
+  "hardware-cli.rkt" as cli
+  "hardware-output.rhm".bind_outputs
+  "peripheral-signals.rkt".deliver_signal
+  "output-simulation.rhm".WriteOutput
+
+def mutable attachments = {}
+fun receive_plan(plan): attachments := plan
+fun handle(bound,command):
+  when command is_a WriteOutput
+  | def node = to_string(bound.binding) ++ "/channel_" +& command.channel
+    for ((part,nodes) in attachments):
+      when nodes.has_key(node)
+      | Port.Output.current_error().println(command.description() ++ " · planned " ++ part)
+  bound.interpret([command])
+
+fun handle_signal(command,live):
+  def receipt = deliver_signal(command,live)
+  Port.Output.current_error().println(receipt)
+  receipt
+
+module main:
+  def (device,live) = cli.parse_receiver()
+  serve(bind_outputs(#'hat_0,device),~live_signals: live,
+        ~on_plan: receive_plan,~interpret: handle,~signal: handle_signal)
+```
+
+### Send a signal from the parts inventory
+
+Select **DFR1230 DAC**, **DataPoint MIDI**, or **Pico 2 W** in the right-hand inventory, then open **Device controls…**. Each editor shows your photo, the physical destination and links to the maker’s board images, pinout or software. **Simulate signal** works on the desktop with the parts unwired.
+
+For a live command, use **Connect Pi…** in that editor. Choose **Rhombus receiver · peripherals**, enter the Pi’s SSH address and the path to the updated `receiver.rhm` on the Pi, then connect. This mode works with the Sequent HAT disconnected. **Rhombus receiver · HAT** can drive both a connected HAT and the peripherals. **Rhombus receiver · simulation** lets you test the same messages over Wi-Fi. Check the address or port shown for the part before pressing **Send signal**. The inventory tracks your intended wiring separately from the physical destination you enter.
+
+| Device | What to prepare on the Pi | What **Send signal** does |
+| --- | --- | --- |
+| DFRobot DFR1230 / GP8630N | Enable the wired I²C bus and install `i2c-tools` for `i2cset`. Match the address to the module’s DIP switches. Eight modules on a single bus need distinct addresses from `0x58` to `0x5f`. [Board photo and switch table](https://wiki.dfrobot.com/dfr1230/) · [Vendor Pi example](https://github.com/DFRobot/DFRobot_GP8XXX/blob/master/python/raspberryPi/examples/gp8630N_output_data.py) | Selects the positive 0–10 V range, then writes a volatile 16-bit output setting. If the second write fails, the range may already have changed. Use a meter at OUT to measure the actual voltage. |
+| DataPoint MIDI Serial Interface Rev 3.0 | Check the supply marking against the maker’s 3.3 V and 5 V versions before wiring the Pi UART. Enable the UART routed to the header you use and free it from the serial console. On Pi 5, `/dev/serial0` normally points to the debug connector. Install `python3-serial`. [3.3 V board photo](https://lectronz.com/products/midi-serial-interface-3-3v) · [5 V board photo](https://lectronz.com/products/midi-serial-interface-5v) · [Maker’s sketches](https://github.com/jamesleesaunders/arduino_midi) · [Pi UARTs](https://www.raspberrypi.com/documentation/computers/configuration.html#configure-uarts) | Runs [midi-cc.py](allegory/board-explorer/midi-cc.py) on the Pi. It sends three bytes through the selected UART at 31,250 baud, 8N1. Connect the board’s MIDI OUT to the receiving instrument’s MIDI IN and select its channel and controller. |
+| Raspberry Pi Pico 2 W | Install the **Pico 2 W** MicroPython UF2 on the Pico. Connect it to the Pi with a USB data cable. Install `mpremote` on the Pi and run `mpremote connect list` to identify its port. The USB REPL interrupts an executing program. [Official pinout](https://pip-assets.raspberrypi.com/categories/1088-raspberry-pi-pico-2-w/documents/RP-008305-DS-1-pico-2-w-pinout.pdf) · [Board firmware](https://micropython.org/download/RPI_PICO2_W/) · [mpremote setup](https://docs.micropython.org/en/latest/reference/mpremote.html) | Sends a MicroPython command over USB to turn the onboard LED on or off. Wi-Fi carries the command from the desktop to the Pi 5. |
+| Sequent 16uout HAT | Enable I²C and install the vendor’s `16uout` executable on the Pi. Its existing **Outputs** view takes the stack ID and output number. [Board photos](https://sequentmicrosystems.com/products/sixteen-0-10v-analog-outputs) · [Executable and installation](https://github.com/SequentMicrosystems/16uout-rpi) | Writes the selected channel and reads back its programmed setting. |
+
+### Set up the Pi receiver tools
+
+From the desktop repository root, copy the [standalone setup script](allegory/board-explorer/setup-pi.sh) to the Pi. Replace `pi@raspberrypi.local` with the same SSH destination you use in the viewer.
+
+```sh
+scp tutorials/2-reduction-languages/allegory/board-explorer/setup-pi.sh pi@raspberrypi.local:setup-pi.sh
+ssh -t pi@raspberrypi.local 'bash ~/setup-pi.sh'
+```
+
+Run the script as the SSH user. It checks each tool, uses sudo for system installs, and installs the receiver’s missing Racket packages for that account. To preview the checks, run `bash ~/setup-pi.sh --check` on the Pi. Exit code 0 means the checks passed. Exit code 1 means a requirement is missing or a check failed. Running setup again skips passing checks.
+
+On a fresh 64-bit or 32-bit Raspberry Pi OS system the script downloads the checksum-verified Racket 9.3 and Rhombus 1.1 bundle. It checks JSON, FFI, Redex, pySerial, `i2cset`, `mpremote`, the Sequent `16uout` executable and rsync. The Sequent binary is built from a pinned vendor revision. If the receiver source is already on the Pi, setup requests a simulation snapshot and prints the module path for the UI. [Rhombus installers and checksums](https://download.rhombus-lang.org/releases/1.1/index.html) · [Sequent driver source](https://github.com/SequentMicrosystems/16uout-rpi/tree/300e042b1d51df02371a470f0d10557f3e5055da)
+
+If the changes are only on your desktop, you can copy the working tree to the Pi over SSH with Git and rsync. Run this from the repository root, replacing the SSH destination. Enter `board-receiver/tutorials/2-reduction-languages/allegory/board-explorer/receiver.rhm` as the **Module path on Pi**.
+
+```sh
+git ls-files -co --exclude-standard -z | rsync -a --from0 --files-from=- ./ pi@raspberrypi.local:board-receiver/
+```
+
+After copying the project, run `bash ~/setup-pi.sh --check --receiver ~/board-receiver/tutorials/2-reduction-languages/allegory/board-explorer/receiver.rhm` on the Pi to verify the desktop’s entry point. For live signals, enable the physical I²C bus or UART you wired, grant the SSH account access to its device file, and flash MicroPython onto the Pico when using its USB control.
+
+From a headless program, send one JSON array per line to the same receiver. These examples run in simulation by default.
+
+```sh
+racket tutorials/2-reduction-languages/allegory/board-explorer/receiver.rhm <<'COMMANDS'
+["signal","midi","/dev/ttyAMA0",1,1,64]
+["signal","pico","/dev/ttyACM0",true]
+["signal","gp8630n",1,88,2500]
+COMMANDS
+```
+
+The DAC address here is decimal 88 (`0x58`) and the requested setting is 2500 mV. The MIDI request sets controller 1 on channel 1 to value 64. Pass `--peripherals` on the Pi to deliver commands to wired devices. A successful reply includes the requested setting and a `mode` of `simulation` or `live`. For a live request, it confirms the host program completed. A failed command returns an `error` and the receiver continues accepting requests.
+
+### Compare and inspect output traces
 
 **Compare swap and write** applies two swaps to one copy of the settings, and sets the same two outputs to 5 V twice on another copy. The display shows the start, first application, and second application. The fixed swap and the identity act as the two-element group C₂. Setting both outputs to 5 V overwrites their earlier values. If the selected outputs have equal voltages, the comparison opens with a labeled 0 V / 5 V example. Choose **Current output settings** to inspect your own pair. Both choices leave your live simulation and trace intact.
 

@@ -17,7 +17,11 @@ import:
       paint
       has_terminal_bank
       paint_connected_board
-  "output-panel.rhm".output_panel
+  "output-panel.rhm":
+    expose: output_panel; connection_view
+  "inventory.rhm".inventory_sidebar
+  "inventory-store.rkt" as store
+  "receiver-client.rhm".RemoteOutputs
   "hardware.rhm".output_hat
   "hardware-cli.rkt" as cli
   "hardware-output.rhm".bind_outputs
@@ -39,8 +43,11 @@ fun run(device = #false):
 
   def review_controls = gui.Obs(#false)
   def can_select = gui.Obs(#true)
+  def board_node = gui.Obs(#false)
   fun publish(v,c):
     state.value := [v,c]
+    def node = !c && v.inventory_node()
+    unless node == board_node.value | board_node.value := node
     unless v.review == review_controls.value | review_controls.value := v.review
     unless (!c) == can_select.value | can_select.value := !c
 
@@ -51,7 +58,11 @@ fun run(device = #false):
   def camera = player()
   def focus = gui.Obs(#false)
   def output_view = gui.Obs(#false)
-  def bindings = gui.Obs({output_hat: bind_outputs(output_hat,device)})
+  def mutable simulation = bind_outputs(output_hat)
+  def bindings = gui.Obs({output_hat: if device | bind_outputs(output_hat,device) | simulation})
+  def db = store.open_plan()
+  def plan_receiver = gui.Obs(#false)
+  def (sidebar,sharing_plan) = inventory_sidebar(db,plan_receiver)
   def scope = gui.Obs.combine(fun ([view,_],devices): view.output_scope(devices),state,bindings)
   def selected = gui.Obs(1)
   def partner = gui.Obs(2)
@@ -68,12 +79,20 @@ fun run(device = #false):
     | camera.play(620,fun (t): focus.value := 1-t,fun (): focus.value := #false)
     | focus.value := #false
     output_view.value := #false
+  fun show_outputs(bound,first,second,inside):
+    output_view.value := output_panel(bound,first,second,inside,player(),return_board,change_device,sidebar,sharing_plan)
+  fun change_device(previous,connected,first,second,inside):
+    if previous.connected() | previous.disconnect() | simulation := previous
+    def bound = connected || simulation
+    plan_receiver.value := connected is_a RemoteOutputs && connected
+    bindings.value := bindings.value.set(bound.binding,bound)
+    show_outputs(bound,first,second,inside)
   fun open_outputs(bound,channel):
     when channel
     | (when channel == partner.value && channel != selected.value | partner.value := selected.value)
       selected.value := channel
     fun enter():
-      output_view.value := output_panel(bound,selected.value,partner.value,channel && #true,player(),return_board)
+      show_outputs(bound,selected.value,partner.value,channel && #true)
       focus.value := #false
     if channel | camera.play(680,fun (t): focus.value := t,enter) | enter()
   fun back():
@@ -168,8 +187,22 @@ fun run(device = #false):
     gui.Canvas(board_frame, fun (dc,[[v,c],settings,t]):
                               if t | paint_connected_board(dc,v,photo,c,settings,t) | paint(dc,v,photo,c,settings),
                ~mouse: mouse, ~key: key, ~min_size: [710,420]))
-  def title = "Reflex · Board explorer" ++ (if device | " · Hardware · " ++ cli.device_label(device) | "")
-  gui.Window(~title: title, ~size: [980,650],
-             output_view.map(fun (view): view || board)).run()
+  def title = bindings.map(fun (devices):
+                             def label = devices[output_hat].device_label()
+                             def prefix = if devices[output_hat].hardware() | " · Hardware · " | " · "
+                             "Reflex · Board explorer" ++ (if label | prefix ++ label | ""))
+  fun connect_parts():
+    def previous = bindings.value[output_hat]
+    output_view.value := connection_view(output_hat,
+                                         fun (bound):
+                                           change_device(previous,bound,selected.value,partner.value,#false),
+                                         fun (): output_view.value := #false,
+                                         ~parts_first: #true)
+  def bench = gui.HPanel(board,sidebar(board_node,connect_parts))
+  try:
+    gui.Window(~title: title, ~size: [1200,650], output_view.map(fun (view): view || bench)).run()
+    ~finally:
+      bindings.value[output_hat].disconnect()
+      store.close_plan(db)
 
 module main: run(cli.parse_device())

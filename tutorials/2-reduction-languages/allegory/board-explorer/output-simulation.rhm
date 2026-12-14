@@ -16,15 +16,19 @@ export:
   compare_outputs
   compare_swap_and_write
   volts
+  voltage_text
 
 def channels = for List (i in 1 ..= 16): i
 def zero_settings = channels.map(fun (_): 0)
 
-fun volts(mv :: maybe(OutputMillivolts)):
+fun voltage_text(mv :: maybe(OutputMillivolts)):
   cond
   | mv == #false: "Unknown"
-  | mv mod 1000 == 0: to_string(mv div 1000) ++ " V"
-  | ~else: to_string(math.inexact(mv/1000)) ++ " V"
+  | mv mod 1000 == 0: to_string(mv div 1000)
+  | ~else: to_string(math.inexact(mv/1000))
+
+fun volts(mv :: maybe(OutputMillivolts)):
+  voltage_text(mv) ++ (if mv == #false | "" | " V")
 
 class WriteOutput(channel :: OutputChannel, mv :: OutputMillivolts):
   method apply_to(settings): settings.set(channel-1,mv)

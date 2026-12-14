@@ -1,0 +1,49 @@
+#lang rhombus
+import:
+  rhombus/runtime_path
+  rhombus/meta open
+  "../receiver-client.rhm".connect_receiver
+  "../output-simulation.rhm" open
+  "hardware-fixture.rkt".with_cli_fixture
+
+runtime_path.def receiver: "../receiver.rhm"
+
+module test:
+  with_cli_fixture(#true, fun (_,external,fail_write,calls):
+                            fun connect(hardware):
+                              connect_receiver(#'hat_0,"pi@test-pi",receiver.string(),hardware,3)
+                            def sim = connect(#false)
+                            try:
+                              check sim.signal_mode() ~is "simulation"
+                              check sim.send_signal(["signal","pico","/dev/ttyACM0",#true]) ~is "Pico LED on"
+                              check sim.send_signal(["signal","midi","/dev/ttyAMA0",1,1,64]) ~is "Ch 1 · CC 1 = 64"
+                              check sim.send_signal(["signal","gp8630n",1,95,2500]) ~is "2500 mV · I²C 1 / 0x5f"
+                              check sim.send_signal(["signal","midi","/dev/ttyAMA0",1,10,128]) ~throws "CC value"
+                              sim.share_plan({"pico": {"pi5.board": 1}})
+                              def batch = sim.interpret([WriteOutput(3,1200),SwapOutputs(3,4),Broadcast(567)])
+                              check batch.run.recorded(2).after[3] ~is 1200
+                              check batch.run.settings() ~is channels.map(fun (_): 567)
+                              sim.disconnect()
+                              def lost = batch.interpret([WriteOutput(2,5000),WriteOutput(1,100)])
+                              check lost.run.trace.length() ~is 4
+                              check lost.run.settings().take(3) ~is [567,#false,567]
+                              ~finally: sim.disconnect()
+                            def parts = connect_receiver(#'hat_0,"pi@test-pi",receiver.string(),#false,3,~peripherals: #true)
+                            try:
+                              check parts.signal_mode() ~is "live"
+                              check parts.hardware() ~is #false
+                              check parts.send_signal(["signal","gp8630n",1,87,0]) ~throws "address"
+                              ~finally: parts.disconnect()
+                            def hat = connect(#true)
+                            try:
+                              check calls() ~is 16
+                              external(2,"1.234")
+                              def swapped = hat.interpret([SwapOutputs(1,2)])
+                              check swapped.run.recorded(1).after.take(2) ~is [1234,0]
+                              check calls() ~is 22
+                              fail_write(2)
+                              def partial = swapped.interpret([SwapOutputs(1,2)])
+                              check partial.run.recorded(2).problem is_a String ~is #true
+                              check partial.run.settings().take(2) ~is [0,0]
+                              check calls() ~is 28
+                              ~finally: hat.disconnect())

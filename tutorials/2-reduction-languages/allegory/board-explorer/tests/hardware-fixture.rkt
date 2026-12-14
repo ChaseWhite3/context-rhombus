@@ -29,6 +29,7 @@ case "$2" in
 esac
 SH
              )
+     (copy-file (file name) (file "16uout"))
      (script "ssh" #<<SH
 #!/bin/sh
 set -eu

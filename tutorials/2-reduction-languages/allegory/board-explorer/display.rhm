@@ -15,6 +15,7 @@ export:
   paint_swap_comparison
   has_terminal_bank
   paint_terminal_workspace
+  paint_live_sockets
   paint_connected_board
 
 def ink = draw.Color(25, 46, 44)
@@ -477,16 +478,9 @@ fun paint_terminal_map_content(dc,settings,selected,partner):
 fun paint_output_settings(dc,settings,selected,partner = #false):
   output_canvas(dc,240,fun (): paint_terminal_map_content(dc,settings,selected,partner))
 
-// The sockets and their labels stay fixed. Only the recorded voltage
-// badges move, on separate arcs so equal readings remain distinguishable.
-fun terminal_schematic(dc,settings,first,second,playback):
-  def step = playback && playback.step
-  def moving = step && !step.problem && step.command is_a SwapOutputs
-  def progress = if playback | playback.position | 1
+fun schematic_sockets(dc,first,sockets,tag):
   label(dc,"16uout HAT  /  output schematic",22,10,24,white)
-  def tag = if playback && playback.historical | "REPLAY  /  STEP " +& step.number | "LIVE OUTPUTS"
   label(dc,tag,685,18,16,phosphor,#true)
-  def sockets = if first == second | [[first,460]] | [[first,251],[second,669]]
   for ([ch,x] in sockets):
     def color = if ch == first | amber | phosphor
     stroke(dc,[[x-87,88],[x-55,88],[x-44,99],[x+84,99]],color,2)
@@ -494,6 +488,24 @@ fun terminal_schematic(dc,settings,first,second,playback):
     box(dc,x-126,75,43,26,module_fill,rule)
     label(dc,"DAC",x-118,80,13,ghost,#true)
     label(dc,"OUT " +& ch,x-36,62,21,white,#true)
+
+// Center each socket over its native voltage field, including after a resize.
+fun paint_live_sockets(dc :: draw.DC,first,second):
+  def height = 120
+  def k = math.min(dc.width/920,dc.height/height)
+  when k > 0
+  | def offset = dc.width/(4*k)
+    def sockets = if first == second | [[first,460]] | [[first,460-offset],[second,460+offset]]
+    output_canvas(dc,height,fun (): schematic_sockets(dc,first,sockets,"LIVE OUTPUTS"))
+
+// The sockets stay fixed while the recorded readings move on separate arcs.
+fun terminal_schematic(dc,settings,first,second,playback):
+  def step = playback && playback.step
+  def moving = step && !step.problem && step.command is_a SwapOutputs
+  def progress = if playback | playback.position | 1
+  def tag = if playback && playback.historical | "REPLAY  /  STEP " +& step.number | "LIVE OUTPUTS"
+  def sockets = if first == second | [[first,460]] | [[first,251],[second,669]]
+  schematic_sockets(dc,first,sockets,tag)
   fun badge_position(x,ch,u):
     def direction = if ch == first | 1 | -1
     [x+direction*418*u,145-direction*30*4*u*(1-u)]

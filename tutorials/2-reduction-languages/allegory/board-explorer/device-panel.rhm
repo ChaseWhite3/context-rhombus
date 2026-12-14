@@ -1,0 +1,88 @@
+#lang rhombus
+
+import:
+  gui
+  lib("racket/base.rkt").#{number->string} as number_text
+  rhombus/thread
+  lib("racket/gui/base.rkt").#{queue-callback} as queue_gui
+  lib("net/sendurl.rkt").#{send-url} as open_url
+  "hardware-cli.rkt".parse_voltage_mv
+  "peripheral-signals.rkt".deliver_signal
+
+export: signal_panel; guide_link
+
+fun guide_link(label,url): gui.Button(label,~action: fun (): open_url(url))
+
+// Each form constructs exactly the same command a headless client can send.
+fun fields(part,ready):
+  fun field(label,start): gui.Input(start,~label: label,~enable: ready)
+  fun number(field): field.at_content.value.trim().maybe_to_int()
+  match part
+  | "gp8630n":
+      def bus = field("I²C bus","1")
+      def address = gui.Obs(88)
+      def voltage = field("Voltage (0–10 V)","0")
+      def select = gui.Choice([88,89,90,91,92,93,94,95],~label: "DIP address",~selection: address,~enable: ready,
+                              ~choice_to_label: fun (n): "0x" ++ number_text(n,16),
+                              ~action: fun (n): address.value := n)
+      values([gui.Label("DFR1230 · GP8630N"),gui.Label("i2cset · Pi I²C → analog voltage"),bus,select,voltage],
+             fun (): ["signal",part,number(bus),address.value,parse_voltage_mv(voltage.at_content.value)],
+             [guide_link("Board photo and switches","https://wiki.dfrobot.com/dfr1230/"),
+              guide_link("DFRobot Pi example","https://github.com/DFRobot/DFRobot_GP8XXX/blob/master/python/raspberryPi/examples/gp8630N_output_data.py")])
+  | "midi":
+      def port = field("Pi UART","")
+      def channel = field("Channel (1–16)","1")
+      def cc = field("Controller (0–127)","1")
+      def value = field("Value (0–127)","0")
+      values([gui.Label("DataPoint MIDI · Control Change"),gui.Label("midi-cc.py · Pi UART → MIDI OUT"),port,channel,cc,value],
+             fun (): ["signal",part,port.at_content.value.trim(),number(channel),number(cc),number(value)],
+             [guide_link("3.3 V board photo and header","https://lectronz.com/products/midi-serial-interface-3-3v"),
+              guide_link("Maker’s MIDI examples","https://github.com/jamesleesaunders/arduino_midi")])
+  | "pico":
+      def port = field("Pi USB port","/dev/ttyACM0")
+      def state = gui.Obs("Off")
+      def select = gui.Choice(["Off","On"],~label: "Onboard LED",~selection: state,~enable: ready,
+                              ~action: fun (s): state.value := s)
+      values([gui.Label("Pico 2 W · mpremote over USB"),gui.Label("USB REPL pauses a running program."),port,select],
+             fun (): ["signal",part,port.at_content.value.trim(),state.value == "On"],
+             [guide_link("Pico 2 W pinout","https://pip-assets.raspberrypi.com/categories/1088-raspberry-pi-pico-2-w/documents/RP-008305-DS-1-pico-2-w-pinout.pdf"),
+              guide_link("MicroPython firmware","https://micropython.org/download/RPI_PICO2_W/"),
+              guide_link("mpremote USB tool","https://docs.micropython.org/en/latest/reference/mpremote.html")])
+
+fun signal_panel(part,photo,receiver,back,connect):
+  def ready = gui.Obs(#true)
+  def result = gui.Obs("")
+  def (controls,command,links) = fields(part,ready)
+  def target = receiver.value
+  def mode = if target | target.signal_mode() | "simulation"
+  fun send():
+    when ready.value && mode
+    | try:
+        def cmd = command()
+        def preview = deliver_signal(cmd,#false)
+        if !target
+        | result.value := "Simulated · " ++ preview
+        | ready.value := #false
+          result.value := "Waiting for the Pi…"
+          thread.Thread(fun ():
+                          def answer:
+                            try:
+                              def receipt = target.send_signal(cmd)
+                              (if mode == "live" | "Sent · " | "Simulated · ") ++ receipt
+                              ~catch e :: Exn.Fail: "Unconfirmed · " ++ e.message
+                          queue_gui(fun ():
+                                      result.value := answer
+                                      ready.value := #true))
+        ~catch e :: Exn.Fail: result.value := e.message
+  gui.VPanel(~align: [#'left,#'top],~spacing: 4,
+             gui.Button("Back to inventory",~action: back,~enable: ready),
+             photo, & controls,
+             gui.Label(if target | target.device_label() | "Local simulation"),
+             gui.HPanel(~stretch: [#true,#false],~align: [#'left,#'center],
+                        gui.Button(if mode == "live" | "Send signal" | "Simulate signal",
+                                   ~enable: ready.map(fun (ok): ok && mode && #true),~action: send),
+                        & (if target | [] | [gui.Button("Connect Pi…",~action: connect)])),
+             & (if target && !mode | [gui.Label("Update the receiver to send signals.")] | []),
+             gui.Input(result,~label: "Result",~style: [#'multiple,#'vertical_label],
+                       ~enable: #false,~stretch: [#true,#false],~min_size: [200,60]),
+             & links)

@@ -34,6 +34,8 @@ export:
   photo_polygon
   photo_callout
   board_crop
+  output_node
+  node_label
 
 runtime_path.def patch_path: "patch.rhm"
 runtime_path.def photo_path: "raspberry-pi-5.jpg"
@@ -41,13 +43,17 @@ runtime_path.def photo_path: "raspberry-pi-5.jpg"
 // before/after describe the insertion point, just as they do in Reflex.
 // Opening a macro moves inside its parentheses. Following a relation leaves
 // the cursor after the selected binding and its lexical composition operator.
-class Entry(before, after, title, opaque = #false, finished = #false, circuit_body = #false)
+class Entry(before, after, title, opaque = #false, finished = #false, circuit_body = #false, picture = #false)
 class Choice(id, label, note, picture, call, ends)
 class Scene(space, source, join, choices, witnesses = #false, prefixes = #false)
 class SourceTrace(target, groups)
 class SourceGroup(source, routes)
 
 def hat_to_terminal = arrow_relation(output_1)
+fun output_node(binding,ch): to_string(binding) ++ "/channel_" +& ch
+fun terminal_owner(points):
+  // A continuation may revisit a terminal. Its preceding HAT owns the channel.
+  points.reverse().drop(1).find(fun (p): p != points.last && !(p in hat_to_terminal.target.elements))
 
 // A source inquiry sits on top of the terminal view. Dismissing it restores
 // the same route and witness index without popping the navigation trail.
@@ -59,6 +65,20 @@ class View(entry, scene = #false, hover = #false, problem = #false, witness_inde
     | scene.prefixes && scene.prefixes.length() == 1: scene.prefixes[0]
     | ~else: #false
 
+  method inventory_node():
+    cond
+    | review || trace || !scene: #false
+    | entry.picture: entry.picture
+    | ~else:
+        fun endpoint(path):
+          if scene.source == hat_to_terminal.target.name
+          | def owner = terminal_owner(path)
+            owner && to_string(owner) ++ "/" ++ to_string(path.last)
+          | to_string(path.last)
+        def path = current_path()
+        def targets = if path | [endpoint(path)] | (scene.prefixes || []).map(endpoint)
+        targets != [] && Set(& targets).length() == 1 && targets[0]
+
   method output_target():
     cond
     | !scene || !scene.witnesses || scene.source != bus_to_output.target.name: #false
@@ -66,10 +86,6 @@ class View(entry, scene = #false, hover = #false, problem = #false, witness_inde
     | bus_to_output.target.elements.length() == 1: bus_to_output.target.elements[0]
     | ~else: #false
   method output_scope(bindings):
-    fun terminal_owner(points):
-      // A continuation can visit a terminal more than once. The preceding
-      // HAT is the owner even when another HAT uses the same channel number.
-      points.reverse().drop(1).find(fun (p): p != points.last && !(p in hat_to_terminal.target.elements))
     def owner:
       cond
       | review && !(review is_a String):
@@ -123,6 +139,8 @@ def circuit_notes = {
 }
 
 fun picture_region(key): pictures.get(key, [#false, #false, []])[2]
+fun node_label(id):
+  if pictures.has_key(id) | pictures[id][0] | id.replace("/channel_"," / OUT ")
 
 fun sources_of_output(target, relation :: Relation = bus_to_output):
   def groups:
@@ -191,7 +209,7 @@ fun follow(entry, scene, choice):
   cond
   | choice.call:
       def circuit = choice.picture in {"pi5.rp1","pi5.i2c1"}
-      Entry(prefix ++ "(", ")" ++ entry.after, choice.label, #false, #false, circuit && "")
+      Entry(prefix ++ "(", ")" ++ entry.after, choice.label, #false, #false, circuit && "", choice.picture)
   | choice.ends && scene.join:
       def body:
         cond
@@ -294,6 +312,8 @@ module test:
   def shared_channel = Scene("relation","OutputTerminal",#false,[],
                              [[#'bus_1,#'hat_0,#'channel_1],[#'bus_1,#'hat_b,#'channel_1]])
   check View(root,shared_channel).output_scope(bindings) ~is "first device"
+  check View(root,shared_channel).inventory_node() ~is output_node(output_hat,1)
+  check (View(root,shared_channel) with (witness_index = 1)).inventory_node() ~is output_node(#'hat_b,1)
   check (View(root,shared_channel) with (witness_index = 1)).output_scope(bindings) ~is "second device"
   check (View(root,shared_channel) with (witness_index = 1)).output_scope({output_hat: "first device"}) ~is #false
   check bench.space ~is "bench"

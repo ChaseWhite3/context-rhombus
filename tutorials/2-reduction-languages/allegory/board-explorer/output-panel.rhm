@@ -4,15 +4,21 @@ import:
   gui
   rhombus/thread
   lib("racket/gui/base.rkt").#{queue-callback} as queue_gui
+  "hardware-cli.rkt" as cli
+  "hardware-output.rhm".bind_outputs
+  "receiver-client.rhm".connect_receiver
+  "device-panel.rhm".guide_link
+  "navigation.rhm".output_node
   "output-simulation.rhm" open
   "terminal-motion.rhm" open
   "display.rhm":
     expose:
       paint_terminal_workspace
+      paint_live_sockets
       paint_output_comparison
       paint_swap_comparison
 
-export output_panel
+export: output_panel; connection_view
 
 fun comparison_view(pair, close):
   def end = pair.writes.trace.length()
@@ -62,10 +68,82 @@ fun swap_comparison_view(start,swap,close):
     gui.Label("The identity and this swap form the two-element group C₂. Two swaps act as the identity."),
     gui.Label("Each write round sets both outputs to 5 V. Repeating it keeps both at 5 V."))
 
-fun output_panel(scope,first,second,schematic,player,return_to_board):
+fun connection_view(binding,connected,back,~parts_first: parts_first = #false):
+  def stack = gui.Obs(0)
+  def ready = gui.Obs(#true)
+  def host = gui.Input("pi@raspberrypi.local", ~label: "Pi address", ~enable: ready)
+  def driver = "Sequent driver"
+  def receiver_sim = "Rhombus receiver · simulation"
+  def receiver_hat = "Rhombus receiver · HAT"
+  def peripherals = "Rhombus receiver · peripherals"
+  def mode = gui.Obs(if parts_first | peripherals | driver)
+  def script = gui.Input("context-rhombus/tutorials/2-reduction-languages/allegory/board-explorer/receiver.rhm",
+                         ~label: "Module path on Pi", ~enable: ready)
+  def message = gui.Obs("")
+  def mutable cancelled = #false
+  fun connect():
+    when ready.value && !cancelled
+    | try:
+        def address = host.at_content.value.trim()
+        def chosen = mode.value
+        def level = stack.value
+        def path = script.at_content.value
+        def device = cli.wifi_device(address,level)
+        ready.value := #false
+        message.value := "Connecting to " ++ address ++ "…"
+        fun progress(ch):
+          when cancelled | error("Connection cancelled")
+          queue_gui(fun (): unless cancelled | message.value := "Reading output " +& ch ++ " of 16…")
+        thread.Thread(fun ():
+                        try:
+                          def bound:
+                            if chosen == driver
+                            | bind_outputs(binding,device,~on_read: progress)
+                            | connect_receiver(binding,address,path,chosen == receiver_hat,level,~peripherals: chosen == peripherals)
+                          queue_gui(fun (): if cancelled | bound.disconnect() | connected(bound))
+                          ~catch e :: Exn.Fail:
+                            queue_gui(fun ():
+                                        unless cancelled
+                                        | message.value := e.message
+                                          ready.value := #true))
+        ~catch e :: Exn.Fail:
+          message.value := e.message
+  gui.VPanel(
+    ~align: [#'left,#'top], ~margin: [12,12], ~spacing: 10,
+    ~window_callbacks: gui.WindowCallbacks(~super_show: fun (shown): unless shown | cancelled := #true),
+    gui.Label("Connect to Raspberry Pi over Wi-Fi"),
+    gui.Label("Enter the Pi’s SSH hostname or user@IP."),
+    gui.Choice([driver,receiver_sim,receiver_hat,peripherals], ~label: "Destination", ~selection: mode, ~enable: ready,
+               ~action: fun (m): mode.value := m),
+    mode.map(fun (m): if m == driver | gui.Spacer(~stretch: [#false,#false]) | script),
+    gui.HPanel(~stretch: [#true,#false], host,
+               gui.Choice([0,1,2,3,4,5,6,7], ~label: "HAT stack", ~selection: stack,
+                          ~enable: gui.Obs.combine(fun (r,m): r && m in {driver,receiver_hat},ready,mode),
+                          ~choice_to_label: to_string, ~action: fun (n): stack.value := n)),
+    gui.HPanel(~stretch: [#true,#false], ~align: [#'left,#'center],
+               gui.Button("Connect", ~enable: ready, ~action: connect),
+               gui.Button("Cancel", ~action: fun ():
+                                               cancelled := #true
+                                               back())),
+    mode.map(fun (m):
+               if m in {driver,receiver_hat}
+               | gui.HPanel(~stretch: [#true,#false],~align: [#'left,#'center],
+                            guide_link("Sequent board photos","https://sequentmicrosystems.com/products/sixteen-0-10v-analog-outputs"),
+                            guide_link("16uout CLI","https://github.com/SequentMicrosystems/16uout-rpi"))
+               | gui.Spacer(~stretch: [#false,#false])),
+    gui.Label(message),
+    gui.Label(mode.map(fun (m):
+                         cond
+                         | m == receiver_sim: "Simulates outputs and peripheral signals in Rhombus on the Pi."
+                         | m == peripherals: "Sends peripheral signals on the Pi. HAT outputs stay simulated."
+                         | m == receiver_hat: "Runs Rhombus and 16uout on the Pi for live HAT and peripheral commands."
+                         | ~else: "Requires SSH key access and the 16uout command on the Pi.")))
+
+fun output_panel(scope,first,second,schematic,player,return_to_board,change_device,sidebar,sharing_plan):
   def session = gui.Obs(scope)
   def live = session.map(fun (bound): bound.run)
   def physical = scope.hardware()
+  def connected = scope.connected()
   def selected = gui.Obs(first)
   def partner = gui.Obs(second)
   def distinct = gui.Obs.combine(fun (a,b): a != b,selected,partner)
@@ -78,7 +156,7 @@ fun output_panel(scope,first,second,schematic,player,return_to_board):
   def mutable live_pair = #false
   def idle = gui.Obs(#true)
   def status = gui.Obs("Ready")
-  def editing = gui.Obs.combine(fun (ready,step): ready && !step,idle,inspected)
+  def editing = gui.Obs.combine(fun (ready,step,sharing): ready && !step && !sharing,idle,inspected,sharing_plan)
   def can_swap = gui.Obs.combine(fun (edit,pair): edit && pair,editing,distinct)
   fun close_detail(): detail.value := #false
   fun clear_playback():
@@ -135,19 +213,17 @@ fun output_panel(scope,first,second,schematic,player,return_to_board):
     session.value := bound
     def run = bound.run
     def step = run.recorded(run.trace.length())
-    when physical
-    | status.value := (if step.problem | step.problem | "Readback confirmed")
+    status.value := step.problem || (if physical | "Readback confirmed" | "Ready")
     when step.command is_a SwapOutputs && !step.problem | play_step(step,#false)
   fun execute(program):
     when editing.value
     | clear_playback()
       def receiver = session.value
       cond
-      | !physical: show_run(receiver.interpret(program))
+      | !connected: show_run(receiver.interpret(program))
       | ~else:
-          def [command] = program
           idle.value := #false
-          status.value := "Sending " ++ command.description()
+          status.value := "Sending " ++ program[0].description()
           thread.Thread(fun ():
                           try:
                             def result = receiver.interpret(program)
@@ -179,6 +255,33 @@ fun output_panel(scope,first,second,schematic,player,return_to_board):
   fun selected_swap(): SwapOutputs(selected.value,partner.value)
   def current = gui.Obs.combine(fun (run,ch,other): [run.settings(),ch,other],live,selected,partner)
   def frame = gui.Obs.combine(fun (data,z,p): [& data,z,p],current,zoom,playback)
+  def live_schematic = gui.Obs.combine(fun (z,p): z == 1 && !p,zoom,playback)
+  fun voltage_input(ch,mv):
+    def reading = voltage_text(mv)
+    def content = gui.Obs(reading)
+    fun edit(event,text):
+      cond
+      | event == #'focus_out: content.value := reading
+      | event == #'return && editing.value && live_schematic.value && ch in [selected.value,partner.value]:
+          def value = cli.parse_voltage_mv(text)
+          if value == #false
+          | status.value := "OUT " +& ch ++ " needs 0–10 V with up to three decimal places."
+          | execute([WriteOutput(ch,value)])
+      | ~else: #void
+    gui.HPanel(~align: [#'center,#'center],
+               gui.Input(content, ~label: "OUT " +& ch ++ " (V)", ~action: edit, ~enable: editing,
+                         ~min_size: [150,#false], ~stretch: [#false,#false]))
+  def input_schematic = gui.VPanel(
+    ~stretch: [#true,#false], ~min_size: [710,terminal_canvas_height],
+    gui.Canvas(gui.Obs.combine(fun (a,b): [a,b],selected,partner),
+               fun (dc,[a,b]): paint_live_sockets(dc,a,b),
+               ~key: key, ~min_size: [710,120], ~stretch: [#true,#false]),
+    current.map(fun ([settings,a,b]):
+                  gui.HPanel(voltage_input(a,settings[a-1]),
+                             & (if a == b | [] | [voltage_input(b,settings[b-1])]))),
+    gui.Label("Enter 0–10 V in an output field and press Enter to set it."))
+  def animated_canvas = gui.Canvas(frame,fun (dc,data): paint_terminal_workspace(dc,& data),
+                                   ~mouse: mouse, ~key: key, ~min_size: [710,terminal_canvas_height], ~stretch: [#true,#false])
   fun pair_hint([settings,a,b]):
     cond
     | a == b: "Choose two different outputs."
@@ -210,7 +313,17 @@ fun output_panel(scope,first,second,schematic,player,return_to_board):
     cond
     | step: step.origin ++ " · " ++ (step.problem || "Recorded step " +& step.number)
     | physical: scope.run.origin ++ " · " ++ message
-    | ~else: scope.run.origin
+    | ~else: scope.run.origin ++ (if message == "Ready" | "" | " · " ++ message)
+  fun switch_device(bound):
+    when idle.value
+    | idle.value := #false
+      player.cancel()
+      change_device(session.value,bound,selected.value,partner.value,in_schematic.value)
+  fun connection():
+    clear_playback()
+    if connected
+    | switch_device(#false)
+    | detail.value := connection_view(scope.binding,switch_device,close_detail)
   def controls:
     gui.VPanel(
       ~align: [#'left,#'top], ~spacing: panel_spacing, ~margin: panel_margin,
@@ -218,10 +331,10 @@ fun output_panel(scope,first,second,schematic,player,return_to_board):
         ~stretch: [#true,#false], ~spacing: 8,
         gui.Button("Back to board", ~enable: idle, ~action: leave),
         gui.Button(in_schematic.map(fun (inside): if inside | "Terminal map" | "Open schematic"), ~enable: idle, ~action: toggle_camera),
-        & simulation_controls([gui.Button("Compare traces", ~action: compare_traces),
-                               gui.Spacer(),gui.Button("Reset simulation", ~action: reset_simulation)])),
-      gui.Canvas(frame,fun (dc,data): paint_terminal_workspace(dc,& data),
-                 ~mouse: mouse, ~key: key, ~min_size: [710,terminal_canvas_height], ~stretch: [#true,#false]),
+        gui.Button(if connected | "Disconnect" | "Connect to Pi…", ~enable: idle, ~action: connection),
+        & simulation_controls([gui.Button("Compare traces", ~enable: idle, ~action: compare_traces)]),
+        & (if connected | [] | [gui.Spacer(),gui.Button("Reset simulation", ~action: reset_simulation)])),
+      live_schematic.map(fun (on): if on | input_schematic | animated_canvas),
       gui.Label(gui.Obs.combine(scope_status,status,inspected)),
       gui.HPanel(
         ~stretch: [#true,#false], ~spacing: 6,
@@ -255,4 +368,10 @@ fun output_panel(scope,first,second,schematic,player,return_to_board):
                 ~label: "Command trace · select a step to replay (newest first)",
                 ~selection: trace_index, ~enable: idle,
                 ~action: choose_row, ~style: [#'single,#'column_headers], ~column_widths: [[0,74],[1,490]]))
-  gui.VPanel(detail.map(fun (page): page || controls))
+  def node = gui.Obs.combine(fun (ch,page,step,ready): !page && !step && ready && output_node(scope.binding,ch),
+                             selected,detail,inspected,idle)
+  fun connect_parts():
+    when idle.value
+    | clear_playback()
+      detail.value := connection_view(scope.binding,switch_device,close_detail,~parts_first: #true)
+  gui.HPanel(gui.VPanel(detail.map(fun (page): page || controls)),sidebar(node,connect_parts))

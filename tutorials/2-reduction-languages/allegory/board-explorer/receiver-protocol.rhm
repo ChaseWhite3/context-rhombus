@@ -1,0 +1,31 @@
+#lang rhombus
+
+import "output-simulation.rhm" open
+export: encode_command; decode_command; checked_settings; checked_plan
+
+fun encode_command(command):
+  match command
+  | WriteOutput(ch,mv): ["write",ch,mv]
+  | SwapOutputs(a,b): ["swap",a,b]
+  | Broadcast(mv): ["broadcast",mv]
+  | ~else: error("Unsupported output command.")
+
+fun decode_command(request):
+  match request
+  | ["write",ch,mv]: WriteOutput(ch,mv)
+  | ["swap",a,b]: SwapOutputs(a,b)
+  | ["broadcast",mv]: Broadcast(mv)
+  | ~else: error("Expected snapshot, write, swap or broadcast.")
+
+fun checked_settings(settings :: List.of(maybe(Int.in(0,10000)))):
+  unless settings.length() == channels.length() | error("Expected 16 output readings.")
+  settings
+
+// Part IDs and node IDs are the same keys the desktop stores locally.
+fun checked_plan(plan :: Map.of(String,Map.of(String,PosInt))): plan
+
+module test:
+  for (cmd in [WriteOutput(16,1234),SwapOutputs(4,2),Broadcast(5000)]):
+    check decode_command(encode_command(cmd)) ~is cmd
+  check decode_command(["write",2,10001]) ~throws "annotation"
+  check decode_command(["swap",2,2]) ~throws "two different"

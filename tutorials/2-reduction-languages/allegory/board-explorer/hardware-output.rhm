@@ -14,6 +14,10 @@ export:
 class BoundOutputs(binding, run, private device):
   constructor (binding,run,device): super(binding,run,device)
   method hardware(): device && #true
+  method connected(): hardware()
+  method disconnect(): #void
+  method checkpoint(): BoundOutputs(binding,fresh_run(run.settings(),~origin: run.origin),device)
+  method device_label(): device && cli.device_label(device)
   method interpret(program):
     def next:
       if device
@@ -25,15 +29,18 @@ class BoundOutputs(binding, run, private device):
     when device | error("Reset simulation requires a simulated device.")
     bind_outputs(binding)
 
-fun bind_outputs(binding :: Symbol, device = #false):
+fun bind_outputs(binding :: Symbol, device = #false, ~on_read: on_read = Function.pass):
   def location = if device | "Hardware · " ++ cli.device_label(device) | "Simulation"
   def origin = to_string(binding) ++ " · " ++ location
-  def run = if device | connect_outputs(device,~origin: origin) | fresh_run(~origin: origin)
+  def run = if device | connect_outputs(device,~origin: origin,~on_read: on_read) | fresh_run(~origin: origin)
   BoundOutputs(binding,run,device)
 
 // Opening hardware mode only reads the programmed output settings.
-fun connect_outputs(device, ~origin: origin = #false):
-  fresh_run((for List (ch in channels): cli.read_mv(device,ch)),~origin: origin)
+fun connect_outputs(device, ~origin: origin = #false, ~on_read: on_read = Function.pass):
+  def settings = for List (ch in channels):
+                   on_read(ch)
+                   cli.read_mv(device,ch)
+  fresh_run(settings,~origin: origin)
 
 // A hardware step owns both of its observations. Another program can change
 // a channel between explorer commands, and a pair of writes can fail midway.
@@ -93,6 +100,16 @@ module test:
                              check local_calls() ~is 19
                              check remote_calls() ~is 19)
   with_cli_fixture(#false,check_receivers)
+  with_cli_fixture(#true, fun (device,_,__,calls):
+                            fun stop_at_third(ch):
+                              when ch == 3 | error("Connection cancelled")
+                            check bind_outputs(#'hat_0,device,~on_read: stop_at_third) ~throws "Connection cancelled"
+                            check calls() ~is 2
+                            def bound = bind_outputs(#'hat_0,device)
+                            def run = bound.interpret([WriteOutput(11,cli.parse_voltage_mv("2.375"))]).run
+                            check run.settings() ~is fresh_run().settings().set(10,2375)
+                            check run.recorded(1).problem ~is #false
+                            check calls() ~is 21)
   for (remote in [#false,#true]):
     with_cli_fixture(remote, fun (device,external,fail_write,calls):
                                def start = connect_outputs(device)

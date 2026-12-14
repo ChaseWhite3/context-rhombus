@@ -1,0 +1,68 @@
+#lang rhombus
+
+import:
+  rhombus/json
+  "hardware-cli.rkt" as cli
+  "peripheral-signals.rkt".deliver_signal
+  "hardware-output.rhm".bind_outputs
+  "receiver-protocol.rhm" open
+
+export serve
+
+// Another Rhombus program can supply an interpreter with the same signature.
+// One request and reply per line. EOF releases this session.
+fun serve(initial, ~interpret: interpret = fun (bound,command): bound.interpret([command]),
+          ~on_plan: on_plan = Function.pass, ~live_signals: live = #false,
+          ~signal: signal = deliver_signal,
+          ~in: input = Port.Input.current(), ~out: output = Port.Output.current()):
+  def mutable plan = {}
+  recur listen(bound = initial):
+    def line = input.read_line(~mode: #'any)
+    unless line == Port.eof
+    | def mutable next = bound
+      def reply:
+        try:
+          match json.from_string(line)
+          | ["snapshot"]:
+              {"version": 1, "hardware": bound.hardware(), "settings": bound.run.settings(), "plan": plan,
+               "signals": if live | "live" | "simulation"}
+          | (request :: List) && ["signal",& _]:
+              {"signal": signal(request,live), "mode": if live | "live" | "simulation"}
+          | ["plan",proposed]:
+              def checked = checked_plan(proposed)
+              on_plan(checked)
+              plan := checked
+              {"planned": #true}
+          | request:
+              def result = interpret(bound,decode_command(request))
+              def step = result.run.recorded(result.run.trace.length())
+              next := result.checkpoint()
+              {"before": step.before, "after": step.after, "problem": step.problem}
+          ~catch e :: Exn.Fail: {"error": e.message}
+      println(json.to_string(reply),~out: output)
+      output.flush()
+      listen(next)
+
+module main:
+  def (device,live) = cli.parse_receiver()
+  serve(bind_outputs(#'hat_0,device),~live_signals: live)
+
+module test:
+  def output = Port.Output.open_string()
+  serve(bind_outputs(#'test),~out: output,
+        ~in: Port.Input.open_string("[\"write\",3,1375]\ninvalid\n[\"swap\",3,2]\n[\"write\",1,-1]\n[\"snapshot\"]\n"))
+  def replies = output.get_string().trim().split("\n").map(json.from_string)
+  check replies[0]["after"][2] ~is 1375
+  check replies[1].has_key("error") ~is #true
+  check replies[2]["after"].take(3) ~is [0,1375,0]
+  check replies[3].has_key("error") ~is #true
+  check replies[4]["settings"] ~is replies[2]["after"]
+  def changes = MutableList()
+  def planned = Port.Output.open_string()
+  def requests = [["plan",{"pico": {"pi5.board": 1}}],["plan",{"pico": {"pi5.board": -2}}],["snapshot"]]
+  serve(bind_outputs(#'test),~on_plan: changes.add,~out: planned,
+        ~in: Port.Input.open_string(String.join(requests.map(json.to_string),"\n")))
+  def acks = planned.get_string().trim().split("\n").map(json.from_string)
+  check changes.snapshot() ~is [requests[0][1]]
+  check acks[1].has_key("error") ~is #true
+  check acks[2]["plan"] ~is requests[0][1]
