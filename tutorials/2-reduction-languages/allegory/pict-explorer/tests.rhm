@@ -1,6 +1,7 @@
 #lang rhombus
 
 import:
+  "hat-traces.rhm".traces as hat_traces
   "bench.rhm" open
   "dfam.rhm" open
   "picture.rhm" open
@@ -183,3 +184,31 @@ module test:
   check with_dfams(scene, ["first"], [[["first", "clock"], ["first", "osc1"]]]) ~throws "a cable starts at"
   check with_dfams(scene, ["first"], [[["first", "out-trig"], ["second", "clock"]]]) ~throws "a cable ends at"
   check with_dfams(scene, [], []).root.contents.length() ~is 2
+
+  // Each output channel's path is traced on the schematic of its pair:
+  // four nets, PWM to the terminal, with two resistors and the amplifier
+  // between them, as trace-hat.rkt found them.
+  check hat_traces.length() ~is 16
+  for ((n, [nets, parts]) in hat_traces):
+    check [n, nets.length(), parts.length()] ~is [n, 4, 3]
+    // A wire runs along a row or a column.
+    for (net in nets):
+      for ([x0, y0, x1, y1] in net):
+        check x0 == x1 || y0 == y1 ~is #true
+  // With the pictures there, a terminal's scene has the path, and its two
+  // nodes are where the path's wires end.
+  check (scene.traces.length() in [0, 16]) ~is #true
+  for ((key, [[from, to, nets, parts, notes]]) in scene.traces):
+    check [from, nets.length(), parts.length(), notes.length()] ~is [#'stm32, 4, 3, 2]
+    check nets.map(fun ([_, kind, _]): kind) ~is [#'duty, #'volts, #'volts, #'volts]
+    def ends:
+      for List ([x0, y0, x1, y1] in nets[0][0] ++ nets[3][0]):
+        each end in [[x0, y0], [x1, y1]]
+        end
+    check (scene.places[key][from] in ends) ~is #true
+    check (scene.places[key][to] in ends) ~is #true
+  // At 10 V out the filtered signal is 10 / 3.21 V and the PWM is high
+  // 94.5 % of the time, of its 3.3 V.
+  for ((_, [[_, _, nets, _, _]]) in scene.traces):
+    check math.exact(math.round(1000 * 10 * nets[0][2])) ~is 945
+    check math.exact(math.round(1000 * 10 * nets[2][2])) ~is 3119

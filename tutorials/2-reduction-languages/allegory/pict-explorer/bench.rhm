@@ -10,6 +10,7 @@ import:
   "../finite-arrow.rhm".arrow_relation
   "nest.rhm" open
   "picture.rhm" open
+  "hat-traces.rhm".traces as hat_traces
 
 export: scene
 
@@ -108,6 +109,47 @@ def on_pad = [0.905, 0.276, 0.19]
 // around [0.535, 0.57].
 fun pad_places(gpio):
   {#'bus_1: [0.09, 0.57], gpio: [0.535, 0.57], #'hat_0: [0.8, 0.57], #'channel_1: [0.94, 0.57]}
+// The path of output n on the schematic of its pair, as the scene's
+// `traces` have it. The signal is a PWM wave from the processor, 3.3 V
+// high. Two RC stages, each 2.2 kΩ and 1 µF, smooth it to its average, and
+// a non-inverting amplifier with 15 kΩ over 6.8 kΩ makes that the output.
+def hat_gain = 1 + 15 / 6.8
+def hat_logic = 3.3
+fun hat_trace(n):
+  def face :: Pict = hat_outs[n - (n - 1) mod 2]
+  def [nets :: List, parts :: List] = hat_traces[n]
+  fun at([x, y]): on_card(face, x, y)
+  fun segments(net :: List):
+    for List ([x0, y0, x1, y1] in net): at([x0, y0]) ++ at([x1, y1])
+  def [first_r, second_r, amp] = parts.map(at)
+  // The end of a net farthest from a point: where the signal comes in, or
+  // the pin it leaves by.
+  fun far_end(net :: List, [px, py]):
+    def ends = (for List ([x0, y0, x1, y1] in net):
+                  each end in [[x0, y0], [x1, y1]]
+                  end)
+    def (best, _):
+      for values(best = ends[0], most = -1) ([x, y] in ends):
+        def far = (x - px) * (x - px) + (y - py) * (y - py)
+        if far > most | values([x, y], far) | values(best, most)
+    best
+  // The feedback wire over the amplifier: the highest wire of the output
+  // net that is near it.
+  def top:
+    math.min(amp[1], & (for List ([x0, y0, x1, y1] in segments(nets[3])):
+                          keep_when math.abs((x0 + x1) / 2 - amp[0]) < 0.15
+                          math.min(y0, y1)))
+  [[#'stm32, terminal_id(n),
+    [[segments(nets[0]), #'duty, 1 / (hat_logic * hat_gain)],
+     [segments(nets[1]), #'volts, 1 / hat_gain],
+     [segments(nets[2]), #'volts, 1 / hat_gain],
+     [segments(nets[3]), #'volts, 1]],
+    [first_r, second_r, amp],
+    [["low-pass, 2 × (2.2 kΩ, 1 µF): 72 Hz each", (first_r[0] + second_r[0]) / 2, first_r[1] - 0.085],
+     ["gain 1 + 15k / 6.8k = 3.21", amp[0], top - 0.05]]],
+   // Where the two ends are, for the nodes.
+   {#'stm32: far_end(segments(nets[0]), first_r), terminal_id(n): far_end(segments(nets[3]), amp)}]
+
 def scene = Scene(bench,
                   {"bench/pi_5": bitmap(photo),
                    & (if diagram
@@ -204,9 +246,15 @@ def scene = Scene(bench,
                         values("bench/hat_16uout/outputs/terminal_" +& n,
                                cond
                                | !hat_out(n): {#'stm32: [across(0.14), 0.5], terminal_id(n): [across(0.86), 0.5]}
+                               // The ends of the path found on the schematic.
+                               | n in hat_traces: hat_trace(n)[1]
                                | !tall:
                                    {#'stm32: [across(0.083), if second | 0.725 | 0.374],
                                     terminal_id(n): [across(0.931), if second | 0.403 | 0.345]}
                                | ~else:
                                    {#'stm32: [across(0.086), if !second | 0.339 | (if n == 8 || n == 16 | 0.714 | 0.742)],
-                                    terminal_id(n): [across(0.927), if second | 0.369 | 0.310]}))})
+                                    terminal_id(n): [across(0.927), if second | 0.369 | 0.310]}))},
+                  // The signal's path on each terminal's schematic.
+                  for Map (n in 1..17):
+                    keep_when hat_out(n) && n in hat_traces
+                    values("bench/hat_16uout/outputs/terminal_" +& n, [hat_trace(n)[0]]))

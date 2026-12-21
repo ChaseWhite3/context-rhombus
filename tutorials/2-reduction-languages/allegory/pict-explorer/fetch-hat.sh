@@ -28,8 +28,11 @@ pdftoppm -f 2 -l 2 -r 250 -x 150 -y 60 -W 2030 -H 1400 -png -singlefile "$pdf" h
 # of PWM signals is filtered and amplified into two 10V_OUT lines that leave
 # by pins 1 and 3 of one connector, J6 to J13. The picture is named for the
 # first output of its pair.
+# Each is kept as it was cut, too, for trace-hat.rkt to find the wires in.
+raw="$(mktemp -d)"
 crop() {
   pdftoppm -f "$1" -l "$1" -r 250 -x "$2" -y "$3" -W 1300 -H "$4" -png -singlefile "$pdf" "hat-outputs-$5"
+  cp "hat-outputs-$5.png" "$raw/raw-$5.png"
 }
 # The first eight terminals are on the left edge of the board, seen from the
 # top, so their signals leave to the left. Their pictures are turned over to
@@ -48,4 +51,7 @@ crop 7 79 135 690 9
 crop 7 79 839 798 11
 crop 7 1331 135 690 13
 crop 7 1331 839 798 15
-echo "wrote hat-board.jpg, hat-top.jpg, hat-connector.png, hat-processor.png and hat-outputs-1.png to hat-outputs-15.png in $(pwd)"
+# Where each output's signal runs on its schematic: the nets from the PWM
+# signal to the terminal, for the explorer to light.
+racket trace-hat.rkt "$raw" > hat-traces.rhm
+echo "wrote hat-traces.rhm, hat-board.jpg, hat-top.jpg, hat-connector.png, hat-processor.png and hat-outputs-1.png to hat-outputs-15.png in $(pwd)"

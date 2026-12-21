@@ -8,6 +8,7 @@ import:
 
 export:
   Scene
+  on_card
   View
   shot
   transition
@@ -65,7 +66,20 @@ def mono = draw.Font(~size: 17, ~kind: #'modern)
 // as a map from the part's path to a map from element to
 // [x, y], each a fraction of the card. An element with a place is being
 // claimed to be there in the picture. Only pict3d draws these.
-class Scene(root :: Part, faces :: Map = {}, spots :: Map = {}, names :: Map = {}, places :: Map = {}):
+//
+// `traces` says where a related pair of a part's wiring runs on that part's
+// picture, when the picture is a schematic: a map from the part's path to a
+// list, one for each pair that is traced, of
+//   [from element, to element, nets, components, notes]
+// The nets are those the signal passes through in order, each
+// [segments, kind, factor]: its wires as [x0, y0, x1, y1], and what it
+// carries for each volt at the far end, `factor` volts when `kind` is
+// #'volts or that share of the time high when it is #'duty. `components`
+// are the middles [x, y] of what lies between one net and the next, and
+// `notes` are [text, x, y]. All places are fractions of the card. Only
+// pict3d draws these: it lights the wires instead of drawing an arrow.
+class Scene(root :: Part, faces :: Map = {}, spots :: Map = {}, names :: Map = {}, places :: Map = {},
+            traces :: Map = {}):
   // Views are named by the path of part names leading in from the root.
   method at(name :: String, ...):
     def (path, _):
@@ -93,6 +107,12 @@ fun can_flatten(part):
   w && w.relations.length() > 1
 
 // Where a face picture sits inside its card: [x, y, width, height].
+// A point of a part's picture, given as fractions of the picture, as
+// fractions of the card the picture is on.
+fun on_card(face, x, y) :: List:
+  def [fx, fy, fw, fh] = face_box(face)
+  [(fx + x * fw) / W, (fy + y * fh) / H]
+
 fun face_box(face):
   def s = math.min((W - 40) / face.width, (H - 40) / face.height)
   [(W - s*face.width) / 2, (H - s*face.height) / 2, s*face.width, s*face.height]

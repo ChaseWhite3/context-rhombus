@@ -193,4 +193,5 @@ fun built(sc :: Scene, machines :: List, cables :: List, alone) :: Scene:
         sc.faces ++ (for Map (m in machines): values(key_of(m), face)),
         for values(all :~ Map = sc.spots) (m in machines): all ++ spots_of(key_of(m)),
         for values(all :~ Map = sc.names) (m in machines): all ++ names_of(m, key_of(m)),
-        sc.places)
+        sc.places,
+        sc.traces)
