@@ -1,0 +1,212 @@
+#lang rhombus
+
+import:
+  pict.bitmap
+  pict open
+  rhombus/runtime_path
+  rhombus/meta open
+  lib("racket/base.rkt").#{file-exists?} as file_exists
+  "../board-explorer/hardware.rhm" open
+  "../finite-arrow.rhm".arrow_relation
+  "nest.rhm" open
+  "picture.rhm" open
+
+export: scene
+
+// The same relations the board explorer uses. Edit the nesting and the
+// picture follows.
+// The chip and the header are two entrances to the same bus, each with its
+// own data and clock. On the chip, each line passes through the I²C
+// controller among RP1's peripherals. On the header, each passes through
+// the IO pad behind its pin.
+// The domain both of the HAT's input arrows land in.
+def Sequent16uout = arrow_relation(hat_sda).target
+
+def bench:
+  nest(bench(pi_5(i2c_1(data(pad(sda then hat_sda then output_1)),
+                        clock(pad(scl then hat_scl then output_1))),
+                  rp1(data(i2c(sda then hat_sda then output_1)),
+                      clock(i2c(scl then hat_scl then output_1)))),
+             // The HAT's bus input is fed by the data line or the clock line.
+             // The bus runs on to the processor, which drives each of the
+             // sixteen output terminals.
+             hat_16uout(inputs(cover(Sequent16uout, hat_sda or hat_scl)),
+                        processor(hat_bus then pwm),
+                        // Its outputs are the sixteen terminals, each driven
+                        // by its own signal from the processor.
+                        // from_bus is the whole way there: the bus to every
+                        // one of the sixteen terminals, as a single arrow.
+                        outputs(terminal_1(pwm_to[1]), terminal_2(pwm_to[2]), terminal_3(pwm_to[3]), terminal_4(pwm_to[4]),
+                                terminal_5(pwm_to[5]), terminal_6(pwm_to[6]), terminal_7(pwm_to[7]), terminal_8(pwm_to[8]),
+                                terminal_9(pwm_to[9]), terminal_10(pwm_to[10]), terminal_11(pwm_to[11]), terminal_12(pwm_to[12]),
+                                terminal_13(pwm_to[13]), terminal_14(pwm_to[14]), terminal_15(pwm_to[15]), terminal_16(pwm_to[16]),
+                                from_bus(bus_outputs)))))
+
+runtime_path.def photo: "../board-explorer/raspberry-pi-5.jpg"
+// RP1's system diagram and its diagram of a single IO pad, from Figures 2
+// and 4 of the RP1 Peripherals datasheet (© Raspberry Pi Ltd, CC BY-ND 4.0).
+// They are not committed; run fetch-rp1-diagram.sh to get them. Without
+// them, the views fall back to the photo.
+runtime_path.def diagram_path: "rp1-system-diagram.png"
+runtime_path.def pad_path: "rp1-io-pad.png"
+def diagram = file_exists(diagram_path) && bitmap(diagram_path)
+// The HAT from underneath, and pieces of its schematic: the Pi connector, the
+// processor and the sixteen output channels, two to a picture (© Sequent Microsystems, from the product
+// page). They are not committed; run fetch-hat.sh to get them. Without them
+// the HAT's parts are laid out in a grid on plain cards.
+runtime_path.def hat_board_path: "hat-board.jpg"
+// The same board from the top, where the silkscreen names each terminal.
+runtime_path.def hat_top_path: "hat-top.jpg"
+runtime_path.def hat_connector_path: "hat-connector.png"
+runtime_path.def here: "."
+runtime_path.def hat_processor_path: "hat-processor.png"
+// The photo of the underside is turned over left to right, so that the
+// board lies the way it does seen from the top, as if looked through. Then a
+// place on it is the same place on the photo of the top.
+fun mirrored(p):
+  pin(p.scale(-1, 1), ~on: blank(~width: p.width, ~height: p.height), ~at: Find.abs(p.width, 0)).clip()
+def hat_board = file_exists(hat_board_path) && mirrored(bitmap(hat_board_path))
+def hat_top = file_exists(hat_top_path) && bitmap(hat_top_path)
+def hat_connector = file_exists(hat_connector_path) && bitmap(hat_connector_path)
+// The schematic of terminal n. The outputs are drawn in pairs, each pair with
+// the connector it leaves by, and a picture is named for the first of its pair.
+fun hat_out(n):
+  def path = Path.add(here, "hat-outputs-" +& (n - (n - 1) mod 2) +& ".png")
+  file_exists(path) && path
+def hat_outs:
+  for Map (first in [1, 3, 5, 7, 9, 11, 13, 15]):
+    keep_when hat_out(first)
+    values(first, bitmap(hat_out(first)))
+def hat_processor = file_exists(hat_processor_path) && bitmap(hat_processor_path)
+def pad_diagram = file_exists(pad_path) && bitmap(pad_path)
+// A card as wide as this, in widths of the board's photo, is exactly as
+// tall as the photo. A card is 8 by 5.
+def board_wide = if hat_board | (hat_board.height / hat_board.width) * 8 / 5 | 1
+// How far down the photo the screw of the k-th output on an edge is. The
+// first is 0.249 of the way down, each block of two outputs is 0.169 tall,
+// and the two outputs of a block are 0.099 apart, with GND between them.
+fun screw(k): 0.249 + ((k - 1) div 2) * 0.169 + ((k - 1) mod 2) * 0.099
+// A spot on that card over the point [x, y] of the photo.
+fun on_board(x, y, wide): [0.5 + (x - 0.5) / board_wide, y, wide]
+
+// Faces and spots are keyed by the path of names leading to a part.
+// A spot is the point a zoom heads toward: [center x, center y, width], as
+// fractions of the parent's picture, or of its card when it has none.
+//
+// rp1 is the RP1 chip, the Pi's I²C controller. Its data and clock sit side
+// by side on the face of the chip, which has no feature for either line.
+// Entering either one shows the system diagram, where i2c sits on the
+// "7x I2C" line of the Peripherals block.
+// i2c_1 is the pin-1 end of the GPIO header. There, data sits on physical
+// pin 3 (GPIO 2, SDA) and clock on pin 5 (GPIO 3, SCL): the second and third
+// pins of the row nearer the middle of the board. Entering either one
+// shows the IO pad diagram, where pad sits on the pad itself.
+def on_diagram = [0.665, 0.754, 0.075]
+def on_pad = [0.905, 0.276, 0.19]
+// On that crop the line from the chip comes in from the left at 0.57 of the
+// way down, the chip's edge is at 0.14 across, and the pad is the square
+// around [0.535, 0.57].
+fun pad_places(gpio):
+  {#'bus_1: [0.09, 0.57], gpio: [0.535, 0.57], #'hat_0: [0.8, 0.57], #'channel_1: [0.94, 0.57]}
+def scene = Scene(bench,
+                  {"bench/pi_5": bitmap(photo),
+                   & (if diagram
+                      | {"bench/pi_5/rp1/data": diagram, "bench/pi_5/rp1/clock": diagram}
+                      | {}),
+                   & (if pad_diagram
+                      | {"bench/pi_5/i2c_1/data": pad_diagram, "bench/pi_5/i2c_1/clock": pad_diagram}
+                      | {}),
+                   & (if hat_board | {"bench/hat_16uout": hat_board} | {}),
+                   // The outputs are shown on the top of the board.
+                   & (if hat_board && hat_top | {"bench/hat_16uout/outputs": hat_top} | {}),
+                   & (if hat_connector | {"bench/hat_16uout/inputs": hat_connector} | {}),
+                   & (if hat_processor | {"bench/hat_16uout/processor": hat_processor} | {}),
+                   // Each terminal is shown on the schematic of its pair.
+                   & (for Map (n in 1..17):
+                        keep_when hat_out(n)
+                        values("bench/hat_16uout/outputs/terminal_" +& n, hat_outs[n - (n - 1) mod 2]))},
+                  {"bench/pi_5/rp1": [0.565, 0.402, 0.14],
+                   "bench/pi_5/rp1/data": [0.30, 0.50, 0.2],
+                   "bench/pi_5/rp1/clock": [0.78, 0.56, 0.2],
+                   & (if diagram
+                      | {"bench/pi_5/rp1/data/i2c": on_diagram, "bench/pi_5/rp1/clock/i2c": on_diagram}
+                      | {}),
+                   "bench/pi_5/i2c_1": [0.219, 0.428, 0.083],
+                   "bench/pi_5/i2c_1/data": [0.406, 0.59, 0.175],
+                   "bench/pi_5/i2c_1/clock": [0.60, 0.44, 0.175],
+                   & (if pad_diagram
+                      | {"bench/pi_5/i2c_1/data/pad": on_pad, "bench/pi_5/i2c_1/clock/pad": on_pad}
+                      | {}),
+                   // On the photo of the HAT's underside the 40-pin socket
+                   // runs along the top. Its inputs are at the end of the
+                   // socket that holds pins 3 and 5, which is the left end
+                   // seen from the top.
+                   & (if hat_board
+                      // The processor is the large square chip in the middle.
+                      | {"bench/hat_16uout/inputs": [0.23, 0.13, 0.1],
+                         "bench/hat_16uout/processor": [0.445, 0.6, 0.2],
+                         // The outputs are the green terminal blocks down
+                         // both edges, so `outputs` is the whole board and
+                         // entering it does not zoom.
+                         "bench/hat_16uout/outputs": [0.5, 0.5, board_wide],
+                         // Eight terminals down each edge, in blocks of
+                         // three screws: OUT, GND, OUT. The silkscreen on
+                         // the top of the board names them. Seen from the
+                         // top, OUT 1 to OUT 8 run down the left edge and
+                         // OUT 9 to OUT 16 run up the right. The mirrored
+                         // underside lies the same way.
+                         & (for Map (n in 1..17):
+                              def down = screw(if n <= 8 | n | 17 - n)
+                              values("bench/hat_16uout/outputs/terminal_" +& n,
+                                     if hat_top
+                                     | [if n <= 8 | 0.05 | 0.945, down, 0.066]
+                                     | on_board(if n <= 8 | 0.035 | 0.96, down, 0.06))),
+                         // The whole way from the bus to every terminal.
+                         "bench/hat_16uout/outputs/from_bus": if hat_top | [0.5, 0.42, 0.24] | on_board(0.5, 0.42, 0.26)}
+                      | {})},
+                  // Which element of its wiring each part stands for. The pad
+                  // behind pin 3 is GPIO 2 and the one behind pin 5 is GPIO 3;
+                  // the chip's I²C controller is bus 1 on either line.
+                  {"bench/pi_5/i2c_1/data/pad": #'gpio_2,
+                   "bench/pi_5/i2c_1/clock/pad": #'gpio_3,
+                   "bench/pi_5/rp1/data/i2c": #'bus_1,
+                   "bench/pi_5/rp1/clock/i2c": #'bus_1,
+                   // The HAT's inputs are its one bus input.
+                   "bench/hat_16uout/inputs": #'hat_0,
+                   "bench/hat_16uout/processor": #'stm32,
+                   // Terminal n is output channel n.
+                   & (for Map (n in 1..17):
+                        values("bench/hat_16uout/outputs/terminal_" +& n, terminal_id(n)))},
+                  // Where the elements of a pad's wiring are on the IO pad
+                  // diagram. The bus is inside the chip, on the line that
+                  // runs to the pad. The pad is the hatched square. The HAT
+                  // and its output are off the chip, beyond the pad.
+                  {"bench/pi_5/i2c_1/data/pad": pad_places(#'gpio_2),
+                   "bench/pi_5/i2c_1/clock/pad": pad_places(#'gpio_3),
+                   // On the schematic of a pair of outputs, each signal
+                   // from the processor comes in at the left as PWM n. The
+                   // first of the pair leaves at pin 1 of the pair's
+                   // connector, on the right, and the second at pin 3.
+                   // The pairs are drawn alike, so the places are the same
+                   // on every picture, but for two things. The third and
+                   // fourth pair on each page are drawn taller, and the
+                   // second signal of a pair comes in at one of three
+                   // heights.
+                   // The first eight terminals are on the left edge of the
+                   // board, and their pictures are turned over so that the
+                   // signal leaves to the left. Their places turn over too.
+                   // Without the pictures, each signal runs outward to its
+                   // edge of the board.
+                   & (for Map (n in 1..17):
+                        def tall = ((n - 1) div 2) mod 2 == 1
+                        def second = n mod 2 == 0
+                        fun across(x): if n <= 8 | 1 - x | x
+                        values("bench/hat_16uout/outputs/terminal_" +& n,
+                               cond
+                               | !hat_out(n): {#'stm32: [across(0.14), 0.5], terminal_id(n): [across(0.86), 0.5]}
+                               | !tall:
+                                   {#'stm32: [across(0.083), if second | 0.725 | 0.374],
+                                    terminal_id(n): [across(0.931), if second | 0.403 | 0.345]}
+                               | ~else:
+                                   {#'stm32: [across(0.086), if !second | 0.339 | (if n == 8 || n == 16 | 0.714 | 0.742)],
+                                    terminal_id(n): [across(0.927), if second | 0.369 | 0.310]}))})

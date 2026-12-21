@@ -1,0 +1,196 @@
+#lang rhombus
+
+import:
+  pict.bitmap
+  rhombus/runtime_path
+  rhombus/meta open
+  "../../../../rhombus-redex/relations.rhm".Relation
+  "../../../../rhombus-redex/relations.rhm".Domain
+  "../finite-arrow.rhm".arrow_relation
+  "../board-explorer/hardware.rhm".terminal_id
+  "../board-explorer/dfam-patchbay.rhm": expose: jacks; patch_leads; jack_functions
+  "nest.rhm" open
+  "picture.rhm" open
+
+export:
+  with_dfam
+  with_dfams
+  socket_element
+
+// The Moog DFAM, set on the bench beside the Pi and the HAT and divided
+// into parts as the HAT is.
+//
+//   dfam(patchbay(osc1(cable then function), ...),
+//        oscillators(osc1(function), osc2(function), fm(function), vcodec(function)),
+//        mixer(...), filter(...), amplifier(...), sequencer(...))
+//
+// The patchbay holds one part for each control input, the fourteen sockets
+// a HAT output may be patched into. A socket's part is that socket. A cable
+// arrives at it from a HAT terminal, and its function carries what arrives
+// on to the parameter it controls.
+// Each section holds the parameters its sockets control, each one a part
+// standing where its knob or button is on the panel.
+//
+// `cables` says which HAT output is patched into which socket, as the
+// patchbay of the board explorer has it: a map from a socket's id to an
+// output's number, {"osc1": 1, "vcfmod": 2}.
+//
+// `with_dfams` sets a row of them on the bench, each under a name of its
+// own, and patches one into another. Then a patchbay holds every socket of
+// the machine: the fifteen inputs, EXT AUDIO among them, and the nine
+// outputs. An output's part is that output. What the machine makes arrives
+// at it, and a cable carries that on to an input of another machine.
+//
+//   first(patchbay(trigger(function), ..., out-trig(source then cable), ...), ...)
+//
+// Its cables are a list, each [from, [machine, input]], where `from` is
+// [machine, output] or [#'hat, the number of a HAT output]:
+//   [[["first", "out-trig"], ["second", "clock"]], [[#'hat, 1], ["first", "osc1"]]]
+
+// The front panel (the board explorer's photograph, 1320 by 556).
+runtime_path.def photo_path: "../board-explorer/dfam-front.png"
+def (photo_wide, photo_tall) = values(1320, 556)
+
+// Where the sockets are on the photograph, in three columns and eight
+// rows, in the order the patchbay lists them (from dfam-front.rhm).
+def socket_x = [1131, 1187, 1242]
+def socket_y = [84, 139, 195, 250, 306, 361, 417, 472]
+
+// The sections of the panel: [name, center x, center y, width] on the
+// photograph, and the control inputs whose parameters are in it, each with
+// the place of the knob or button it moves.
+def sections:
+  [["oscillators", 258, 180, 440,
+    [["osc1", 406, 115], ["osc2", 406, 248], ["fm", 109, 247], ["vcodec", 110, 114]]],
+   ["mixer", 573, 181, 120, [["noise", 573, 181]]],
+   ["filter", 716, 180, 240, [["vcfmod", 748, 114], ["vcfdec", 685, 247]]],
+   ["amplifier", 1055, 180, 240, [["vca", 1055, 114], ["vcadec", 1055, 247]]],
+   ["sequencer", 240, 415, 330,
+    [["trigger", 115, 373], ["tempo", 225, 375], ["run", 188, 460], ["clock", 265, 460],
+     ["velocity", 364, 460]]]]
+
+// The eight steps of the sequencer are a section of their own, "steps",
+// each step a part standing between its pitch knob and its velocity knob.
+// A step is related to the two outputs it sets: PITCH and VELOCITY.
+def step_x = [364, 462, 560, 658, 756, 853, 951, 1049]
+def (steps_x, steps_y, steps_wide) = values(706, 500, 760)
+
+// The element a socket's part stands for. In a row, each machine's sockets
+// are its own.
+fun socket_element(machine, id): Symbol.from_string(machine ++ " " ++ id)
+
+// A relation between domains that hold only what it relates. Like pwm_to,
+// it is one part's share of a relation that lands in the sockets or leaves
+// them.
+fun share(name, from_name, to_name, pairs :: List):
+  def (from, to):
+    for values(from :~ List = [], to :~ List = []) ([a, b] in pairs):
+      values(if a in from | from | from.add(a), if b in to | to | to.add(b))
+  Relation.from_pairs(name, Domain(from_name, from), Domain(to_name, to), pairs)
+
+fun with_dfam(sc :: Scene, cables :: Map = {}) :: Scene:
+  // Checked as the board explorer checks them.
+  patch_leads(cables)
+  built(sc, ["dfam"], (for List ((id, out) in cables): [[#'hat, out], ["dfam", id]]), #true)
+
+fun with_dfams(sc :: Scene, machines :: List, cables :: List = []) :: Scene:
+  built(sc, machines, cables, #false)
+
+// `alone` is the one DFAM of `with_dfam`: its sockets are the patchbay's own
+// elements and only the control inputs are parts.
+fun built(sc :: Scene, machines :: List, cables :: List, alone) :: Scene:
+  def by_id = (for Map (j in jacks): values(j.id, j))
+  for ([from, [machine, id]] in cables):
+    unless machine in machines && id in by_id && by_id[id].direction == "IN"
+    | error(~who: #'with_dfams, "a cable ends at an input of a machine in the row, not at " +& machine +& " " +& id)
+    unless from[0] == #'hat || (from[0] in machines && from[1] in by_id && by_id[from[1]].direction == "OUT")
+    | error(~who: #'with_dfams, "a cable starts at a HAT output or at an output of a machine in the row, not at " +& from[0] +& " " +& from[1])
+  fun element(machine, id): if alone | Symbol.from_string(id) | socket_element(machine, id)
+  fun parameter(machine, id):
+    if alone | by_id[id].parameter() | Symbol.from_string(machine ++ " " ++ by_id[id].destination)
+  fun function_of(machine, id):
+    share("jack function", "DFAMControlInput", "DFAMParameter", [[element(machine, id), parameter(machine, id)]])
+  // What a cable leaves from, as an element.
+  fun source([who, what]): if who == #'hat | terminal_id(what) | element(who, what)
+  // The cable into an input, when one is patched there.
+  fun cable_into(machine, id):
+    def from = (for any ([from, to] in cables): to == [machine, id] && from)
+    from && share("patch cable", if from[0] == #'hat | "OutputTerminal" | "DFAMOutput", "DFAMControlInput",
+                  [[source(from), element(machine, id)]])
+  // The cables out of an output, as one relation.
+  fun cables_from(machine, id):
+    def ends = (for List ([from, [m, input]] in cables):
+                  keep_when from == [machine, id]
+                  [element(machine, id), element(m, input)])
+    ends != [] && share("patch cable", "DFAMOutput", "DFAMControlInput", ends)
+  // Where the sockets are on the photograph: [id, x, y], for the sockets
+  // that are parts.
+  def sockets:
+    for List (j in jacks, i in 0..):
+      keep_when (if alone | j.routable() | #true)
+      [j.id, socket_x[i mod 3], socket_y[i div 3]]
+  fun socket_part(machine, id):
+    cond
+    | by_id[id].direction == "IN":
+        def cable = cable_into(machine, id)
+        Part(id, [if cable
+                  | Wiring([cable, function_of(machine, id)], ["cable", "function"])
+                  | Wiring([function_of(machine, id)], ["function"])])
+    | ~else:
+        // What the machine makes reaches the socket, and a cable goes on.
+        def made = share("jack source", "DFAMSignal", "DFAMOutput",
+                         [[Symbol.from_string(machine ++ " " ++ by_id[id].label ++ " signal"), element(machine, id)]])
+        def cable = cables_from(machine, id)
+        Part(id, [if cable
+                  | Wiring([made, cable], ["source", "cable"])
+                  | Wiring([made], ["source"])])
+  fun step_element(machine, k): Symbol.from_string(machine ++ " step " +& k)
+  fun step_part(machine, k):
+    Part("step_" +& k,
+         [Wiring([share("sequencer step", "SequencerStep", "DFAMOutput",
+                        [[step_element(machine, k), element(machine, "out-pitch")],
+                         [step_element(machine, k), element(machine, "out-vel")]])],
+                 ["step"])])
+  fun dfam(machine):
+    Part(machine,
+         [Part("patchbay", for List ([id, _, _] in sockets): socket_part(machine, id)),
+          & (for List ([name, _, _, _, held] in sections):
+               Part(name, for List ([id, _, _] in held): Part(id, [Wiring([function_of(machine, id)], ["function"])]))),
+          Part("steps", for List (k in 1..9): step_part(machine, k))])
+  def face = bitmap(photo_path)
+  // The patchbay is the whole panel, as the HAT's outputs are the whole
+  // board: its card is as wide as the photograph, and so taller than it.
+  def squeeze = (photo_tall / photo_wide) * 8 / 5
+  fun on_panel(x, y, wide): [x / photo_wide, 0.5 + (y / photo_tall - 0.5) * squeeze, wide]
+  fun spots_of(key):
+    {key ++ "/patchbay": [0.5, 0.5, 1],
+     & (for Map ([id, x, y] in sockets): values(key ++ "/patchbay/" ++ id, on_panel(x, y, 0.035))),
+     & (for Map ([name, cx, cy, wide, _] in sections):
+          values(key ++ "/" ++ name, [cx / photo_wide, cy / photo_tall, wide / photo_wide])),
+     key ++ "/steps": [steps_x / photo_wide, steps_y / photo_tall, steps_wide / photo_wide],
+     & (for Map (x in step_x, k in 1..):
+          def tall = steps_wide * 5 / 8
+          values(key ++ "/steps/step_" +& k,
+                 [(x - (steps_x - steps_wide / 2)) / steps_wide, (411 - (steps_y - tall / 2)) / tall, 0.09])),
+     // A parameter sits on its knob, as a place on its section's card.
+     & (for Map ([name, cx, cy, wide, held] in sections):
+          each [id, x, y] in held
+          def tall = wide * 5 / 8
+          values(key ++ "/" ++ name ++ "/" ++ id,
+                 [(x - (cx - wide / 2)) / wide, (y - (cy - tall / 2)) / tall, math.min(0.5, 90 / wide)]))}
+  fun names_of(machine, key):
+    {& (for Map ([id, _, _] in sockets): values(key ++ "/patchbay/" ++ id, element(machine, id))),
+     & (for Map (k in 1..9): values(key ++ "/steps/step_" +& k, step_element(machine, k))),
+     // A parameter's part stands for the parameter only while a cable is
+     // patched into its socket. That is what draws the line from the socket
+     // on to it, so the lines inside the DFAM are the ones in use.
+     & (for Map ([name, _, _, _, held] in sections):
+          each [id, _, _] in held
+          keep_when cable_into(machine, id)
+          values(key ++ "/" ++ name ++ "/" ++ id, parameter(machine, id)))}
+  fun key_of(machine): sc.root.name ++ "/" ++ machine
+  Scene(Part(sc.root.name, sc.root.contents ++ machines.map(dfam)),
+        sc.faces ++ (for Map (m in machines): values(key_of(m), face)),
+        for values(all :~ Map = sc.spots) (m in machines): all ++ spots_of(key_of(m)),
+        for values(all :~ Map = sc.names) (m in machines): all ++ names_of(m, key_of(m)),
+        sc.places)

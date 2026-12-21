@@ -1,0 +1,31 @@
+#lang rhombus
+
+import:
+  slideshow open
+  "bench.rhm" open
+  "picture.rhm" open
+
+// The same picture as a slideshow. Each stop is a view; each key press plays
+// the zoom to the next one. Reorder or add stops freely.
+def stops:
+  [scene.at(),
+   scene.at("pi_5"),
+   scene.at("pi_5", "i2c_1"),
+   scene.at("pi_5", "i2c_1", "data"),
+   scene.at("pi_5", "i2c_1", "data", "pad"),
+   scene.at("pi_5", "i2c_1", "data", "pad").composed(),
+   scene.at("pi_5", "i2c_1"),
+   scene.at("pi_5", "i2c_1", "clock"),
+   scene.at("pi_5"),
+   scene.at("pi_5", "rp1"),
+   scene.at("pi_5", "rp1", "data"),
+   scene.at("pi_5", "rp1", "data", "i2c"),
+   scene.at(),
+   scene.at("hat_16uout", "outputs"),
+   scene.at("hat_16uout", "outputs", "terminal_1")]
+
+def moves:
+  for List (i in 0..stops.length() - 1):
+    transition(scene, stops[i], stops[i+1])
+
+slide(switch(shot(scene, stops[0], stops[0], 1), & moves).sustain())

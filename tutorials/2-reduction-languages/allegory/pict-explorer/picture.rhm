@@ -1,0 +1,759 @@
+#lang rhombus
+
+import:
+  pict open
+  draw
+  "nest.rhm" open
+  "../../../../rhombus-redex/relations.rhm": expose: Relation; Domain
+
+export:
+  Scene
+  View
+  shot
+  transition
+  target
+  parent_view
+  expression
+  witness_of
+  sits_in
+  cover_text
+  members
+  on_screen
+  // For pict3d, which draws each card as its own sheet.
+  card
+  rect_of
+  behind_of
+  key_of
+  part_at
+  dot_of
+
+// Every part is drawn as a card of this nominal size. A part's children are
+// the same cards, scaled down into a grid, so the layout never changes: a
+// view is only a camera position plus which cards are open.
+def W = 800
+def H = 500
+def head = 60
+def pad = 20
+def caption_height = 44
+
+def backdrop = draw.Color(232, 235, 240)
+def paper = draw.Color(255, 255, 255)
+def edge = draw.Color(120, 130, 150)
+def ink = draw.Color(30, 36, 50)
+def soft = draw.Color(110, 118, 135)
+def accent = draw.Color(214, 92, 40)
+def wire = draw.Color(40, 110, 190)
+def point = draw.Color(20, 130, 110)
+def membership = draw.Color(120, 70, 170)
+
+fun sans(size, ~bold: bold = #false):
+  draw.Font(~size: size, ~kind: #'swiss, ~weight: if bold | #'bold | #'normal)
+def mono = draw.Font(~size: 17, ~kind: #'modern)
+
+// The root part, plus two optional maps keyed by the path of names leading
+// to a part, such as "bench/pi_5/rp1/data", so parts that share a name stay
+// distinct. `faces` gives a part a picture. `spots` fixes where a part sits
+// inside its parent, as
+// [center x, center y, width], each a fraction of the parent's picture (or of
+// its card, when it has none). That spot is the point a zoom heads toward.
+//
+// `names` says which element of its wiring a part stands for: the pad
+// behind pin 3 is the element gpio_2. It is a point of that domain, a
+// different kind of arrow from membership, and is drawn differently.
+//
+// `places` says where elements of a part's wiring are on that part's card,
+// as a map from the part's path to a map from element to
+// [x, y], each a fraction of the card. An element with a place is being
+// claimed to be there in the picture. Only pict3d draws these.
+class Scene(root :: Part, faces :: Map = {}, spots :: Map = {}, names :: Map = {}, places :: Map = {}):
+  // Views are named by the path of part names leading in from the root.
+  method at(name :: String, ...):
+    def (path, _):
+      for values(path = [], part = root) (n in [name, ...]):
+        def i = (for any (j in 0..part.contents.length()):
+                   def c = part.contents[j]
+                   c is_a Part && c.name == n && j)
+        unless i | error(~who: #'at, "no part named " ++ n ++ " inside " ++ part.name)
+        values(path ++ [i], part.contents[i])
+    View(path)
+
+// A flat view composes the wiring of the focused part into a single arrow.
+class View(path :: List = [], flat = #false):
+  method composed(): View(path, #true)
+
+fun part_at(root, path):
+  for values(part = root) (i in path): part.contents[i]
+
+fun wiring_of(part): part.contents.length() == 1 && part.contents[0] is_a Wiring && part.contents[0]
+fun cover_of(part): part.contents.length() == 1 && part.contents[0] is_a Cover && part.contents[0]
+// A part with wiring or a cover in it has no parts in it.
+fun leaf_of(part): wiring_of(part) || cover_of(part)
+fun can_flatten(part):
+  def w = wiring_of(part)
+  w && w.relations.length() > 1
+
+// Where a face picture sits inside its card: [x, y, width, height].
+fun face_box(face):
+  def s = math.min((W - 40) / face.width, (H - 40) / face.height)
+  [(W - s*face.width) / 2, (H - s*face.height) / 2, s*face.width, s*face.height]
+
+// Where each child sits inside its parent's card: [x, y, scale]. A child
+// with a spot goes there; the rest fill a grid. `key` is the part's path.
+fun cells(sc, part, key):
+  def n = part.contents.length()
+  def cols = (cond | n <= 3: n | n == 4: 2 | n <= 6: 3 | ~else: 4)
+  def rows = (n + cols - 1) div cols
+  def cw = (W - 2*pad) / cols
+  def ch = (H - head - pad) / rows
+  def k = 0.92 * math.min(cw / W, ch / H)
+  def face = sc.faces.get(key, #false)
+  def [fx, fy, fw, fh] = if face | face_box(face) | [0, 0, W, H]
+  for List (i in 0..n):
+    match sc.spots.get(key ++ "/" ++ part.contents[i].name, #false)
+    | [cx, cy, wide]:
+        def sk = wide * fw / W
+        [fx + cx*fw - sk*W/2, fy + cy*fh - sk*H/2, sk]
+    | ~else:
+        [pad + cw * (i mod cols) + (cw - k*W) / 2,
+         head + ch * (i div cols) + (ch - k*H) / 2,
+         k]
+
+// A part's card in the root card's coordinates: [x, y, width, height].
+fun rect_of(sc, path):
+  def (x, y, k, _, _):
+    for values(x = 0, y = 0, k = 1, part = sc.root, key = sc.root.name) (i in path):
+      def [cx, cy, ck] = cells(sc, part, key)[i]
+      values(x + k*cx, y + k*cy, k*ck, part.contents[i], key ++ "/" ++ part.contents[i].name)
+  [x, y, k*W, k*H]
+
+fun place(p, ~on: base, x, y): pin(p, ~on: base, ~at: Find.abs(x, y), ~pinhole: Find.center(p))
+fun faded(p, a): if a >= 1 | p | p.alpha(a)
+
+// ---------------------------------------------------------------------------
+// Wiring: one column per domain, one arrow per related pair.
+
+fun index_of(xs, v): for any (i in 0..xs.length()): xs[i] == v && i
+
+// The layout of a wiring diagram inside its card's content area:
+// [domains, their elements, x of a column, y of a row in a column].
+fun wiring_grid(w :: Wiring):
+  def aw = W - 2*pad
+  def ah = H - head - pad
+  def doms = [w.relations[0].source, & w.relations.map(fun (r): r.target)]
+  def elems = doms.map(fun (d): d.listed(#'wiring))
+  def top = 78
+  [doms, elems,
+   fun (j): 110 + j * (aw - 220) / (doms.length() - 1),
+   fun (j, i): top + (i + 0.5) * (ah - top) / elems[j].length()]
+
+// Where an element's dot is in the card, as [x, y, column], or #false.
+// The first column holding the element wins.
+fun dot_of(w :: Wiring, element):
+  def [_, elems, col_x, row_y] = wiring_grid(w)
+  for any (j in 0..elems.length()):
+    def i = index_of(elems[j], element)
+    i && [pad + col_x(j), head + row_y(j, i), j]
+
+// Where an inner element sits on the composed arrows it is a witness to.
+// The composite relates a to b because some element in between connects
+// them; this gives [x, y], in the card, for each composed pair that passes
+// through `element`, at the element's own column.
+fun witness_of(w :: Wiring, element):
+  def rels = w.relations
+  def [_, elems, col_x, row_y] = wiring_grid(w)
+  def last = rels.length()
+  fun chain(from, to): (for values(r = rels[from]) (s in rels.drop(from + 1).take(to - from - 1)): r.compose(s))
+  def j = (for any (j in 1..last): index_of(elems[j], element) && j)
+  cond
+  | !j: []
+  | ~else:
+      def into = chain(0, j).pairs()
+      def out_of = chain(j, last).pairs()
+      for List ([a, b] in chain(0, last).pairs()):
+        keep_when ([a, element] in into) && ([element, b] in out_of)
+        def y1 = row_y(0, index_of(elems[0], a))
+        def y2 = row_y(last, index_of(elems[last], b))
+        [pad + col_x(j), head + y1 + (y2 - y1) * (col_x(j) - col_x(0) - 9) / (col_x(last) - col_x(0) - 18)]
+
+// `stands` is the element, if any, that this part stands for.
+fun wiring_pict(w :: Wiring, flat, ~stands: stands = #false):
+  def mark = stands && (for any (j in 0..w.relations.length() + 1): index_of(wiring_grid(w)[1][j], stands) && j)
+  def aw = W - 2*pad
+  def ah = H - head - pad
+  def rels = w.relations
+  def [doms, elems, col_x, row_y] = wiring_grid(w)
+  def last = doms.length() - 1
+  fun spot(j, v): [col_x(j), row_y(j, index_of(elems[j], v))]
+  def empty = blank(~width: aw, ~height: ah)
+
+  fun column(base, j):
+    def many = elems[j].length() > 5
+    def titled = place(text(doms[j].name, ~font: sans(18, ~bold: #true)).colorize(if j == mark | point | ink), ~on: base, col_x(j), 16)
+    for values(p = titled) (i in 0..elems[j].length()):
+      def y = row_y(j, i)
+      def label = text(to_string(elems[j][i]), ~font: sans(if many | 11 | 15)).colorize(ink)
+      def dotted = place(circle(~size: if many | 9 | 14, ~fill: ink, ~line: #false), ~on: p, col_x(j), y)
+      if many
+      | pin(label, ~on: dotted, ~at: Find.abs(col_x(j) + 10, y), ~pinhole: Find.left(label))
+      | place(label, ~on: dotted, col_x(j), y - 20)
+
+  fun arrows(base, from, to, pairs, color):
+    for values(p = base) ([a, b] in pairs):
+      def [x1, y1] = spot(from, a)
+      def [x2, y2] = spot(to, b)
+      connect(~on: p, Find.abs(x1 + 9, y1), Find.abs(x2 - 9, y2),
+              ~style: #'arrow, ~line: color, ~line_width: 2, ~arrow_size: 9)
+
+  fun named(base, from, to, name, color, y):
+    place(text(name, ~font: sans(15)).colorize(color), ~on: base, (col_x(from) + col_x(to)) / 2, y)
+
+  // The two ends stay put. The stages between them fade as the arrow composes.
+  def ends = column(column(empty, 0), last)
+  def staged:
+    def inner = (for values(p = empty) (j in 1..last): column(p, j))
+    for values(p = inner) (j in 0..rels.length()):
+      named(arrows(p, j, j+1, rels[j].pairs(), wire), j, j+1, w.names[j], wire, 46)
+  cond
+  | flat <= 0: overlay(ends, staged)
+  | ~else:
+      def whole = (for values(r = rels[0]) (s in rels.drop(1)): r.compose(s))
+      def joined = String.join(w.names, " then ")
+      def lines = named(arrows(empty, 0, last, whole.pairs(), accent), 0, last, joined, accent, ah - 22)
+      // A hollow mark where the composite passes through the element.
+      def composed:
+        for values(p = lines) ([x, y] in (if stands | witness_of(w, stands) | [])):
+          def marked = place(circle(~size: 14, ~fill: paper, ~line: point, ~line_width: 3), ~on: p, x - pad, y - head)
+          place(text("via " ++ to_string(stands), ~font: sans(15)).colorize(point), ~on: marked, x - pad, y - head + 22)
+      overlay(ends, faded(staged, 1 - flat), faded(composed, flat))
+
+// ---------------------------------------------------------------------------
+// Covers: the arrows on the left, the domain they land in on the right. An
+// element some arrow reaches is filled; one that none reaches is hollow.
+
+fun cover_text(c :: Cover): c.target.name ++ " ◁ {" ++ String.join(c.names, ", ") ++ "}"
+
+fun cover_pict(c :: Cover):
+  def aw = W - 2*pad
+  def ah = H - head - pad
+  def top = 78
+  def bottom = ah - 50
+  def gaps = c.gaps()
+  def targets = c.target.listed(#'cover)
+  def sources = c.relations.map(fun (r): r.source.listed(#'cover))
+  def rows = (for values(n = 0) (s in sources): n + s.length()) + c.relations.length() - 1
+  def many = math.max(rows, targets.length()) > 6
+  def left = 170
+  def right = aw - 170
+  fun target_y(i): top + (i + 0.5) * (bottom - top) / targets.length()
+  // Each arrow's sources are a group of rows, with a gap between groups.
+  def (starts, _):
+    for values(found = [], at = 0) (s in sources):
+      values(found ++ [at], at + s.length() + 1)
+  fun source_y(g, i): top + (starts[g] + i + 0.5) * (bottom - top) / rows
+  def size = if many | 9 | 14
+  def font = sans(if many | 11 | 15)
+  fun label_left(base, str, x, y, color):
+    def t = text(str, ~font: font).colorize(color)
+    pin(t, ~on: base, ~at: Find.abs(x, y), ~pinhole: Find.right(t))
+  fun label_right(base, str, x, y, color):
+    def t = text(str, ~font: font).colorize(color)
+    pin(t, ~on: base, ~at: Find.abs(x, y), ~pinhole: Find.left(t))
+  def titled:
+    place(text(c.target.name, ~font: sans(18, ~bold: #true)).colorize(ink),
+          ~on: blank(~width: aw, ~height: ah), right, 16)
+  def landed:
+    for values(p = titled) (i in 0..targets.length()):
+      def gap = targets[i] in gaps
+      def dot:
+        if gap
+        | circle(~size: size, ~fill: paper, ~line: accent, ~line_width: 2)
+        | circle(~size: size, ~fill: ink, ~line: #false)
+      label_right(place(dot, ~on: p, right, target_y(i)), to_string(targets[i]), right + 12, target_y(i),
+                  if gap | accent | ink)
+  def drawn:
+    for values(p = landed) (g in 0..c.relations.length()):
+      def r = c.relations[g]
+      def named:
+        label_left(p, c.names[g] ++ " : " ++ r.source.name, left - 12,
+                   source_y(g, 0) - (if many | 14 | 22), wire)
+      def dotted:
+        for values(q = named) (i in 0..sources[g].length()):
+          label_left(place(circle(~size: size, ~fill: ink, ~line: #false), ~on: q, left, source_y(g, i)),
+                     to_string(sources[g][i]), left - 12, source_y(g, i), ink)
+      for values(q = dotted) ([a, b] in r.pairs()):
+        connect(~on: q,
+                Find.abs(left + 9, source_y(g, index_of(sources[g], a))),
+                Find.abs(right - 9, target_y(index_of(targets, b))),
+                ~style: #'arrow, ~line: wire, ~line_width: 2, ~arrow_size: 9,
+                ~start_angle: 0, ~end_angle: 0, ~start_pull: 0.3, ~end_pull: 0.3)
+  def verdict:
+    cond
+    | gaps != []:
+        text("not a cover: nothing reaches " ++ String.join(gaps.map(to_string), ", "), ~font: sans(15)).colorize(accent)
+    | ~else:
+        text(cover_text(c) ++ (if c.is_disjoint() && c.relations.length() > 1 | ", disjoint" | ""),
+             ~font: sans(15)).colorize(wire)
+  def shown = if verdict.width > aw - 20 | verdict.scale((aw - 20) / verdict.width) | verdict
+  place(shown, ~on: drawn, aw / 2, ah - 22)
+
+// ---------------------------------------------------------------------------
+// Cards
+
+fun summary(part):
+  def w = wiring_of(part)
+  def c = cover_of(part)
+  cond
+  | w: w.relations[0].source.name ++ " → " ++ w.relations[w.relations.length() - 1].target.name
+  | c: cover_text(c)
+  | part.contents.length() == 1: "1 part"
+  | ~else: part.contents.length() +& " parts"
+
+fun overlaps([ax, ay, aw, ah], [bx, by, bw, bh]):
+  ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
+
+// `look(path)` gives [opening, flat, below]. `opening` runs from 0, a closed
+// card showing only its name, to 1. `below` counts how many levels further in
+// the view has gone: a card the view has gone past fades away, leaving only
+// the card in view, and the locator shows where that card sits instead.
+//
+// Every card shows a picture. A card with a face shows that; a card lying on
+// a picture shows the patch of it underneath, `behind`, given as
+// [picture, x, y, scale] in this card's coordinates.
+//
+// `at` is where this card lies in the root card's coordinates, as
+// [x, y, scale], `frame` is the part of those coordinates on screen, and
+// `zoom` is the camera's scale. Cards outside the frame are skipped.
+// `tags` says whether closed cards on a picture carry their name, and
+// `only`, when given, is the one child to draw, leaving its siblings out.
+fun card(sc :: Scene, part :: Part, path, key, look, hot,
+         ~at: [ax, ay, ak], ~frame: frame, ~zoom: zoom, ~behind: behind = #false,
+         ~tags: tags = #true, ~only: only = #false):
+  // One pixel on screen, in this card's units.
+  def px = 1 / (ak * zoom)
+  // The name leaves in the first half of a move and the inside arrives in
+  // the second, so the two never sit on top of each other.
+  def [opening, flat, below] = look(path)
+  def open = math.max(0, 2*opening - 1)
+  def shut = math.max(0, 1 - 2*opening)
+  def lit = hot == path
+  def w = wiring_of(part)
+  def face = sc.faces.get(key, #false)
+  def scenery:
+    cond
+    | face:
+        def [fx, fy, fw, _] = face_box(face)
+        [face, fx, fy, fw / face.width]
+    | ~else: behind
+  def spots = if leaf_of(part) | [] | cells(sc, part, key)
+  def empty = blank(~width: W, ~height: H)
+  fun sheet(a): rectangle(~width: W, ~height: H, ~fill: draw.Color(255, 255, 255, a), ~line: #false)
+  // The picture as it shows through this card.
+  fun shown():
+    def [picture, x, y, scale] = scenery
+    pin(picture.scale(scale), ~on: empty, ~at: Find.abs(x, y)).clip()
+
+  // A card on a picture is an outline whose thickness on screen holds
+  // however small the card is. Wiring gets a sheet of paper so that it stays readable.
+  def outline:
+    rectangle(~width: W, ~height: H, ~rounded: !behind && 18,
+              ~line: if lit || (behind && opening < 1) | accent | edge,
+              // A pen is at most 255 wide.
+              ~line_width: math.min(255, (if behind | mix((if tags | 3 | 1.5) * px, 2, opening) | 2) * (if lit | 2 | 1)))
+  def ground:
+    cond
+    | !behind && face: overlay(sheet(1).clip(), shown())
+    | !behind: rectangle(~width: W, ~height: H, ~rounded: 18, ~fill: paper, ~line: #false)
+    | opening <= 0: sheet(0.15)
+    // A card with its own picture, lying on another, brings it in as it opens.
+    | face: overlay(sheet(opening), faded(shown(), opening), sheet(if w | 0.9 * opening | 0))
+    | ~else: overlay(shown(), sheet(if w | mix(0.15, 0.9, opening) | 0.15))
+  def name = text(part.name, ~font: sans(64, ~bold: #true)).colorize(ink)
+  def named:
+    cond
+    | shut <= 0: ground
+    | behind && !tags: ground
+    | behind:
+        // A tag just above the outline, the same size on screen at any depth.
+        def tag = rectangle(~around: name.pad(~horiz: 16, ~vert: 6), ~fill: paper, ~line: accent,
+                            ~line_width: 3, ~rounded: 10).scale(0.36 * px)
+        place(faded(tag, shut), ~on: ground, W/2, -tag.height/2 - 6*px)
+    | ~else:
+        def label = stack(~sep: 10, name, text(summary(part), ~font: sans(24)).colorize(soft))
+        def closed:
+          if face
+          | rectangle(~around: label.pad(18), ~fill: draw.Color(255, 255, 255, 0.82), ~line: #false, ~rounded: 12)
+          | label
+        place(faded(closed, shut), ~on: ground, W/2, H/2)
+  cond
+  | open <= 0: overlay(named, outline)
+  | ~else:
+      def title:
+        def written = text(part.name, ~font: sans(26, ~bold: #true)).colorize(ink)
+        if scenery
+        | rectangle(~around: written.pad(~horiz: 10, ~vert: 2), ~fill: draw.Color(255, 255, 255, 0.85),
+                    ~line: #false, ~rounded: 8)
+        | written
+      def headed = pin(faded(title, open), ~on: named, ~at: Find.abs(pad + 4, 14))
+      fun children(base, entered):
+        for values(p = base) (i in 0..spots.length()):
+          def [x, y, k] = spots[i]
+          def at = [ax + ak*x, ay + ak*y, ak*k]
+          // The margin leaves room for a name tag outside the card.
+          def near = overlaps([at[0] - 0.6*at[2]*W, at[1] - 0.6*at[2]*H, 2.2*at[2]*W, 2.2*at[2]*H], frame)
+          cond
+          | near && (look(path ++ [i])[0] > 0) == entered && (!only || only == (path ++ [i])):
+              def patch:
+                match scenery
+                | [picture, sx, sy, scale]: [picture, (sx - x) / k, (sy - y) / k, scale / k]
+                | ~else: #false
+              def inner = card(sc, part.contents[i], path ++ [i], key ++ "/" ++ part.contents[i].name, look, hot,
+                               ~at: at, ~frame: frame, ~zoom: zoom, ~behind: patch, ~tags: tags)
+              pin(faded(inner.scale(k), open), ~on: p, ~at: Find.abs(x, y))
+          | ~else: p
+      cond
+      | cover_of(part):
+          overlay(pin(faded(cover_pict(cover_of(part)), open), ~on: headed, ~at: Find.abs(pad, head)), outline)
+      | w:
+          overlay(pin(faded(wiring_pict(w, flat, ~stands: sc.names.get(key, #false)), open), ~on: headed, ~at: Find.abs(pad, head)),
+                  outline)
+      | ~else:
+          // Once the view goes further in, this card and its closed cards
+          // fade into the backdrop. The card being entered is drawn last,
+          // on top, so it alone is left.
+          def outside = overlay(children(headed, #false), outline)
+          def gone = math.min(1, below)
+          def cleared:
+            if gone <= 0
+            | outside
+            | overlay(outside, rectangle(~width: W + 8, ~height: H + 8, ~fill: backdrop, ~line: #false).alpha(gone))
+          children(cleared, #true)
+
+// ---------------------------------------------------------------------------
+// Views and the camera
+
+fun starts_with(path, prefix):
+  prefix.length() <= path.length() && path.take(prefix.length()) == prefix
+
+fun look_of(v :: View):
+  fun (path):
+    def on = starts_with(v.path, path)
+    [if on | 1 | 0, if v.flat && path == v.path | 1 | 0, if on | v.path.length() - path.length() | 0]
+
+fun mix(a, b, n): a + (b - a) * n
+
+// Move between two framings so that the zoom feels even: the width changes
+// geometrically, and the center keeps pace with it.
+fun between([x0, y0, w0, h0], [x1, y1, w1, h1], n):
+  def w = w0 * math.expt(w1 / w0, n)
+  def s = if math.abs(w1 - w0) < 0.000001 | n | (w - w0) / (w1 - w0)
+  def cx = mix(x0 + w0/2, x1 + w1/2, s)
+  def cy = mix(y0 + h0/2, y1 + h1/2, s)
+  def h = w * H / W
+  [cx - w/2, cy - h/2, w, h]
+
+// Where the card in view goes on screen: [x, y, width]. At the top it is
+// centered. Further in, it moves down and right to leave the top left
+// corner for the locator.
+def margin = 16
+fun locator_width(sw): math.max(170, math.min(320, 0.26 * sw))
+fun slot(sw, sh, v :: View):
+  def vh = sh - caption_height
+  cond
+  | v.path == []:
+      def w = 0.8 * math.min(sw, vh * W / H)
+      [(sw - w) / 2, (vh - w * H / W) / 2, w]
+  | ~else:
+      def iw = locator_width(sw)
+      def beside = math.min(sw - 2*margin - iw - 20, (vh - 2*margin) * W / H)
+      def below = math.min((vh - 2*margin - iw * H / W - 20) * W / H, sw - 2*margin)
+      def w = math.max(beside, below)
+      [sw - margin - w, vh - margin - w * H / W, w]
+
+// The camera that puts a rectangle of the root card's coordinates into a
+// slot on screen: [scale, dx, dy].
+fun camera([x, y, w, _], [sx, sy, sw]):
+  def k = sw / w
+  [k, sx - k*x, sy - k*y]
+
+fun rest_camera(sc, v :: View, sw, sh): camera(rect_of(sc, v.path), slot(sw, sh, v))
+
+// ---------------------------------------------------------------------------
+// Membership
+//
+// `sits_in` is the map p sending each part to the part it sits in. It is a
+// map in the allegory's sense: every part but the root has exactly one
+// image. The parts drawn inside a card are the fiber of p over that card,
+// and the arrows from the locator are the pairs of the converse p°, read
+// from the card to each of its members.
+
+fun key_of(sc, path):
+  def (key, _):
+    for values(key = sc.root.name, part = sc.root) (i in path):
+      values(key ++ "/" ++ part.contents[i].name, part.contents[i])
+  key
+
+fun sits_in(sc :: Scene) :: Relation:
+  fun below(part, key):
+    if leaf_of(part)
+    | []
+    | for values(found = []) (c in part.contents):
+        def k = key ++ "/" ++ c.name
+        found ++ [[k, key]] ++ below(c, k)
+  def pairs = below(sc.root, sc.root.name)
+  def parts = Domain("Part", [sc.root.name, & pairs.map(fun ([k, _]): k)])
+  Relation.from_pairs("sits in", parts, parts, pairs)
+
+// The fiber over the part at `path`, as paths.
+fun members(sc :: Scene, path):
+  def fiber = sits_in(sc).sources(key_of(sc, path))
+  def part = part_at(sc.root, path)
+  if leaf_of(part)
+  | []
+  | for List (i in 0..part.contents.length()):
+      keep_when key_of(sc, path ++ [i]) in fiber
+      path ++ [i]
+
+// The picture underneath the card at `path`, as `card` wants it.
+fun behind_of(sc, path):
+  def (behind, _, _):
+    for values(behind = #false, part = sc.root, key = sc.root.name) (i in path):
+      def face = sc.faces.get(key, #false)
+      def scenery:
+        cond
+        | face:
+            def [fx, fy, fw, _] = face_box(face)
+            [face, fx, fy, fw / face.width]
+        | ~else: behind
+      def [x, y, k] = cells(sc, part, key)[i]
+      def patch:
+        match scenery
+        | [picture, sx, sy, scale]: [picture, (sx - x) / k, (sy - y) / k, scale / k]
+        | ~else: #false
+      values(patch, part.contents[i], key ++ "/" ++ part.contents[i].name)
+  behind
+
+// The locator for a view: the parent of the card in view, small, in the top
+// left corner, with that card outlined and its siblings left out. One arrow per member drops from
+// where the member sits in the parent to the member itself, wherever the
+// camera `[k, dx, dy]` has it now.
+//
+// A part that stands for an element of its wiring gets a dashed arrow from
+// its outline to that element's dot. `flat` is how far the wiring has been
+// composed: an element of an inner domain goes when its column does.
+// `lit` says the pointer is over the locator, which goes back out.
+fun locate(stage, sc :: Scene, v :: View, sw, [k, dx, dy], alpha, flat, lit):
+  def up = v.path.take(v.path.length() - 1)
+  def parent = part_at(sc.root, up)
+  def iw = locator_width(sw)
+  def ik = iw / W
+  def [ux, uy, uw, _] = rect_of(sc, up)
+  fun look(path): [if path == up | 1 | 0, 0, 0]
+  def small:
+    card(sc, parent, up, key_of(sc, up), look, v.path,
+         ~at: [0, 0, 1], ~frame: [0, 0, W, H], ~zoom: ik, ~behind: behind_of(sc, up), ~tags: #false, ~only: v.path).scale(ik)
+  def backed:
+    rectangle(~around: small.pad(4), ~fill: paper, ~rounded: 6,
+              ~line: if lit | accent | edge, ~line_width: if lit | 3 | 1)
+  def fiber = members(sc, v.path)
+  def here = part_at(sc.root, v.path)
+  def element = sc.names.get(key_of(sc, v.path), #false)
+  def wiring = wiring_of(here)
+  def dot = element && wiring && dot_of(wiring, element)
+  def small_font = draw.Font(~size: 13, ~kind: #'modern)
+  def flattened = wiring && flat > 0
+  // An element of an inner domain goes when the wiring is composed.
+  def witness = dot && (match witness_of(wiring, element) | [at, & _]: at | ~else: #false)
+  def pointed = dot && !(flat >= 1 && 0 < dot[2] && dot[2] < wiring.relations.length())
+  fun says(str, color): text(str, ~font: small_font).colorize(color)
+  def note:
+    def names = fiber.map(fun (m): part_at(sc.root, m).name)
+    says("p⁻¹(" ++ here.name ++ ") = " ++ (if names == [] | "∅" | "{" ++ String.join(names, ", ") ++ "}"), soft)
+  def domain = dot && wiring_grid(wiring)[0][dot[2]].name
+  def noted:
+    if dot
+    | stack.left(~sep: 2, note,
+                 says(here.name ++ " ↦ " ++ to_string(element)
+                        ++ (if witness && flat >= 1 | ", the witness in " | " ∈ ") ++ domain,
+                      point))
+    | note
+
+  // A legend for what is on screen now, and nothing else.
+  def legend:
+    def key_font = sans(12)
+    fun sample(color, ~dashed: dashed = #false, ~solid: solid = #true):
+      connect(~on: blank(~width: 38, ~height: 14), Find.abs(1, 7), Find.abs(37, 7),
+              ~style: #'arrow, ~line: color, ~line_width: 2, ~arrow_size: 8, ~arrow_solid: solid,
+              ~line_style: if dashed | #'short_dash | #'solid)
+    def box = overlay(blank(~width: 38, ~height: 14),
+                      rectangle(~width: 20, ~height: 12, ~line: accent, ~line_width: 2))
+    fun sign(str, color): overlay(blank(~width: 38, ~height: 14), text(str, ~font: sans(12, ~bold: #true)).colorize(color))
+    fun row(mark, meaning): beside(~sep: 8, mark, text(meaning, ~font: key_font).colorize(ink))
+    def rows:
+      [row(box, if fiber == [] | "the part in view, on its parent" | "a part: in the parent, or to enter"),
+       row(sign("↖", soft), "click the parent to zoom out"),
+       & (if fiber == []
+          | []
+          | [row(sample(membership), "member: sits in " ++ here.name ++ " (p°)"),
+             row(sign("p⁻¹", soft), "the parts sitting in " ++ here.name)]),
+       & (if witness && flat >= 1
+          | [row(sample(point, ~dashed: #true, ~solid: #false), here.name ++ " stands for this element"),
+             row(overlay(blank(~width: 38, ~height: 14), circle(~size: 11, ~fill: paper, ~line: point, ~line_width: 2)),
+                 "the composite passes through it")]
+          | []),
+       & (if pointed
+          | [row(sample(point, ~dashed: #true, ~solid: #false), here.name ++ " stands for this element"),
+             row(sign(domain, point), "that element's domain, tinted"),
+             row(sign("1 →", point), "one chosen element of " ++ domain)]
+          | []),
+       & (match cover_of(here)
+          | c :: Cover:
+              fun dot(fill, line):
+                overlay(blank(~width: 38, ~height: 14), circle(~size: 11, ~fill: fill, ~line: line, ~line_width: 2))
+              [row(sample(wire), "a related pair of one arrow"),
+               row(dot(ink, ink), "reached by one arrow or another"),
+               & (if c.gaps() == [] | [] | [row(dot(paper, accent), "reached by none: a gap")]),
+               row(sign("◁", wire), "is covered by")]
+          | ~else: []),
+       & (if wiring && flat < 1
+          | [row(sample(wire), "a related pair, one step")]
+          | []),
+       & (if flattened
+          | [row(sample(accent), "a related pair, composed")]
+          | [])]
+    stack.left(~sep: 5, & rows)
+
+  def located:
+    pin(faded(stack.left(~sep: 4, backed, noted, blank(~height: 8), legend), alpha),
+        ~on: stage, ~at: Find.abs(margin - 4, margin - 4))
+  def [hx, hy, hw, hh] = rect_of(sc, v.path)
+  // The point: from the outline in the locator to the element it stands
+  // for, arriving from the side so that it clears the column's heading.
+  def placed:
+    match dot
+    | [x, y, j]:
+        def inner = 0 < j && j < wiring.relations.length()
+        // Composing takes an inner element's dot away. Where the element
+        // is a witness to the composite, the arrow moves on to that mark.
+        def move = if inner && witness | flat | 0
+        def a = alpha * (if inner && !witness | 1 - flat | 1)
+        def [wx, wy] = witness || [x, y]
+        def s = k * hw / W
+        // Its type sits at the arrow's head, above the element's name.
+        def typed = faded(rectangle(~around: says("1 → " ++ domain, point).pad(~horiz: 5, ~vert: 1),
+                                    ~fill: paper, ~line: point, ~rounded: 4),
+                          alpha * (if inner | 1 - flat | 1))
+        if a <= 0
+        | located
+        | connect(~on: place(typed, ~on: located, dx + k*hx + s*x, dy + k*hy + s*(y - 20) - 24),
+                  Find.abs(margin + (hx + hw - ux) * iw / uw, margin + (hy + hh/2 - uy) * iw / uw),
+                  Find.abs(dx + k*hx + s*mix(x - 34, wx, move), dy + k*hy + s*mix(y - 20, wy - 14, move)),
+                  ~style: #'arrow, ~line: draw.Color(20, 130, 110, a), ~line_width: 2, ~line_style: #'short_dash,
+                  ~arrow_size: 10, ~arrow_solid: #false,
+                  ~start_angle: 0, ~end_angle: mix(0, -math.pi / 2, move), ~start_pull: 0.5, ~end_pull: 0.5)
+    | ~else: located
+  // Each arrow leaves the locator sideways and drops onto its member from
+  // above. Taken left to right, no two of them cross.
+  def tagged = fiber != [] && behind_of(sc, fiber[0]) && #true
+  def ends:
+    for List (m in fiber):
+      def [mx, my, mw, mh] = rect_of(sc, m)
+      [[margin + (mx + mw/2 - ux) * iw / uw, margin + (my + mh/2 - uy) * iw / uw],
+       [dx + k * (mx + mw/2), dy + k * my - (if tagged | 38 | 4)]]
+  def ordered = ends.sort(fun ([_, [ax, _]], [_, [bx, _]]): ax < bx)
+  for values(p = placed) ([[x0, y0], [x1, y1]] in ordered):
+    connect(~on: p, Find.abs(x0, y0), Find.abs(x1, y1),
+            ~style: #'arrow, ~line: membership with (alpha = alpha), ~line_width: 2, ~arrow_size: 10,
+            ~start_angle: 0, ~end_angle: -math.pi / 2,
+            ~start_pull: 0.5, ~end_pull: 0.5)
+
+// The Rhombus expression for where you are, growing as you enter.
+fun expression(sc :: Scene, v :: View):
+  fun show(part, path):
+    def w = wiring_of(part)
+    def inside:
+      cond
+      | path != []: show(part.contents[path[0]], path.drop(1))
+      | cover_of(part):
+          def c :: Cover = cover_of(part)
+          "cover(" ++ c.target.name ++ ", " ++ String.join(c.names, " or ") ++ ")"
+      | w:
+          def chain = String.join(w.names, " then ")
+          if v.flat
+          | "allegory(" ++ summary(part).replace("→", "->") ++ ", " ++ chain ++ ")"
+          | chain
+      | ~else: String.join(part.contents.map(fun (c): c.name), ", ")
+    part.name ++ "(" ++ inside ++ ")"
+  "nest(" ++ show(sc.root, v.path) ++ ")"
+
+// One frame of the move from one view to another, n from 0 to 1.
+fun shot(sc :: Scene, from :: View, to :: View, n,
+         ~width: sw = 960, ~height: sh = 644, ~hot: hot = #false) :: StaticPict:
+  def a = look_of(from)
+  def b = look_of(to)
+  fun look(path):
+    def [o0, f0, b0] = a(path)
+    def [o1, f1, b1] = b(path)
+    [mix(o0, o1, n), mix(f0, f1, n), mix(b0, b1, n)]
+  def [fx, fy, fw] = slot(sw, sh, from)
+  def [tx, ty, tw] = slot(sw, sh, to)
+  def [k, dx, dy]:
+    camera(between(rect_of(sc, from.path), rect_of(sc, to.path), n),
+           [mix(fx, tx, n), mix(fy, ty, n), mix(fw, tw, n)])
+  def frame = [-dx / k, -dy / k, sw / k, (sh - caption_height) / k]
+  def world = card(sc, sc.root, [], sc.root.name, look, hot, ~at: [0, 0, 1], ~frame: frame, ~zoom: k).scale(k)
+  def stage = rectangle(~width: sw, ~height: sh - caption_height, ~fill: backdrop, ~line: #false)
+  def bar = rectangle(~width: sw, ~height: caption_height, ~fill: ink, ~line: #false)
+  def written = text(expression(sc, if n < 0.5 | from | to), ~font: mono).colorize(paper)
+  def code = written.scale(math.min(1, (sw - 32) / written.width))
+  def viewed = pin(world, ~on: stage, ~at: Find.abs(dx, dy)).clip()
+  // The locator of the view being left goes in the first half of a move,
+  // and the one for the view arrived at comes in the second.
+  fun located(p, v, alpha):
+    def flat = if from.path == to.path | mix(if from.flat | 1 | 0, if to.flat | 1 | 0, n) | (if v.flat | 1 | 0)
+    if v.path == [] || alpha <= 0 | p | locate(p, sc, v, sw, [k, dx, dy], alpha, flat, hot == v.path.take(v.path.length() - 1)).clip()
+  def framed:
+    if from.path == to.path
+    | located(viewed, to, 1)
+    | located(located(viewed, from, math.max(0, 1 - 2*n)), to, math.max(0, 2*n - 1))
+  stack(framed,
+        pin(faded(code, math.abs(2*n - 1)), ~on: bar, ~at: Find.abs(16, caption_height/2), ~pinhole: Find.left(code)))
+
+// The same move as an animated pict, ready for `slide` or `switch`.
+fun transition(sc :: Scene, from :: View, to :: View,
+               ~width: sw = 960, ~height: sh = 644, ~extent: extent = 0.7) :: Pict:
+  animate(fun (n): shot(sc, from, to, n, ~width: sw, ~height: sh), ~extent: extent)
+
+// Which view a point on screen leads into: a child card, or the composed
+// arrow of the wiring in front of you.
+fun target(sc :: Scene, v :: View, sw, sh, px, py):
+  def here = rect_of(sc, v.path)
+  def [k, dx, dy] = rest_camera(sc, v, sw, sh)
+  def x = (px - dx) / k
+  def y = (py - dy) / k
+  fun inside([rx, ry, rw, rh]): rx <= x && x <= rx + rw && ry <= y && y <= ry + rh
+  def part = part_at(sc.root, v.path)
+  // The locator's box is the parent: pointing at it goes back out to it.
+  def iw = locator_width(sw)
+  def on_locator:
+    v.path != [] && margin - 4 <= px && px <= margin + iw + 4
+      && margin - 4 <= py && py <= margin + iw * H / W + 4
+  cond
+  | py > sh - caption_height: #false
+  | on_locator: View(v.path.take(v.path.length() - 1))
+  | cover_of(part): #false
+  | wiring_of(part): !v.flat && can_flatten(part) && inside(here) && View(v.path, #true)
+  | ~else:
+      for any (i in 0..part.contents.length()):
+        inside(rect_of(sc, v.path ++ [i])) && View(v.path ++ [i])
+
+fun parent_view(v :: View):
+  cond
+  | v.flat: View(v.path)
+  | v.path == []: #false
+  | ~else: View(v.path.take(v.path.length() - 1))
+
+// Where the middle of the card at `path` is on screen in view `v`.
+fun on_screen(sc :: Scene, v :: View, sw, sh, path):
+  def [k, dx, dy] = rest_camera(sc, v, sw, sh)
+  def [x, y, w, h] = rect_of(sc, path)
+  [dx + k * (x + w/2), dy + k * (y + h/2)]

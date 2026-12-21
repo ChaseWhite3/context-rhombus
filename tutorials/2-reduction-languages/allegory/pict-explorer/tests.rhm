@@ -1,0 +1,185 @@
+#lang rhombus
+
+import:
+  "bench.rhm" open
+  "dfam.rhm" open
+  "picture.rhm" open
+  "nest.rhm" open
+  "../../../../rhombus-redex/relations.rhm": expose: Relation; Domain
+
+// Run with: raco test tests.rhm
+module test:
+  def top = scene.at()
+  // data is the wiring behind header pin 3, one step past its IO pad diagram.
+  def data = scene.at("pi_5", "i2c_1", "data", "pad")
+  // Pointing at the middle of a card, wherever the view's camera puts it.
+  fun point_at(view, to):
+    def [x, y] = on_screen(scene, view, 960, 644, to.path)
+    target(scene, view, 960, 644, x, y)
+  fun point_off(view, to, dx, dy):
+    def [x, y] = on_screen(scene, view, 960, 644, to.path)
+    target(scene, view, 960, 644, x + dx, y + dy)
+  check top ~is View([])
+  check data ~is View([0, 0, 0, 0])
+  check scene.at("pi_5", "i2c_1", "clock") ~is View([0, 0, 1])
+  check scene.at("nowhere") ~throws "no part named nowhere"
+
+  // The caption is the expression for where you are.
+  check expression(scene, top) ~is "nest(bench(pi_5, hat_16uout))"
+  check expression(scene, data) ~is "nest(bench(pi_5(i2c_1(data(pad(sda then hat_sda then output_1))))))"
+  check expression(scene, data.composed()).contains("allegory(I2CBus -> OutputTerminal, sda then") ~is #true
+  // The HAT's outputs are its sixteen terminals, and the arrow from the bus to all of them.
+  def terminals = String.join((for List (n in 1..17): "terminal_" +& n), ", ")
+  check expression(scene, scene.at("hat_16uout", "outputs")) ~is "nest(bench(hat_16uout(outputs(" ++ terminals ++ ", from_bus))))"
+  check members(scene, scene.at("hat_16uout", "outputs").path).length() ~is 17
+  check expression(scene, scene.at("hat_16uout", "outputs", "terminal_16")) ~is "nest(bench(hat_16uout(outputs(terminal_16(pwm_to[16])))))"
+  check expression(scene, scene.at("hat_16uout", "outputs", "from_bus")) ~is "nest(bench(hat_16uout(outputs(from_bus(bus_outputs)))))"
+  check expression(scene, scene.at("hat_16uout", "outputs", "terminal_1")) ~is "nest(bench(hat_16uout(outputs(terminal_1(pwm_to[1])))))"
+
+  // Pointing: left card, right card, the gap between them, the caption bar.
+  check point_at(top, View([0])) ~is View([0])
+  check point_at(top, View([1])) ~is View([1])
+  check target(scene, top, 960, 644, 480, 300) ~is #false
+  check target(scene, top, 960, 644, 250, 630) ~is #false
+  // Wiring composes once; a single arrow has nothing to compose.
+  check point_at(data, data) ~is data.composed()
+  check point_at(data.composed(), data) ~is #false
+  def terminal = scene.at("hat_16uout", "outputs", "terminal_1")
+  check point_at(terminal, terminal) ~is #false
+  // The processor's two steps compose.
+  def processor = scene.at("hat_16uout", "processor")
+  check point_at(processor, processor) ~is processor.composed()
+  check members(scene, scene.at("hat_16uout").path).length() ~is 3
+
+  // i2c_1 has a defined spot on the photo of the Pi: the pin-1 end of the
+  // header. Inside it, data is on pin 3 and clock on pin 5.
+  def pi = scene.at("pi_5")
+  def bus = scene.at("pi_5", "i2c_1")
+  check point_at(pi, bus) ~is bus
+  // rp1 is its own part on the chip. Its data and clock share names with the
+  // header's, and each pair keeps its own spots.
+  def chip = scene.at("pi_5", "rp1")
+  check point_at(pi, chip) ~is chip
+  check point_off(pi, chip, 0, 200) ~is #false
+  check chip ~is View([0, 1])
+  check expression(scene, chip) ~is "nest(bench(pi_5(rp1(data, clock))))"
+  check point_at(chip, scene.at("pi_5", "rp1", "data")) ~is scene.at("pi_5", "rp1", "data")
+  check point_at(chip, scene.at("pi_5", "rp1", "clock")) ~is scene.at("pi_5", "rp1", "clock")
+  check point_off(chip, scene.at("pi_5", "rp1", "data"), 0, 150) ~is #false
+  // On the chip, each line passes through the i2c peripheral before its wiring.
+  def controller = scene.at("pi_5", "rp1", "data", "i2c")
+  check controller ~is View([0, 1, 0, 0])
+  check expression(scene, parent_view(controller)) ~is "nest(bench(pi_5(rp1(data(i2c)))))"
+  check expression(scene, controller) ~is "nest(bench(pi_5(rp1(data(i2c(sda then hat_sda then output_1))))))"
+  check parent_view(controller.composed()) ~is controller
+  check point_at(bus, scene.at("pi_5", "i2c_1", "data")) ~is scene.at("pi_5", "i2c_1", "data")
+  check point_at(bus, scene.at("pi_5", "i2c_1", "clock")) ~is scene.at("pi_5", "i2c_1", "clock")
+  check point_off(bus, scene.at("pi_5", "i2c_1", "data"), 0, 150) ~is #false
+
+  // Membership. p sends each part to the part it sits in, and it is a map:
+  // every part but the root has exactly one image. The parts drawn inside a
+  // card are the fiber of p over it, which is also what p° relates it to.
+  def p = sits_in(scene)
+  check p.solve("bench") ~is []
+  for (key in p.source.listed(#'test)):
+    check p.solve(key).length() ~is (if key == "bench" | 0 | 1)
+  check p.solve("bench/pi_5/i2c_1/data") ~is ["bench/pi_5/i2c_1"]
+  check p.sources("bench/pi_5/i2c_1") ~is ["bench/pi_5/i2c_1/data", "bench/pi_5/i2c_1/clock"]
+  check p.converse().solve("bench/pi_5") ~is ["bench/pi_5/i2c_1", "bench/pi_5/rp1"]
+  check members(scene, pi.path) ~is [bus.path, chip.path]
+  check members(scene, bus.path) ~is [[0, 0, 0], [0, 0, 1]]
+  // A part holding wiring has no parts in it.
+  check members(scene, data.path) ~is []
+
+  // Pointing at the locator, top left, goes back out to the parent. There
+  // is no locator at the top.
+  check target(scene, bus, 960, 644, 100, 80) ~is pi
+  check target(scene, data.composed(), 960, 644, 100, 80) ~is scene.at("pi_5", "i2c_1", "data")
+  check target(scene, top, 960, 644, 100, 80) ~is #false
+
+  // gpio_2 is the witness to the composite: bus_1 reaches channel_1 through
+  // it, so it has one place on the composed arrow. An endpoint is no witness.
+  def wiring = scene.root.contents[0].contents[0].contents[0].contents[0].contents[0]
+  check witness_of(wiring, #'gpio_2).length() ~is 1
+  check witness_of(wiring, #'hat_0).length() ~is 1
+  check witness_of(wiring, #'bus_1) ~is []
+  check witness_of(wiring, #'gpio_3) ~is []
+
+  // Covers. The HAT's input is reached by the data line or the clock line,
+  // so the two arrows cover it; both reach the same element, so the cover is
+  // not a disjoint one.
+  def inputs = scene.at("hat_16uout", "inputs")
+  def fed :: Cover = scene.root.contents[1].contents[0].contents[0]
+  check fed.holds() ~is #true
+  check fed.gaps() ~is []
+  check fed.is_disjoint() ~is #false
+  check expression(scene, inputs) ~is "nest(bench(hat_16uout(inputs(cover(Sequent16uout, hat_sda or hat_scl)))))"
+  check cover_text(fed) ~is "Sequent16uout ◁ {hat_sda, hat_scl}"
+  // A cover has no parts in it and nothing to compose.
+  check members(scene, inputs.path) ~is []
+  check point_at(inputs, inputs) ~is #false
+  // Two arrows into a three-element domain. Together they miss one element,
+  // which is the gap; a third arrow closes it, and then nothing is shared.
+  def letters = Domain("Letters", [#'a, #'b, #'c])
+  def one = Domain("One", [#'x])
+  def to_a = Relation.from_pairs("to_a", one, letters, [[#'x, #'a]])
+  def to_b = Relation.from_pairs("to_b", one, letters, [[#'x, #'b]])
+  def to_c = Relation.from_pairs("to_c", one, letters, [[#'x, #'c]])
+  def short :: Cover = nest(cover(letters, to_a or to_b))
+  check short.holds() ~is #false
+  check short.gaps() ~is [#'c]
+  def whole :: Cover = nest(cover(letters, to_a or to_b or to_c))
+  check whole.holds() ~is #true
+  check whole.is_disjoint() ~is #true
+  check whole.names ~is ["to_a", "to_b", "to_c"]
+  // An arrow that lands somewhere else cannot be part of the cover.
+  check nest(cover(one, to_a)) ~throws "lands in Letters, not in One"
+
+  // Coming back out undoes one step at a time.
+  check parent_view(data.composed()) ~is data
+  check parent_view(data) ~is scene.at("pi_5", "i2c_1", "data")
+  check parent_view(top) ~is #false
+
+  // Every frame of a move has the size asked for, in both directions.
+  for (n in [0, 0.25, 0.5, 0.75, 1]):
+    def frame = shot(scene, top, data.composed(), n, ~width: 640, ~height: 480)
+    check [frame.width, frame.height] ~is [640, 480]
+  def move = transition(scene, data, top)
+  check move.duration ~is 1
+  check move.snapshot(0, 0.5).width ~is 960
+
+  // The DFAM joins the bench as a third part, divided into its patchbay and
+  // the sections of its panel. A patched socket has a cable in its wiring.
+  def patched = with_dfam(scene, {"osc1": 1})
+  check expression(patched, patched.at()) ~is "nest(bench(pi_5, hat_16uout, dfam))"
+  check members(patched, patched.at("dfam").path).length() ~is 7
+  // The sequencer's eight steps are parts, each related to the outputs it sets.
+  check members(patched, patched.at("dfam", "steps").path).length() ~is 8
+  check expression(patched, patched.at("dfam", "steps", "step_3")) ~is "nest(bench(dfam(steps(step_3(step)))))"
+  check members(patched, patched.at("dfam", "patchbay").path).length() ~is 14
+  check expression(patched, patched.at("dfam", "patchbay", "osc1")) ~is "nest(bench(dfam(patchbay(osc1(cable then function)))))"
+  check expression(patched, patched.at("dfam", "patchbay", "osc2")) ~is "nest(bench(dfam(patchbay(osc2(function)))))"
+  check patched.names["bench/dfam/oscillators/osc1"] ~is #'#{|Oscillator 1 pitch|}
+  // Only a patched socket's parameter is named, so only it gets a line.
+  check "bench/dfam/oscillators/osc2" in patched.names ~is #false
+  check with_dfam(scene, {"out-vca": 1}) ~throws "control input"
+
+  // A row of DFAMs: every socket is a part, and a cable runs from an output
+  // of one machine to an input of another.
+  def row:
+    with_dfams(scene, ["first", "second"],
+               [[["first", "out-trig"], ["second", "clock"]], [[#'hat, 1], ["first", "osc1"]]])
+  check expression(row, row.at()) ~is "nest(bench(pi_5, hat_16uout, first, second))"
+  check members(row, row.at("first", "patchbay").path).length() ~is 24
+  check expression(row, row.at("first", "patchbay", "out-trig")) ~is "nest(bench(first(patchbay(out-trig(source then cable)))))"
+  check expression(row, row.at("first", "patchbay", "out-vel")) ~is "nest(bench(first(patchbay(out-vel(source)))))"
+  check expression(row, row.at("second", "patchbay", "clock")) ~is "nest(bench(second(patchbay(clock(cable then function)))))"
+  check expression(row, row.at("first", "patchbay", "osc1")) ~is "nest(bench(first(patchbay(osc1(cable then function)))))"
+  // Each machine's sockets are its own elements.
+  check row.names["bench/first/patchbay/out-trig"] ~is socket_element("first", "out-trig")
+  check row.names["bench/second/patchbay/clock"] == row.names["bench/first/patchbay/clock"] ~is #false
+  check "bench/second/sequencer/clock" in row.names ~is #true
+  check "bench/first/sequencer/clock" in row.names ~is #false
+  check with_dfams(scene, ["first"], [[["first", "clock"], ["first", "osc1"]]]) ~throws "a cable starts at"
+  check with_dfams(scene, ["first"], [[["first", "out-trig"], ["second", "clock"]]]) ~throws "a cable ends at"
+  check with_dfams(scene, [], []).root.contents.length() ~is 2

@@ -1,0 +1,90 @@
+#lang rhombus
+
+import:
+  rhombus/meta open
+  "../../../../rhombus-redex/relations.rhm".Relation
+  "../../../../rhombus-redex/relations.rhm".Domain
+  "../finite-arrow.rhm".arrow_relation
+
+export:
+  nest
+  Part
+  Wiring
+  Cover
+
+// A part is something you can enter. Inside is either more parts or, at the
+// bottom, the wiring: relations composed left to right with `then`.
+class Part(name :: String, contents :: List)
+// Each stage keeps the text it was written with, for labels and captions.
+class Wiring(relations :: List.of(Relation), names :: List.of(String))
+
+
+// A cover of a domain A by arrows into it, written with `or`:
+//
+//   cover(A, r or s)
+//
+// The range of R is the part of A it reaches, ran(R) = id ∩ (R° then R).
+// The family covers A when id ≤ ran(r) ∨ ran(s): every element of A is
+// reached by r or by s. The `or` is the allegory's own union.
+class Cover(target :: Domain, relations :: List.of(Relation), names :: List.of(String)):
+  method identity() :: Relation:
+    Relation.from_pairs("id", target, target, target.listed(#'cover).map(fun (x): [x, x]))
+  // ran(R), as a relation on the target that is part of the identity.
+  method range(r :: Relation) :: Relation: identity().meet(r.converse().compose(r))
+  method reach() :: Relation:
+    for values(all = range(relations[0])) (r in relations.drop(1)): all.join(range(r))
+  method holds() :: Boolean: identity().leq(reach())
+  // The elements no arrow reaches. Empty exactly when the cover holds.
+  method gaps() :: List:
+    def reached = reach()
+    for List (x in target.listed(#'cover)):
+      skip_when reached.holds(x, x)
+      x
+  // The ranges share nothing, so the target is the sum of what reaches it.
+  method is_disjoint() :: Boolean:
+    for all (i in 0..relations.length()):
+      for all (j in (i + 1)..relations.length()):
+        range(relations[i]).meet(range(relations[j])).pairs() == []
+
+fun make_cover(target, relations :: List, names :: List):
+  unless target is_a Domain
+  | error(~who: #'cover, "expected a domain to cover, then the arrows into it")
+  for (r in relations, name in names):
+    unless (r :~ Relation).target.fits(target)
+    | error(~who: #'cover, name ++ " lands in " ++ (r :~ Relation).target.name ++ ", not in " ++ (target :~ Domain).name)
+  Cover(target, relations, names)
+
+fun as_relation(v): if v is_a Relation | v | arrow_relation(v)
+
+meta:
+  // Split `r then s then t` into the groups between each `then`, or
+  // `r or s` between each `or`.
+  fun stages(terms :: List, word = #'then):
+    def [& done, current]:
+      for values(acc = [[]]) (t in terms):
+        def [& before, now] = acc
+        if t.unwrap() == word
+        | acc ++ [[]]
+        | before ++ [now ++ [t]]
+    for List (chunk in done ++ [current]):
+      when chunk == [] | syntax_meta.error("expected a relation on both sides of " +& word, terms[0])
+      Syntax.make_group(chunk)
+
+// Nesting in the syntax is nesting in the picture:
+//
+//   nest(bench(pi_5(i2c_1(sda then hat_sda then output_1))))
+//
+// `name(...)` is a part to enter, `cover(A, r or s)` is a cover of the
+// domain A by the arrows r and s. Anything else is wiring, whose stages are
+// ordinary expressions producing relations (or the arrows of relation_table).
+expr.macro
+| 'nest(cover($domain, $term ...))':
+    def [arrow, ...] = stages([term, ...], #'or)
+    def [name, ...] = [arrow.to_source_string(), ...]
+    '(make_cover($domain, [as_relation($arrow), ...], [$name, ...]))'
+| 'nest($(name :: Identifier)($arg, ...))':
+    '(Part($(to_string(name.unwrap())), [nest($arg), ...]))'
+| 'nest($term ...)':
+    def [stage, ...] = stages([term, ...])
+    def [name, ...] = [stage.to_source_string(), ...]
+    '(Wiring([as_relation($stage), ...], [$name, ...]))'

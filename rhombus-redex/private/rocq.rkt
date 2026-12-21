@@ -147,7 +147,7 @@
   (hash "→" "arrow" "->" "arrow" "×" "prod" "*" "times" "+" "plus" "-" "minus" "=" "eq"
         "↑" "up" "↓" "down" "λ" "lam" "∀" "all" "∃" "ex" "↦" "mapsto" "⇒" "implies" "∧" "and" "∨" "or"
         "¬" "not" "<" "lt" "≤" "le" "," "comma" "." "dot" ":" "colon" "⊢" "entails"
-        "□" "box" "⨾" "then" "∘" "after" "°" "converse" "∩" "meet" "∪" "join" "⊆" "within"))
+        "□" "box" "⨾" "then" "∘" "after" "°" "converse" "∩" "meet" "∪" "join" "⊆" "within" "/" "over"))
 
 ;; a Rocq identifier for a name, or #f
 (define (ident s)

@@ -1,0 +1,128 @@
+#lang rhombus
+
+import:
+  "../../../../rhombus-redex/relations.rhm" open
+  "../allegory-space.rhm": expose: allegory; host; then
+  "../finite-arrow.rhm": expose: finite_arrow; arrow_relation
+  "hardware.rhm": expose: bus_outputs; output_terminals; terminal_id; bus_to_output
+  "output-simulation.rhm" open
+  "route-functor.rhm".decode_witness
+
+export: jacks; by_id; patch_routes; bus_outputs; patch_leads; jack_functions; instrument_route; cable_problem; program_problem; limit_swaps; output_limits; range_text
+
+// Moog DFAM manual pp. 24–29. Limits are nominal millivolts. The three
+// digital inputs tolerate +10 V but are operated here in their 0–5 V range.
+class Jack(id,label,direction,kind,low,high,destination):
+  method parameter(): Symbol.from_string(destination)
+  method routable(): direction == "IN" && kind != "Audio"
+
+def jacks = [
+  Jack("trigger","TRIGGER","IN","Pulse",0,5000,"Envelope trigger"),
+  Jack("vca","VCA CV","IN","CV",0,8000,"VCA gain"),
+  Jack("out-vca","VCA","OUT","Audio",-5000,5000,""),
+  Jack("velocity","VELOCITY","IN","CV",0,5000,"Envelope velocity"),
+  Jack("vcadec","VCA DECAY","IN","CV",-5000,5000,"VCA decay"),
+  Jack("out-vcaeg","VCA EG","OUT","Envelope",0,8000,""),
+  Jack("audio","EXT AUDIO","IN","Audio",-5000,5000,"External mixer signal"),
+  Jack("vcfdec","VCF DECAY","IN","CV",-5000,5000,"VCF decay"),
+  Jack("out-vcfeg","VCF EG","OUT","Envelope",0,8000,""),
+  Jack("noise","NOISE LEVEL","IN","CV",0,8000,"Mixer noise level"),
+  Jack("vcodec","VCO DECAY","IN","CV",-5000,5000,"VCO decay"),
+  Jack("out-vcoeg","VCO EG","OUT","Envelope",0,8000,""),
+  Jack("vcfmod","VCF MOD","IN","CV",-5000,5000,"Filter modulation"),
+  Jack("osc1","VCO 1 CV","IN","1 V/oct",-5000,5000,"Oscillator 1 pitch"),
+  Jack("out-vco1","VCO 1","OUT","Audio",-5000,5000,""),
+  Jack("fm","1→2 FM AMT","IN","CV",0,8000,"Linear FM depth"),
+  Jack("osc2","VCO 2 CV","IN","1 V/oct",-5000,5000,"Oscillator 2 pitch"),
+  Jack("out-vco2","VCO 2","OUT","Audio",-5000,5000,""),
+  Jack("tempo","TEMPO","IN","1 V/oct",-5000,5000,"Clock frequency"),
+  Jack("run","RUN / STOP","IN","Gate",0,5000,"Sequencer transport"),
+  Jack("clock","ADV / CLOCK","IN","Clock",0,5000,"Sequencer advance"),
+  Jack("out-trig","TRIGGER","OUT","Pulse",0,5000,""),
+  Jack("out-vel","VELOCITY","OUT","CV",0,5000,""),
+  Jack("out-pitch","PITCH","OUT","CV",-5000,5000,"")]
+def by_id = for Map (j in jacks): values(j.id,j)
+fun range_text(j):
+  if j.id == "audio" | "10 Vpp" | to_string(j.low div 1000) ++ " to " +& (j.high div 1000) ++ " V"
+
+def inputs = jacks.filter(~keep: fun (j): j.routable())
+def sockets = Domain("DFAMControlInput",inputs.map(fun (j): Symbol.from_string(j.id)))
+def destinations = Domain("DFAMParameter",inputs.map(fun (j): j.parameter()))
+def jack_functions = finite_arrow(Relation.from_pairs("jack function",sockets,destinations,
+                                                      inputs.map(fun (j): [Symbol.from_string(j.id),j.parameter()])))
+
+// Each patch cable adds one row. Composition retains both Pi wire witnesses.
+fun patch_leads(cables, ~from: source = output_terminals):
+  unless source.name == output_terminals.name && (for all (n in source.elements): n in output_terminals.elements)
+  | error("Patch cables start at HAT output terminals.")
+  def rows = for List:
+               each (id,ch) in cables
+               unless ch in channels && by_id.has_key(id) && by_id[id].routable()
+               | error("Expected a HAT output and a DFAM control input.")
+               keep_when terminal_id(ch) in source.elements
+               [terminal_id(ch),Symbol.from_string(id)]
+  finite_arrow(Relation.from_pairs("patch cables",source,sockets,rows))
+fun instrument_route(cables):
+  def leads = patch_leads(cables)
+  allegory(I2CBus -> DFAMParameter, host(bus_outputs) then host(leads) then host(jack_functions))
+fun patch_routes(cables): arrow_relation(instrument_route(cables))
+
+fun cable_problem(j,ch,mv):
+  cond
+  | !j.routable(): "Choose a DFAM CV, pulse, clock or gate input."
+  | !(ch in channels) || !(mv is_a Int): "A known HAT output setting is required."
+  | mv < 0 || mv > j.high: "OUT " +& ch ++ " → " ++ j.label ++ " accepts 0 to " +& (j.high div 1000) ++ " V from the HAT."
+  | ~else: #false
+
+// Fan-out limits a source to the lowest maximum among its patched inputs.
+fun output_limits(cables):
+  for values(m = {}) ((id,ch) in cables):
+    m.set(ch,math.min(m.get(ch,10000),by_id[id].high))
+fun limit_swaps(cables,program):
+  def limits = output_limits(cables)
+  for List (cmd in program):
+    match cmd
+    | SwapOutputs(a,b):
+        if limits.has_key(a) || limits.has_key(b)
+        | LimitedSwap(a,b,limits.get(a,10000),limits.get(b,10000))
+        | cmd
+    | ~else: cmd
+
+fun program_problem(cables,settings,program,hardware):
+  def mutable current = settings
+  for any (cmd in program):
+    def next = cmd.apply_to(current)
+    current := next
+    for any ((id,ch) in cables):
+      match cmd
+      | WriteOutput(n,_): n == ch && cable_problem(by_id[id],ch,next[ch-1])
+      | SwapOutputs(a,b):
+          !hardware && ch in {a,b} && cable_problem(by_id[id],ch,next[ch-1])
+      | ~else: cable_problem(by_id[id],ch,next[ch-1])
+
+module test:
+  check jacks.length() ~is 24
+  check inputs.length() ~is 14
+  def cables = {"osc1": 15,"vca": 15}
+  check output_limits(cables) ~is {15: 5000}
+  def r = patch_routes(cables)
+  check Set(& r.solve(#'bus_1)) ~is {by_id["osc1"].parameter(),by_id["vca"].parameter()}
+  def reasons = r.derive(#'bus_1,by_id["osc1"].parameter())
+  check reasons.length() ~is 2
+  check decode_witness(#'bus_1,reasons[0],"Oscillator 1 pitch").points[3] ~is #'channel_15
+  check patch_routes({}).solve(#'bus_1) ~is []
+  check cable_problem(by_id["out-pitch"],1,0) is_a String ~is #true
+  check cable_problem(by_id["audio"],1,0) is_a String ~is #true
+  def settings = fresh_run().settings()
+  check program_problem(cables,settings,[WriteOutput(15,5001)],#false) is_a String ~is #true
+  check program_problem(cables,settings,[WriteOutput(15,5000)],#true) ~is #false
+  check program_problem(cables,settings,[Broadcast(7500)],#false) is_a String ~is #true
+  check program_problem(cables,settings,[WriteOutput(5,9900),SwapOutputs(5,15)],#false) is_a String ~is #true
+  check limit_swaps(cables,[SwapOutputs(5,15),SwapOutputs(3,7)]) ~is [LimitedSwap(5,15,10000,5000),SwapOutputs(3,7)]
+  // Compose the original single-terminal example with the same patchbay.
+  def one_lead = patch_leads({"osc1": 1,"vca": 15},~from: bus_to_output.target)
+  def original = finite_arrow(bus_to_output)
+  def narrow = allegory(I2CBus -> DFAMParameter, host(original) then host(one_lead) then host(jack_functions))
+  check arrow_relation(narrow).solve(#'bus_1) ~is [by_id["osc1"].parameter()]
+  check instrument_route({"osc1": 17}) ~throws "Expected a HAT output"
+  check instrument_route({"out-vca": 1}) ~throws "control input"

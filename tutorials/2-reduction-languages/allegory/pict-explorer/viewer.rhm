@@ -1,0 +1,105 @@
+#lang rhombus
+
+import:
+  gui
+  pict.bend
+  rhombus/measure
+  lib("racket/gui/base.rkt").#{timer%} as Timer
+  lib("racket/class.rkt").#{make-object} as make_object
+  "bench.rhm" open
+  "picture.rhm" open
+
+export: run
+
+def zoom_ms = 650
+
+// Click a card, or scroll up over it, to enter. Zoom out, scroll down or
+// Escape to come back out. Clicking wiring composes it into one arrow. Back and
+// Forward, or the left and right arrows, retrace the moves you made.
+fun run(sc :: Scene = scene):
+  // [from, to, n, hot]: a frame of the move between two views, and the
+  // card under the pointer.
+  def state = gui.Obs([View(), View(), 1, #false])
+  // Every view visited, in order, and which of them is showing.
+  def trail = gui.Obs([[View()], 0])
+  def mutable version = 0
+  def mutable last_wheel = #false
+
+  fun here(): state.value[1]
+  fun resting(): state.value[2] >= 1
+
+  // A new move drops whatever lay ahead on the trail.
+  fun go(to):
+    when to && resting()
+    | def [views, i] = trail.value
+      trail.value := [views.take(i + 1) ++ [to], i + 1]
+      play(to)
+
+  fun step(by):
+    def [views, i] = trail.value
+    def j = i + by
+    when resting() && 0 <= j && j < views.length()
+    | trail.value := [views, j]
+      play(views[j])
+
+  fun play(to):
+    def from = here()
+    version := version + 1
+    def ticket = version
+    def start = measure.real_milliseconds()
+    fun tick():
+      when ticket == version
+      | def t = math.min(1, (measure.real_milliseconds() - start) / zoom_ms)
+        // An exact 1 marks the move as finished: 1.0 == 1 is false.
+        state.value := [from, to, if t >= 1 | 1 | bend.fast_middle(t), #false]
+        when t < 1 | make_object(Timer, tick, 16, #true)
+    tick()
+
+  fun under(ev, ctx):
+    resting() && target(sc, here(), ctx.client_size.width, ctx.client_size.height, ev.x, ev.y)
+
+  fun mouse(ev, ctx):
+    def found = ev.kind != #'leave && under(ev, ctx)
+    cond
+    | ev.is_button_press(#'left): go(found)
+    | resting():
+        // Light the card you would enter. For wiring, that is the card you are in.
+        def hot = found && (if found.flat | here().path | found.path)
+        unless hot == state.value[3]
+        | state.value := [here(), here(), 1, hot]
+    | ~else: #void
+
+  fun key(ev, ctx):
+    def inward = ev.code in {#'wheel_up, #'#{wheel-up}}
+    def outward = ev.code in {#'wheel_down, #'#{wheel-down}}
+    cond
+    | inward || outward:
+        // A trackpad sends a burst. One gesture crosses one boundary.
+        def previous = last_wheel
+        last_wheel := [ev.timestamp, inward]
+        when !previous || inward != previous[1] || ev.timestamp - previous[0] > 240
+        | go(if inward | under(ev, ctx) | parent_view(here()))
+    | ev.code == #'escape: go(parent_view(here()))
+    | ev.code == #'left: step(-1)
+    | ev.code == #'right: step(1)
+    | ~else: #void
+
+  fun paint(dc, [from, to, n, hot]):
+    when dc.width > 0 && dc.height > 60
+    | shot(sc, from, to, n, ~width: dc.width, ~height: dc.height, ~hot: hot).draw(dc)
+
+  gui.Window(~title: "Allegory · Pict explorer", ~size: [980, 680],
+             gui.VPanel(
+               gui.HPanel(~stretch: [#true, #false], ~align: [#'left, #'center],
+                          gui.Button("◀ Back", ~action: fun (): step(-1),
+                                     ~enable: trail.map(fun ([_, i]): i > 0)),
+                          gui.Button("Forward ▶", ~action: fun (): step(1),
+                                     ~enable: trail.map(fun ([views, i]): i < views.length() - 1)),
+                          // Clicking a card zooms in; this is the way back out.
+                          gui.Button("Zoom out", ~action: fun (): go(parent_view(here())),
+                                     ~enable: state.map(fun ([_, to, _, _]): parent_view(to) && #true)),
+                          gui.Label(trail.map(fun ([views, i]): "Step " +& (i + 1) +& " of " +& views.length()))),
+               gui.Canvas(state, paint, ~label: "Nested allegory picture",
+                          ~mouse: mouse, ~key: key, ~min_size: [480, 340]))).run()
+
+module main: run()

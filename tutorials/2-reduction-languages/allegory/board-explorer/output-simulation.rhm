@@ -10,6 +10,7 @@ export:
   WriteOutput
   Broadcast
   SwapOutputs
+  LimitedSwap
   fresh_run
   five_volt_broadcast
   five_volt_writes
@@ -41,6 +42,7 @@ class Broadcast(mv :: OutputMillivolts):
 // A fixed transposition generates C₂. The empty program acts as identity.
 // Read both values from the input state so a swap is its own inverse.
 class SwapOutputs(first :: OutputChannel, second :: OutputChannel):
+  nonfinal
   constructor (first :: OutputChannel, second :: OutputChannel):
     when first == second | error(~who: #'SwapOutputs, "Select two different outputs.")
     super(first,second)
@@ -49,6 +51,11 @@ class SwapOutputs(first :: OutputChannel, second :: OutputChannel):
   method description(): "Swap outputs " +& first ++ " ↔ " +& second
   method pair_text(settings):
     "(" ++ volts(settings[first-1]) ++ ", " ++ volts(settings[second-1]) ++ ")"
+
+// The hardware interpreter checks both destination limits against fresh register reads.
+class LimitedSwap(first_max :: OutputMillivolts, second_max :: OutputMillivolts):
+  extends SwapOutputs
+  method accepts(settings): settings[first-1] <= first_max && settings[second-1] <= second_max
 
 def five_volt_broadcast = [Broadcast(5000)]
 def five_volt_writes = channels.map(fun (ch): WriteOutput(ch,5000))
@@ -66,7 +73,9 @@ class OutputRun(initial, steps, trace, origin):
   method execute(program):
     for values(run = this) (command in program):
       def next = command.apply_to(run.settings())
-      run.record(command,run.settings(),next)
+      if command is_a LimitedSwap && !command.accepts(next)
+      | run.record(command,run.settings(),run.settings(),"Swap exceeds a patched input range.")
+      | run.record(command,run.settings(),next)
 
 class RecordedStep(number,command,before,after,problem,origin):
   method terminals(selected,partner):

@@ -3,7 +3,8 @@
 import:
   rhombus/meta open
   "../allegory-space.rhm" open
-  "../finite-arrow.rhm".arrow_relation
+  "../finite-arrow.rhm": expose: arrow_relation; finite_arrow
+  "output-simulation.rhm".channels
   "../../../../rhombus-redex/relations.rhm" open
   "../../../../rhombus-redex/operand-completion.rhm" open
 
@@ -83,7 +84,32 @@ def sda_to_hat = wire_route("SDA", allegory(sda then hat_sda))
 def scl_to_hat = wire_route("SCL", allegory(scl then hat_scl))
 def bus_to_output = sda_to_hat.join(scl_to_hat).compose(arrow_relation(output_1))
 
+// The explorer's editable example selects OUT 1. A cable may use any of the 16 outputs.
+fun terminal_id(ch): Symbol.from_string("channel_" +& ch)
+def output_terminals = named_domain("OutputTerminal",channels.map(terminal_id))
+def hat_outputs = Relation.from_pairs("HAT output",hat,output_terminals,
+                                      channels.map(fun (ch): [output_hat,terminal_id(ch)]))
+def bus_outputs = finite_arrow(sda_to_hat.join(scl_to_hat).compose(hat_outputs))
+
+// On the HAT the bus runs on from the connector to the processor, an STM32,
+// which makes one PWM signal for each output terminal. Composed, these two
+// are the HAT output above: the HAT's input to every terminal.
+def hat_processor = named_domain("Processor", [#'stm32])
+def hat_bus = Relation.from_pairs("hat_bus", hat, hat_processor, [[output_hat, #'stm32]])
+def pwm = Relation.from_pairs("pwm", hat_processor, output_terminals,
+                              channels.map(fun (ch): [#'stm32, terminal_id(ch)]))
+// One terminal's share of pwm: the single signal that reaches it, as
+// pwm_to[4] for terminal 4. It lands in a domain holding that terminal
+// alone, as output_1 does.
+def pwm_to:
+  for Map (ch in channels):
+    values(ch, Relation.from_pairs("pwm", hat_processor, named_domain("OutputTerminal", [terminal_id(ch)]),
+                                   [[#'stm32, terminal_id(ch)]]))
+
 export:
+  bus_outputs
+  output_terminals
+  terminal_id
   output_hat
   WireEvidence
   sda_to_hat
@@ -97,5 +123,8 @@ export:
   scl
   hat_sda
   hat_scl
+  hat_bus
+  pwm
+  pwm_to
   output_1
   then
