@@ -68,6 +68,16 @@ relation_table hat_sda(data_line, hat): [[#'gpio_2, output_hat]]
 relation_table hat_scl(clock_line, hat): [[#'gpio_3, output_hat]]
 relation_table output_1(hat, terminal): [[output_hat, #'channel_1]]
 
+// The HAT sits on the Pi's header by J1, its own 40-pin socket, pin for pin:
+// the Pi's pin 3 (GPIO 2) goes into J1 pin 3, which the HAT's schematic
+// names SDA, and the Pi's pin 5 (GPIO 3) into J1 pin 5, named SCL. Each
+// line lands on a pin of its own, and from both pins the bus runs on into
+// the HAT. hat_sda and hat_scl are these two steps taken at once.
+def j1 = named_domain("J1", [#'j1_pin_3, #'j1_pin_5])
+relation_table pin_sda(data_line, j1): [[#'gpio_2, #'j1_pin_3]]
+relation_table pin_scl(clock_line, j1): [[#'gpio_3, #'j1_pin_5]]
+relation_table j1_bus(j1, hat): [[#'j1_pin_3, output_hat], [#'j1_pin_5, output_hat]]
+
 // This label identifies the modeled wire even inside a factored composition.
 // Keep the original evidence so its intermediate GPIO is still available.
 class WireEvidence(label, reason :: Evidence):
@@ -123,6 +133,10 @@ export:
   scl
   hat_sda
   hat_scl
+  j1
+  pin_sda
+  pin_scl
+  j1_bus
   hat_bus
   pwm
   pwm_to

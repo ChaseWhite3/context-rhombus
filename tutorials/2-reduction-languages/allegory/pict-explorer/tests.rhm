@@ -6,6 +6,8 @@ import:
   "picture.rhm" open
   "nest.rhm" open
   "../../../../rhombus-redex/relations.rhm": expose: Relation; Domain
+  "../board-explorer/hardware.rhm": expose: pin_sda; pin_scl; j1_bus; hat_sda; hat_scl
+  "../finite-arrow.rhm".arrow_relation
 
 // Run with: raco test tests.rhm
 module test:
@@ -26,7 +28,7 @@ module test:
 
   // The caption is the expression for where you are.
   check expression(scene, top) ~is "nest(bench(pi_5, hat_16uout))"
-  check expression(scene, data) ~is "nest(bench(pi_5(i2c_1(data(pad(sda then hat_sda then output_1))))))"
+  check expression(scene, data) ~is "nest(bench(pi_5(i2c_1(data(pad(sda then pin_sda then j1_bus then output_1))))))"
   check expression(scene, data.composed()).contains("allegory(I2CBus -> OutputTerminal, sda then") ~is #true
   // The HAT's outputs are its sixteen terminals, and the arrow from the bus to all of them.
   def terminals = String.join((for List (n in 1..17): "terminal_" +& n), ", ")
@@ -70,7 +72,7 @@ module test:
   def controller = scene.at("pi_5", "rp1", "data", "i2c")
   check controller ~is View([0, 1, 0, 0])
   check expression(scene, parent_view(controller)) ~is "nest(bench(pi_5(rp1(data(i2c)))))"
-  check expression(scene, controller) ~is "nest(bench(pi_5(rp1(data(i2c(sda then hat_sda then output_1))))))"
+  check expression(scene, controller) ~is "nest(bench(pi_5(rp1(data(i2c(sda then pin_sda then j1_bus then output_1))))))"
   check parent_view(controller.composed()) ~is controller
   check point_at(bus, scene.at("pi_5", "i2c_1", "data")) ~is scene.at("pi_5", "i2c_1", "data")
   check point_at(bus, scene.at("pi_5", "i2c_1", "clock")) ~is scene.at("pi_5", "i2c_1", "clock")
@@ -98,26 +100,51 @@ module test:
   check target(scene, top, 960, 644, 100, 80) ~is #false
 
   // gpio_2 is the witness to the composite: bus_1 reaches channel_1 through
-  // it, so it has one place on the composed arrow. An endpoint is no witness.
+  // it, so it has one place on the composed arrow. So does the pin of J1 it
+  // goes into, pin 3, and not pin 5. An endpoint is no witness.
   def wiring = scene.root.contents[0].contents[0].contents[0].contents[0].contents[0]
   check witness_of(wiring, #'gpio_2).length() ~is 1
+  check witness_of(wiring, #'j1_pin_3).length() ~is 1
+  check witness_of(wiring, #'j1_pin_5) ~is []
   check witness_of(wiring, #'hat_0).length() ~is 1
   check witness_of(wiring, #'bus_1) ~is []
   check witness_of(wiring, #'gpio_3) ~is []
+  // The clock line goes into pin 5 instead.
+  def clock_wiring = scene.root.contents[0].contents[0].contents[1].contents[0].contents[0]
+  check witness_of(clock_wiring, #'j1_pin_5).length() ~is 1
+  check witness_of(clock_wiring, #'j1_pin_3) ~is []
+  // Through J1 is the same as straight into the HAT, as the board explorer
+  // has it.
+  check arrow_relation(pin_sda).compose(arrow_relation(j1_bus)).pairs() ~is arrow_relation(hat_sda).pairs()
+  check arrow_relation(pin_scl).compose(arrow_relation(j1_bus)).pairs() ~is arrow_relation(hat_scl).pairs()
 
-  // Covers. The HAT's input is reached by the data line or the clock line,
-  // so the two arrows cover it; both reach the same element, so the cover is
-  // not a disjoint one.
+  // The HAT's inputs are the two pins of J1, each a part of its own that
+  // stands for its pin and sits at that pin on the schematic.
   def inputs = scene.at("hat_16uout", "inputs")
-  def fed :: Cover = scene.root.contents[1].contents[0].contents[0]
+  def pin_3 = scene.at("hat_16uout", "inputs", "pin_3")
+  def pin_5 = scene.at("hat_16uout", "inputs", "pin_5")
+  check expression(scene, pin_3) ~is "nest(bench(hat_16uout(inputs(pin_3(pin_sda then j1_bus)))))"
+  check expression(scene, pin_5) ~is "nest(bench(hat_16uout(inputs(pin_5(pin_scl then j1_bus)))))"
+  check scene.names["bench/hat_16uout/inputs/pin_3"] ~is #'j1_pin_3
+  check scene.names["bench/hat_16uout/inputs/pin_5"] ~is #'j1_pin_5
+  check scene.spots["bench/hat_16uout/inputs/pin_3"] == scene.spots["bench/hat_16uout/inputs/pin_5"] ~is #false
+  check members(scene, inputs.path).length() ~is 3
+  check point_at(inputs, pin_3) ~is pin_3
+  check point_at(inputs, pin_5) ~is pin_5
+
+  // Covers. J1 is reached by the data line or the clock line, so the two
+  // arrows cover it; each reaches a pin of its own, so the cover is a
+  // disjoint one.
+  def pins = scene.at("hat_16uout", "inputs", "pins")
+  def fed :: Cover = scene.root.contents[1].contents[0].contents[2].contents[0]
   check fed.holds() ~is #true
   check fed.gaps() ~is []
-  check fed.is_disjoint() ~is #false
-  check expression(scene, inputs) ~is "nest(bench(hat_16uout(inputs(cover(Sequent16uout, hat_sda or hat_scl)))))"
-  check cover_text(fed) ~is "Sequent16uout ◁ {hat_sda, hat_scl}"
+  check fed.is_disjoint() ~is #true
+  check expression(scene, pins) ~is "nest(bench(hat_16uout(inputs(pins(cover(J1, pin_sda or pin_scl))))))"
+  check cover_text(fed) ~is "J1 ◁ {pin_sda, pin_scl}"
   // A cover has no parts in it and nothing to compose.
-  check members(scene, inputs.path) ~is []
-  check point_at(inputs, inputs) ~is #false
+  check members(scene, pins.path) ~is []
+  check point_at(pins, pins) ~is #false
   // Two arrows into a three-element domain. Together they miss one element,
   // which is the gap; a third arrow closes it, and then nothing is shared.
   def letters = Domain("Letters", [#'a, #'b, #'c])

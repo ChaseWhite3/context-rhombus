@@ -338,7 +338,8 @@ module test:
   for (wire in wires.choices):
     def pin = follow(bus, wires, wire)
     def pins = inspect(pin)
-    check pins.choices.map(fun (c): c.id) ~is ["hat_" ++ wire.id]
+    // Straight into the HAT, or into the pin of its socket J1 first.
+    check pins.choices.map(fun (c): c.id) ~is ["hat_" ++ wire.id, "pin_" ++ wire.id]
     def hat = follow(pin, pins, pins.choices[0])
     def channels = inspect(hat)
     check channels.choices.map(fun (c): c.id) ~is ["output_1"]

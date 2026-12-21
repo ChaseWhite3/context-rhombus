@@ -18,19 +18,24 @@ export: scene
 // The chip and the header are two entrances to the same bus, each with its
 // own data and clock. On the chip, each line passes through the I²C
 // controller among RP1's peripherals. On the header, each passes through
-// the IO pad behind its pin.
-// The domain both of the HAT's input arrows land in.
-def Sequent16uout = arrow_relation(hat_sda).target
+// the IO pad behind its pin. Either way a line leaves the Pi by its header
+// pin and goes into the pin of the HAT's socket J1 that sits on it: data
+// into J1 pin 3, clock into J1 pin 5.
 
 def bench:
-  nest(bench(pi_5(i2c_1(data(pad(sda then hat_sda then output_1)),
-                        clock(pad(scl then hat_scl then output_1))),
-                  rp1(data(i2c(sda then hat_sda then output_1)),
-                      clock(i2c(scl then hat_scl then output_1)))),
-             // The HAT's bus input is fed by the data line or the clock line.
-             // The bus runs on to the processor, which drives each of the
-             // sixteen output terminals.
-             hat_16uout(inputs(cover(Sequent16uout, hat_sda or hat_scl)),
+  nest(bench(pi_5(i2c_1(data(pad(sda then pin_sda then j1_bus then output_1)),
+                        clock(pad(scl then pin_scl then j1_bus then output_1))),
+                  rp1(data(i2c(sda then pin_sda then j1_bus then output_1)),
+                      clock(i2c(scl then pin_scl then j1_bus then output_1)))),
+             // The HAT's inputs are the two pins of J1 the bus comes in by,
+             // each a place of its own: pin 3 takes the data line and pin 5
+             // the clock line. Between them the two lines cover J1, each
+             // pin reached by one line only. From both pins the bus runs on
+             // to the processor, which drives each of the sixteen output
+             // terminals.
+             hat_16uout(inputs(pin_3(pin_sda then j1_bus),
+                               pin_5(pin_scl then j1_bus),
+                               pins(cover(j1, pin_sda or pin_scl))),
                         processor(hat_bus then pwm),
                         // Its outputs are the sixteen terminals, each driven
                         // by its own signal from the processor.
@@ -105,9 +110,22 @@ def on_diagram = [0.665, 0.754, 0.075]
 def on_pad = [0.905, 0.276, 0.19]
 // On that crop the line from the chip comes in from the left at 0.57 of the
 // way down, the chip's edge is at 0.14 across, and the pad is the square
-// around [0.535, 0.57].
-fun pad_places(gpio):
-  {#'bus_1: [0.09, 0.57], gpio: [0.535, 0.57], #'hat_0: [0.8, 0.57], #'channel_1: [0.94, 0.57]}
+// around [0.535, 0.57]. Off the chip, beyond the pad, the line goes into
+// its pin of J1, then into the HAT, then to the output.
+fun pad_places(gpio, pin):
+  {#'bus_1: [0.09, 0.57], gpio: [0.535, 0.57], pin: [0.7, 0.57], #'hat_0: [0.82, 0.57], #'channel_1: [0.94, 0.57]}
+// On the crop of J1 (hat-connector.png) the pins of the left column are
+// at 0.49 across, pin 3 at 0.423 of the way down and pin 5 at 0.449. A
+// card for a pin is narrow enough that the two do not cover each other.
+// The socket's body, where both pins are, is around [0.579, 0.644].
+def j1_rows = {#'j1_pin_3: 0.423, #'j1_pin_5: 0.449}
+fun on_j1(pin): [0.49, j1_rows[pin], 0.028]
+// On a pin's own picture, the same crop: the Pi's line meets the pin
+// inside the socket, where the schematic names it; the pin is the pin; and
+// the HAT is the net that leaves the pin to the left, for the processor.
+fun pin_places(gpio, pin):
+  def y = j1_rows[pin]
+  {gpio: [0.533, y], pin: [0.49, y], #'hat_0: [0.33, y]}
 def scene = Scene(bench,
                   {"bench/pi_5": bitmap(photo),
                    & (if diagram
@@ -119,7 +137,12 @@ def scene = Scene(bench,
                    & (if hat_board | {"bench/hat_16uout": hat_board} | {}),
                    // The outputs are shown on the top of the board.
                    & (if hat_board && hat_top | {"bench/hat_16uout/outputs": hat_top} | {}),
-                   & (if hat_connector | {"bench/hat_16uout/inputs": hat_connector} | {}),
+                   // J1, and each of its two pins on the same schematic.
+                   & (if hat_connector
+                      | {"bench/hat_16uout/inputs": hat_connector,
+                         "bench/hat_16uout/inputs/pin_3": hat_connector,
+                         "bench/hat_16uout/inputs/pin_5": hat_connector}
+                      | {}),
                    & (if hat_processor | {"bench/hat_16uout/processor": hat_processor} | {}),
                    // Each terminal is shown on the schematic of its pair.
                    & (for Map (n in 1..17):
@@ -163,6 +186,13 @@ def scene = Scene(bench,
                                      | on_board(if n <= 8 | 0.035 | 0.96, down, 0.06))),
                          // The whole way from the bus to every terminal.
                          "bench/hat_16uout/outputs/from_bus": if hat_top | [0.5, 0.42, 0.24] | on_board(0.5, 0.42, 0.26)}
+                      | {}),
+                   // Inside the inputs, each pin is where it is on J1, and
+                   // the cover of J1 by the two lines is the socket's body.
+                   & (if hat_connector
+                      | {"bench/hat_16uout/inputs/pin_3": on_j1(#'j1_pin_3),
+                         "bench/hat_16uout/inputs/pin_5": on_j1(#'j1_pin_5),
+                         "bench/hat_16uout/inputs/pins": [0.579, 0.644, 0.12]}
                       | {})},
                   // Which element of its wiring each part stands for. The pad
                   // behind pin 3 is GPIO 2 and the one behind pin 5 is GPIO 3;
@@ -171,8 +201,11 @@ def scene = Scene(bench,
                    "bench/pi_5/i2c_1/clock/pad": #'gpio_3,
                    "bench/pi_5/rp1/data/i2c": #'bus_1,
                    "bench/pi_5/rp1/clock/i2c": #'bus_1,
-                   // The HAT's inputs are its one bus input.
+                   // The HAT's inputs are its one bus input, which J1 pin 3
+                   // and J1 pin 5 both lead into. Each pin is its own place.
                    "bench/hat_16uout/inputs": #'hat_0,
+                   "bench/hat_16uout/inputs/pin_3": #'j1_pin_3,
+                   "bench/hat_16uout/inputs/pin_5": #'j1_pin_5,
                    "bench/hat_16uout/processor": #'stm32,
                    // Terminal n is output channel n.
                    & (for Map (n in 1..17):
@@ -181,8 +214,13 @@ def scene = Scene(bench,
                   // diagram. The bus is inside the chip, on the line that
                   // runs to the pad. The pad is the hatched square. The HAT
                   // and its output are off the chip, beyond the pad.
-                  {"bench/pi_5/i2c_1/data/pad": pad_places(#'gpio_2),
-                   "bench/pi_5/i2c_1/clock/pad": pad_places(#'gpio_3),
+                  {"bench/pi_5/i2c_1/data/pad": pad_places(#'gpio_2, #'j1_pin_3),
+                   "bench/pi_5/i2c_1/clock/pad": pad_places(#'gpio_3, #'j1_pin_5),
+                   // Where each pin's wiring is on the schematic of J1.
+                   & (if hat_connector
+                      | {"bench/hat_16uout/inputs/pin_3": pin_places(#'gpio_2, #'j1_pin_3),
+                         "bench/hat_16uout/inputs/pin_5": pin_places(#'gpio_3, #'j1_pin_5)}
+                      | {}),
                    // On the schematic of a pair of outputs, each signal
                    // from the processor comes in at the left as PWM n. The
                    // first of the pair leaves at pin 1 of the pair's
