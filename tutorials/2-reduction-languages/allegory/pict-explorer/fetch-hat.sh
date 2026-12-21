@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fetch a photo and three pieces of the schematic of the Sequent Microsystems
+# Refresh the photos and schematic excerpts of the Sequent Microsystems
 # "Sixteen 0-10V Analog Outputs" HAT (SKU SM-I-027) for the explorer's HAT
 # views: the board from underneath and from the top, the Pi connector (page 1), the processor
 # (page 2) and the sixteen output channels (pages 6 and 7).
@@ -7,8 +7,8 @@
 #
 # They come from the maker's product page,
 #   https://sequentmicrosystems.com/products/sixteen-0-10v-analog-outputs
-# and are © Sequent Microsystems, with no licence stated. The images are for
-# local use and are not committed; without them those views still work.
+# and are © Sequent Microsystems, with no licence stated on the product page.
+# This script replaces the two JPEGs and ten PNGs included in the repository.
 #
 # The schematic is of board version 2.0. Version 1.1 is on the same page as
 # 16-0-10V-OUTPUTS-Schematic-V1.1.pdf.

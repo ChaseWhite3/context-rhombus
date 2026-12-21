@@ -4,8 +4,10 @@
 # chip, and the diagram of a single IO pad (Figure 4), shown on the header.
 # Needs curl and pdftoppm.
 #
-# The datasheet is © Raspberry Pi Ltd, licensed CC BY-ND 4.0. The images are
-# for local use and are not committed; without them those views still work.
+# Raspberry Pi RP1 Peripherals © 2023 Raspberry Pi Ltd, CC BY-ND 4.0
+# https://creativecommons.org/licenses/by-nd/4.0/
+# This script regenerates the two included PNGs by extracting the figures
+# from https://datasheets.raspberrypi.com/rp1/rp1-peripherals.pdf at 250 dpi.
 set -e
 cd "$(dirname "$0")"
 pdf="${1:-$(mktemp -d)/rp1-peripherals.pdf}"

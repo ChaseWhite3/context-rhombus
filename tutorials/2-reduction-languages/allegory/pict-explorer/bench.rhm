@@ -45,15 +45,15 @@ def bench:
 runtime_path.def photo: "../board-explorer/raspberry-pi-5.jpg"
 // RP1's system diagram and its diagram of a single IO pad, from Figures 2
 // and 4 of the RP1 Peripherals datasheet (© Raspberry Pi Ltd, CC BY-ND 4.0).
-// They are not committed; run fetch-rp1-diagram.sh to get them. Without
-// them, the views fall back to the photo.
+// fetch-rp1-diagram.sh regenerates the two PNGs. If they are missing,
+// the views fall back to the photo.
 runtime_path.def diagram_path: "rp1-system-diagram.png"
 runtime_path.def pad_path: "rp1-io-pad.png"
 def diagram = file_exists(diagram_path) && bitmap(diagram_path)
-// The HAT from underneath, and pieces of its schematic: the Pi connector, the
-// processor and the sixteen output channels, two to a picture (© Sequent Microsystems, from the product
-// page). They are not committed; run fetch-hat.sh to get them. Without them
-// the HAT's parts are laid out in a grid on plain cards.
+// The HAT photos and schematic excerpts show the Pi connector, the processor
+// and the sixteen output channels in pairs (© Sequent Microsystems).
+// fetch-hat.sh restores these images. Without them the HAT's parts are
+// laid out in a grid on plain cards.
 runtime_path.def hat_board_path: "hat-board.jpg"
 // The same board from the top, where the silkscreen names each terminal.
 runtime_path.def hat_top_path: "hat-top.jpg"
