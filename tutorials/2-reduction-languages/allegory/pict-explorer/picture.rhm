@@ -78,8 +78,10 @@ def mono = draw.Font(~size: 17, ~kind: #'modern)
 // are the middles [x, y] of what lies between one net and the next, and
 // `notes` are [text, x, y]. All places are fractions of the card. Only
 // pict3d draws these: it lights the wires instead of drawing an arrow.
+// `plan` is what the scene was made from, when modules.rhm made it: the
+// modules on the bench and the cables between them.
 class Scene(root :: Part, faces :: Map = {}, spots :: Map = {}, names :: Map = {}, places :: Map = {},
-            traces :: Map = {}):
+            traces :: Map = {}, plan = #false):
   // Views are named by the path of part names leading in from the root.
   method at(name :: String, ...):
     def (path, _):

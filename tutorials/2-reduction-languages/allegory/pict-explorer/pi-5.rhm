@@ -1,0 +1,103 @@
+#lang rhombus
+
+import:
+  pict.bitmap
+  pict open
+  rhombus/runtime_path
+  rhombus/meta open
+  lib("racket/base.rkt").#{file-exists?} as file_exists
+  "../board-explorer/hardware.rhm" open
+  "../finite-arrow.rhm".arrow_relation
+  "nest.rhm" open
+  "picture.rhm" open
+  "modules.rhm" open
+
+export: pi
+
+// The Raspberry Pi 5, as a module of the bench.
+// The same relations the board explorer uses. Edit the nesting and the
+// picture follows.
+// The chip and the header are two entrances to the same bus, each with its
+// own data and clock. On the chip, each line passes through the I²C
+// controller among RP1's peripherals. On the header, each passes through
+// the IO pad behind its pin. Either way a line leaves the Pi by its header
+// pin and goes into the pin of the HAT's socket J1 that sits on it: data
+// into J1 pin 3, clock into J1 pin 5.
+// Those two pins are elements the HAT has too: set on the same bench, the
+// two boards meet there, as they do on the header, with no cable.
+def part:
+  nest(pi_5(i2c_1(data(pad(sda then pin_sda then j1_bus then output_1)),
+                  clock(pad(scl then pin_scl then j1_bus then output_1))),
+            rp1(data(i2c(sda then pin_sda then j1_bus then output_1)),
+                clock(i2c(scl then pin_scl then j1_bus then output_1)))))
+
+runtime_path.def photo: "../board-explorer/raspberry-pi-5.jpg"
+// RP1's system diagram and its diagram of a single IO pad, from Figures 2
+// and 4 of the RP1 Peripherals datasheet (© Raspberry Pi Ltd, CC BY-ND 4.0).
+// fetch-rp1-diagram.sh regenerates the two PNGs. If they are missing,
+// the views fall back to the photo.
+runtime_path.def diagram_path: "rp1-system-diagram.png"
+runtime_path.def pad_path: "rp1-io-pad.png"
+def diagram = file_exists(diagram_path) && bitmap(diagram_path)
+def pad_diagram = file_exists(pad_path) && bitmap(pad_path)
+
+// Faces and spots are keyed by the names leading in from the board: "" is
+// the board itself.
+// A spot is the point a zoom heads toward: [center x, center y, width], as
+// fractions of the parent's picture, or of its card when it has none.
+//
+// rp1 is the RP1 chip, the Pi's I²C controller. Its data and clock sit side
+// by side on the face of the chip, which has no feature for either line.
+// Entering either one shows the system diagram, where i2c sits on the
+// "7x I2C" line of the Peripherals block.
+// i2c_1 is the pin-1 end of the GPIO header. There, data sits on physical
+// pin 3 (GPIO 2, SDA) and clock on pin 5 (GPIO 3, SCL): the second and third
+// pins of the row nearer the middle of the board. Entering either one
+// shows the IO pad diagram, where pad sits on the pad itself.
+def on_diagram = [0.665, 0.754, 0.075]
+def on_pad = [0.905, 0.276, 0.19]
+// On that crop the line from the chip comes in from the left at 0.57 of the
+// way down, the chip's edge is at 0.14 across, and the pad is the square
+// around [0.535, 0.57]. Off the chip, beyond the pad, the line goes into
+// its pin of J1, then into the HAT, then to the output.
+fun pad_places(gpio, pin):
+  {#'bus_1: [0.09, 0.57], gpio: [0.535, 0.57], pin: [0.7, 0.57], #'hat_0: [0.82, 0.57], #'channel_1: [0.94, 0.57]}
+
+def faces :: Map:
+  {"": bitmap(photo),
+   & (if diagram
+      | {"rp1/data": diagram, "rp1/clock": diagram}
+      | {}),
+   & (if pad_diagram
+      | {"i2c_1/data": pad_diagram, "i2c_1/clock": pad_diagram}
+      | {})}
+def spots :: Map:
+  {"rp1": [0.565, 0.402, 0.14],
+   "rp1/data": [0.30, 0.50, 0.2],
+   "rp1/clock": [0.78, 0.56, 0.2],
+   & (if diagram
+      | {"rp1/data/i2c": on_diagram, "rp1/clock/i2c": on_diagram}
+      | {}),
+   "i2c_1": [0.219, 0.428, 0.083],
+   "i2c_1/data": [0.406, 0.59, 0.175],
+   "i2c_1/clock": [0.60, 0.44, 0.175],
+   & (if pad_diagram
+      | {"i2c_1/data/pad": on_pad, "i2c_1/clock/pad": on_pad}
+      | {})}
+// Which element of its wiring each part stands for. The pad
+// behind pin 3 is GPIO 2 and the one behind pin 5 is GPIO 3;
+// the chip's I²C controller is bus 1 on either line.
+def names :: Map:
+  {"i2c_1/data/pad": #'gpio_2,
+   "i2c_1/clock/pad": #'gpio_3,
+   "rp1/data/i2c": #'bus_1,
+   "rp1/clock/i2c": #'bus_1}
+// Where the elements of a pad's wiring are on the IO pad
+// diagram. The bus is inside the chip, on the line that
+// runs to the pad. The pad is the hatched square. The HAT
+// and its output are off the chip, beyond the pad.
+def places :: Map:
+  {"i2c_1/data/pad": pad_places(#'gpio_2, #'j1_pin_3),
+   "i2c_1/clock/pad": pad_places(#'gpio_3, #'j1_pin_5)}
+
+def pi = Module("pi_5", {}, fun (name, into, out_of): Fitted(part, faces, spots, names, places))

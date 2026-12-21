@@ -6,6 +6,9 @@ import:
   "dfam.rhm" open
   "picture.rhm" open
   "nest.rhm" open
+  "modules.rhm" open
+  "pi-5.rhm".pi as pi_module
+  "hat-16uout.rhm".hat
   "../../../../rhombus-redex/relations.rhm": expose: Relation; Domain
   "../board-explorer/hardware.rhm": expose: pin_sda; pin_scl; j1_bus; hat_sda; hat_scl
   "../finite-arrow.rhm".arrow_relation
@@ -239,3 +242,39 @@ module test:
   for ((_, [[_, _, nets, _, _]]) in scene.traces):
     check math.exact(math.round(1000 * 10 * nets[0][2])) ~is 945
     check math.exact(math.round(1000 * 10 * nets[2][2])) ~is 3119
+
+  // The bench is its modules and the cables between their ports.
+  check (scene.plan :~ Plan).instances.map(fun (i :: Instance): [i.name, i.module.kind]) ~is [["pi_5", "pi_5"], ["hat_16uout", "hat_16uout"]]
+  check hat.ports.length() ~is 16
+  check (hat.ports["out_3"] :~ Port).path ~is "outputs/terminal_3"
+  check (hat.ports["out_3"] :~ Port).volts ~is [0, 10]
+  check dfam.ports.length() ~is 24
+  check (dfam.ports["out-trig"] :~ Port).direction ~is "OUT"
+  check (dfam.ports["vcfmod"] :~ Port).volts ~is [-5, 5]
+  check dfam_alone.ports.length() ~is 14
+  block:
+    def two :: Scene:
+      bench("table", [Instance("hat_16uout", hat), Instance("a", dfam), Instance("b", dfam)],
+            [[["hat_16uout", "out_2"], ["a", "osc1"]], [["a", "out-trig"], ["b", "clock"]]])
+    check expression(two, two.at()) ~is "nest(table(hat_16uout, a, b))"
+    check expression(two, two.at("a", "patchbay", "osc1")) ~is "nest(table(a(patchbay(osc1(cable then function)))))"
+    check expression(two, two.at("b", "patchbay", "osc1")) ~is "nest(table(b(patchbay(osc1(function)))))"
+    // One module, set down twice: a part's key in its module is the same.
+    check kind_key(two, two.at("a", "patchbay", "osc1").path) ~is "dfam/patchbay/osc1"
+    check kind_key(two, two.at("b", "patchbay", "osc1").path) ~is "dfam/patchbay/osc1"
+    check kind_key(two, two.at("hat_16uout", "outputs", "terminal_2").path) ~is "hat_16uout/outputs/terminal_2"
+    check kind_key(two, []) ~is "table"
+    check instance_of(two, []) ~is #false
+    check (instance_of(two, two.at("b", "steps").path) :~ Instance).name ~is "b"
+    // More can be set on a bench that modules made.
+    def three :: Scene = added(two, [Instance("c", dfam)], [[["b", "out-vcaeg"], ["c", "vcfmod"]]])
+    check three.root.contents.length() ~is 4
+    check expression(three, three.at("c", "patchbay", "vcfmod")) ~is "nest(table(c(patchbay(vcfmod(cable then function)))))"
+    check ((three.plan :~ Plan).cables :~ List).length() ~is 3
+  // A cable runs from an OUT port to an IN port of something on the bench.
+  check bench("t", [Instance("a", dfam), Instance("a", dfam)]) ~throws "two parts on the bench are named a"
+  check bench("t", [Instance("a", dfam)], [[["a", "osc1"], ["a", "clock"]]]) ~throws "starts at an OUT port"
+  check bench("t", [Instance("a", dfam)], [[["a", "out-trig"], ["a", "out-vel"]]]) ~throws "ends at an IN port"
+  check bench("t", [Instance("a", dfam)], [[["z", "out-trig"], ["a", "clock"]]]) ~throws "z is not"
+  check bench("t", [Instance("pi_5", pi_module)], [[["pi_5", "pin_3"], ["pi_5", "pin_5"]]]) ~throws "not one of pi_5's"
+  check added(Scene(scene.root), [Instance("a", dfam)]) ~throws "was not made by `bench`"

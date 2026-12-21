@@ -11,14 +11,19 @@ import:
   "../board-explorer/dfam-patchbay.rhm": expose: jacks; patch_leads; jack_functions
   "nest.rhm" open
   "picture.rhm" open
+  "modules.rhm" open
 
 export:
+  dfam
+  dfam_alone
   with_dfam
   with_dfams
   socket_element
 
-// The Moog DFAM, set on the bench beside the Pi and the HAT and divided
-// into parts as the HAT is.
+// The Moog DFAM, as a module of the bench: `dfam`. Set on the bench beside
+// the Pi and the HAT, it is divided into parts as the HAT is. Every socket
+// of its patchbay is a port, under the socket's id: an input is where a
+// cable ends and an output where one starts.
 //
 //   dfam(patchbay(osc1(cable then function), ...),
 //        oscillators(osc1(function), osc2(function), fm(function), vcodec(function)),
@@ -88,110 +93,125 @@ fun share(name, from_name, to_name, pairs :: List):
       values(if a in from | from | from.add(a), if b in to | to | to.add(b))
   Relation.from_pairs(name, Domain(from_name, from), Domain(to_name, to), pairs)
 
-fun with_dfam(sc :: Scene, cables :: Map = {}) :: Scene:
-  // Checked as the board explorer checks them.
-  patch_leads(cables)
-  built(sc, ["dfam"], (for List ((id, out) in cables): [[#'hat, out], ["dfam", id]]), #true)
+def by_id = (for Map (j in jacks): values(j.id, j))
 
-fun with_dfams(sc :: Scene, machines :: List, cables :: List = []) :: Scene:
-  built(sc, machines, cables, #false)
+// The photograph is read once, however many DFAMs are on the bench.
+def mutable read_face = #false
+fun face():
+  unless read_face | read_face := bitmap(photo_path)
+  read_face
 
 // `alone` is the one DFAM of `with_dfam`: its sockets are the patchbay's own
 // elements and only the control inputs are parts.
-fun built(sc :: Scene, machines :: List, cables :: List, alone) :: Scene:
-  def by_id = (for Map (j in jacks): values(j.id, j))
-  for ([from, [machine, id]] in cables):
-    unless machine in machines && id in by_id && by_id[id].direction == "IN"
-    | error(~who: #'with_dfams, "a cable ends at an input of a machine in the row, not at " +& machine +& " " +& id)
-    unless from[0] == #'hat || (from[0] in machines && from[1] in by_id && by_id[from[1]].direction == "OUT")
-    | error(~who: #'with_dfams, "a cable starts at a HAT output or at an output of a machine in the row, not at " +& from[0] +& " " +& from[1])
+fun dfam_module(alone) :: Module:
   fun element(machine, id): if alone | Symbol.from_string(id) | socket_element(machine, id)
   fun parameter(machine, id):
     if alone | by_id[id].parameter() | Symbol.from_string(machine ++ " " ++ by_id[id].destination)
   fun function_of(machine, id):
     share("jack function", "DFAMControlInput", "DFAMParameter", [[element(machine, id), parameter(machine, id)]])
-  // What a cable leaves from, as an element.
-  fun source([who, what]): if who == #'hat | terminal_id(what) | element(who, what)
-  // The cable into an input, when one is patched there.
-  fun cable_into(machine, id):
-    def from = (for any ([from, to] in cables): to == [machine, id] && from)
-    from && share("patch cable", if from[0] == #'hat | "OutputTerminal" | "DFAMOutput", "DFAMControlInput",
-                  [[source(from), element(machine, id)]])
-  // The cables out of an output, as one relation.
-  fun cables_from(machine, id):
-    def ends = (for List ([from, [m, input]] in cables):
-                  keep_when from == [machine, id]
-                  [element(machine, id), element(m, input)])
-    ends != [] && share("patch cable", "DFAMOutput", "DFAMControlInput", ends)
   // Where the sockets are on the photograph: [id, x, y], for the sockets
   // that are parts.
   def sockets:
     for List (j in jacks, i in 0..):
       keep_when (if alone | j.routable() | #true)
       [j.id, socket_x[i mod 3], socket_y[i div 3]]
-  fun socket_part(machine, id):
-    cond
-    | by_id[id].direction == "IN":
-        def cable = cable_into(machine, id)
-        Part(id, [if cable
-                  | Wiring([cable, function_of(machine, id)], ["cable", "function"])
-                  | Wiring([function_of(machine, id)], ["function"])])
-    | ~else:
-        // What the machine makes reaches the socket, and a cable goes on.
-        def made = share("jack source", "DFAMSignal", "DFAMOutput",
-                         [[Symbol.from_string(machine ++ " " ++ by_id[id].label ++ " signal"), element(machine, id)]])
-        def cable = cables_from(machine, id)
-        Part(id, [if cable
-                  | Wiring([made, cable], ["source", "cable"])
-                  | Wiring([made], ["source"])])
   fun step_element(machine, k): Symbol.from_string(machine ++ " step " +& k)
-  fun step_part(machine, k):
-    Part("step_" +& k,
-         [Wiring([share("sequencer step", "SequencerStep", "DFAMOutput",
-                        [[step_element(machine, k), element(machine, "out-pitch")],
-                         [step_element(machine, k), element(machine, "out-vel")]])],
-                 ["step"])])
-  fun dfam(machine):
-    Part(machine,
-         [Part("patchbay", for List ([id, _, _] in sockets): socket_part(machine, id)),
-          & (for List ([name, _, _, _, held] in sections):
-               Part(name, for List ([id, _, _] in held): Part(id, [Wiring([function_of(machine, id)], ["function"])]))),
-          Part("steps", for List (k in 1..9): step_part(machine, k))])
-  def face = bitmap(photo_path)
   // The patchbay is the whole panel, as the HAT's outputs are the whole
   // board: its card is as wide as the photograph, and so taller than it.
   def squeeze = (photo_tall / photo_wide) * 8 / 5
   fun on_panel(x, y, wide): [x / photo_wide, 0.5 + (y / photo_tall - 0.5) * squeeze, wide]
-  fun spots_of(key):
-    {key ++ "/patchbay": [0.5, 0.5, 1],
-     & (for Map ([id, x, y] in sockets): values(key ++ "/patchbay/" ++ id, on_panel(x, y, 0.035))),
+  def spots :: Map:
+    {"patchbay": [0.5, 0.5, 1],
+     & (for Map ([id, x, y] in sockets): values("patchbay/" ++ id, on_panel(x, y, 0.035))),
      & (for Map ([name, cx, cy, wide, _] in sections):
-          values(key ++ "/" ++ name, [cx / photo_wide, cy / photo_tall, wide / photo_wide])),
-     key ++ "/steps": [steps_x / photo_wide, steps_y / photo_tall, steps_wide / photo_wide],
+          values(name, [cx / photo_wide, cy / photo_tall, wide / photo_wide])),
+     "steps": [steps_x / photo_wide, steps_y / photo_tall, steps_wide / photo_wide],
      & (for Map (x in step_x, k in 1..):
           def tall = steps_wide * 5 / 8
-          values(key ++ "/steps/step_" +& k,
+          values("steps/step_" +& k,
                  [(x - (steps_x - steps_wide / 2)) / steps_wide, (411 - (steps_y - tall / 2)) / tall, 0.09])),
      // A parameter sits on its knob, as a place on its section's card.
      & (for Map ([name, cx, cy, wide, held] in sections):
           each [id, x, y] in held
           def tall = wide * 5 / 8
-          values(key ++ "/" ++ name ++ "/" ++ id,
+          values(name ++ "/" ++ id,
                  [(x - (cx - wide / 2)) / wide, (y - (cy - tall / 2)) / tall, math.min(0.5, 90 / wide)]))}
-  fun names_of(machine, key):
-    {& (for Map ([id, _, _] in sockets): values(key ++ "/patchbay/" ++ id, element(machine, id))),
-     & (for Map (k in 1..9): values(key ++ "/steps/step_" +& k, step_element(machine, k))),
-     // A parameter's part stands for the parameter only while a cable is
-     // patched into its socket. That is what draws the line from the socket
-     // on to it, so the lines inside the DFAM are the ones in use.
-     & (for Map ([name, _, _, _, held] in sections):
-          each [id, _, _] in held
-          keep_when cable_into(machine, id)
-          values(key ++ "/" ++ name ++ "/" ++ id, parameter(machine, id)))}
-  fun key_of(machine): sc.root.name ++ "/" ++ machine
-  Scene(Part(sc.root.name, sc.root.contents ++ machines.map(dfam)),
-        sc.faces ++ (for Map (m in machines): values(key_of(m), face)),
-        for values(all :~ Map = sc.spots) (m in machines): all ++ spots_of(key_of(m)),
-        for values(all :~ Map = sc.names) (m in machines): all ++ names_of(m, key_of(m)),
-        sc.places,
-        sc.traces)
+  // The machine under a name, with these cables on its sockets.
+  fun fit(machine, into :: Map, out_of :: Map) :: Fitted:
+    // The cable into an input, when one is patched there.
+    fun cable_into(id):
+      match into.get(id, #false)
+      | [from, domain]: share("patch cable", domain, "DFAMControlInput", [[from, element(machine, id)]])
+      | ~else: #false
+    // The cables out of an output, as one relation.
+    fun cables_from(id):
+      def ends = (for List (to in (out_of.get(id, []) :~ List)): [element(machine, id), to])
+      ends != [] && share("patch cable", "DFAMOutput", "DFAMControlInput", ends)
+    fun socket_part(id):
+      cond
+      | by_id[id].direction == "IN":
+          def cable = cable_into(id)
+          Part(id, [if cable
+                    | Wiring([cable, function_of(machine, id)], ["cable", "function"])
+                    | Wiring([function_of(machine, id)], ["function"])])
+      | ~else:
+          // What the machine makes reaches the socket, and a cable goes on.
+          def made = share("jack source", "DFAMSignal", "DFAMOutput",
+                           [[Symbol.from_string(machine ++ " " ++ by_id[id].label ++ " signal"), element(machine, id)]])
+          def cable = cables_from(id)
+          Part(id, [if cable
+                    | Wiring([made, cable], ["source", "cable"])
+                    | Wiring([made], ["source"])])
+    fun step_part(k):
+      Part("step_" +& k,
+           [Wiring([share("sequencer step", "SequencerStep", "DFAMOutput",
+                          [[step_element(machine, k), element(machine, "out-pitch")],
+                           [step_element(machine, k), element(machine, "out-vel")]])],
+                   ["step"])])
+    Fitted(Part(machine,
+                [Part("patchbay", for List ([id, _, _] in sockets): socket_part(id)),
+                 & (for List ([name, _, _, _, held] in sections):
+                      Part(name, for List ([id, _, _] in held): Part(id, [Wiring([function_of(machine, id)], ["function"])]))),
+                 Part("steps", for List (k in 1..9): step_part(k))]),
+           {"": face()},
+           spots,
+           {& (for Map ([id, _, _] in sockets): values("patchbay/" ++ id, element(machine, id))),
+            & (for Map (k in 1..9): values("steps/step_" +& k, step_element(machine, k))),
+            // A parameter's part stands for the parameter only while a cable is
+            // patched into its socket. That is what draws the line from the socket
+            // on to it, so the lines inside the DFAM are the ones in use.
+            & (for Map ([name, _, _, _, held] in sections):
+                 each [id, _, _] in held
+                 keep_when cable_into(id)
+                 values(name ++ "/" ++ id, parameter(machine, id)))})
+  Module("dfam",
+         // Every socket that is a part is a port, giving or taking what the
+         // panel says it does, in volts.
+         for Map ([id, _, _] in sockets):
+           def j = by_id[id]
+           values(id, Port("patchbay/" ++ id, j.direction, fun (machine): element(machine, id),
+                           if j.direction == "IN" | "DFAMControlInput" | "DFAMOutput",
+                           [j.low / 1000, j.high / 1000])),
+         fit)
+
+def dfam = dfam_module(#false)
+def dfam_alone = dfam_module(#true)
+
+// The HAT is on every bench these are added to, under this name.
+def the_hat = "hat_16uout"
+fun port_of([who, what]): if who == #'hat | [the_hat, "out_" +& what] | [who, what]
+
+fun with_dfam(sc :: Scene, cables :: Map = {}) :: Scene:
+  // Checked as the board explorer checks them.
+  patch_leads(cables)
+  added(sc, [Instance("dfam", dfam_alone)],
+        for List ((id, out) in cables): [[the_hat, "out_" +& out], ["dfam", id]])
+
+fun with_dfams(sc :: Scene, machines :: List, cables :: List = []) :: Scene:
+  for ([from, [machine, id]] in cables):
+    unless machine in machines && id in by_id && by_id[id].direction == "IN"
+    | error(~who: #'with_dfams, "a cable ends at an input of a machine in the row, not at " +& machine +& " " +& id)
+    unless from[0] == #'hat || (from[0] in machines && from[1] in by_id && by_id[from[1]].direction == "OUT")
+    | error(~who: #'with_dfams, "a cable starts at a HAT output or at an output of a machine in the row, not at " +& from[0] +& " " +& from[1])
+  added(sc, machines.map(fun (m): Instance(m, dfam)),
+        for List ([from, to] in cables): [port_of(from), to])

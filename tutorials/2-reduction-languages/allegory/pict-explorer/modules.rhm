@@ -1,0 +1,130 @@
+#lang rhombus
+
+import:
+  "nest.rhm" open
+  "picture.rhm" open
+
+export:
+  Port
+  Fitted
+  Module
+  Instance
+  Plan
+  bench
+  added
+  instance_of
+  kind_key
+
+// A bench is made of modules. A module is one kind of thing that can be
+// set on it, a board or an instrument, written once and by itself: its
+// parts, its pictures, and the ports a cable may be put on. The bench is
+// then only which modules are on it, each under a name of its own, and
+// which cables run between their ports.
+//
+// A port is a part of the module that a cable starts at or ends at.
+//   path       the names leading in to that part, "outputs/terminal_3"
+//   direction  "OUT" for where a cable starts, "IN" for where one ends
+//   element    the element that part stands for, given the name its module
+//              has on the bench: one module set down twice has two
+//   domain     the name of the domain that element is in
+//   volts      [lowest, highest] the port gives or takes, or [] if unsaid
+class Port(path :: String, direction :: String, element :: Function, domain :: String, volts :: List = [])
+
+// A module as it is on one bench: its part, and what a `Scene` says of a
+// part, keyed by the names leading in from the module itself. "" is the
+// module, and "outputs/terminal_3" a part two steps in.
+class Fitted(part :: Part, faces :: Map = {}, spots :: Map = {}, names :: Map = {}, places :: Map = {},
+             traces :: Map = {})
+
+// `kind` names the module whatever it is called on a bench: "dfam".
+// `ports` maps a port's name to the `Port`.
+// `fit(name, into, out_of)` gives the module as a `Fitted`, under `name`,
+// with these cables on it:
+//   into    a port's name to [the element at the far end of the cable
+//           that ends there, the name of that element's domain]
+//   out_of  a port's name to the elements at the far ends of the cables
+//           that start there
+// What is inside a module may depend on what is plugged into it.
+class Module(kind :: String, ports :: Map, fit :: Function)
+
+// A module set on a bench, under a name.
+class Instance(name :: String, module :: Module)
+
+// What a bench was made from. A cable is [[instance, port], [instance, port]],
+// from an "OUT" port to an "IN" port.
+class Plan(name :: String, instances :: List, cables :: List)
+
+fun under(prefix :: String, m :: Map) :: Map:
+  for Map ((key, v) in m): values(if key == "" | prefix | prefix ++ "/" ++ key, v)
+
+fun bench(name :: String, instances :: List, cables :: List = []) :: Scene:
+  def by_name :: Map:
+    for values(all :~ Map = {}) (i :: Instance in instances):
+      when i.name in all | error(~who: #'bench, "two parts on the bench are named " ++ i.name)
+      all ++ {i.name: i}
+  fun port(does, [instance, p], direction) :: Port:
+    unless instance in by_name
+    | error(~who: #'bench, "a cable " ++ does ++ " something on the bench, and " +& instance +& " is not")
+    def m = (by_name[instance] :~ Instance).module
+    unless p in m.ports && (m.ports[p] :~ Port).direction == direction
+    | error(~who: #'bench,
+            "a cable " ++ does ++ " an " ++ direction ++ " port, and " +& instance +& " " +& p +& " is not one of "
+              ++ m.kind ++ "'s")
+    m.ports[p]
+  for ([from, to] in cables):
+    port("starts at", from, "OUT")
+    port("ends at", to, "IN")
+  def fitted:
+    for List (i :: Instance in instances):
+      // One cable ends at a port: the first that says so.
+      def into :: Map:
+        for values(all :~ Map = {}) ([from, to] in cables):
+          cond
+          | to[0] == i.name && !(to[1] in all):
+              def p = port("starts at", from, "OUT")
+              all ++ {to[1]: [p.element(from[0]), p.domain]}
+          | ~else: all
+      def out_of :: Map:
+        for values(all :~ Map = {}) ([from, to] in cables):
+          cond
+          | from[0] == i.name:
+              all ++ {from[1]: (all.get(from[1], []) :~ List).add(port("ends at", to, "IN").element(to[0]))}
+          | ~else: all
+      i.module.fit(i.name, into, out_of)
+  fun all_of(get :: Function) :: Map:
+    for values(all :~ Map = {}) (i :: Instance in instances, f :: Fitted in fitted):
+      all ++ under(name ++ "/" ++ i.name, get(f))
+  Scene(Part(name, for List (i :: Instance in instances, f :: Fitted in fitted): Part(i.name, f.part.contents)),
+        all_of(fun (f :: Fitted): f.faces),
+        all_of(fun (f :: Fitted): f.spots),
+        all_of(fun (f :: Fitted): f.names),
+        all_of(fun (f :: Fitted): f.places),
+        all_of(fun (f :: Fitted): f.traces),
+        Plan(name, instances, cables))
+
+// The same bench with more on it.
+fun added(sc :: Scene, instances :: List, cables :: List = []) :: Scene:
+  match sc.plan
+  | Plan(name, had, joined): bench(name, had ++ instances, joined ++ cables)
+  | ~else: error(~who: #'added, "this scene was not made by `bench`, so nothing can be added to it")
+
+// The instance a part is in, or #false: at the bench itself, or in a scene
+// that was not made from modules.
+fun instance_of(sc :: Scene, path :: List):
+  match sc.plan
+  | Plan(_, instances, _) when path != []: instances[path[0]]
+  | ~else: #false
+
+// A part's key as its module has it, whatever the module is called here:
+// "dfam/patchbay/osc1" for the osc1 socket of every DFAM. What is said of
+// a part under this key is said of that part of every one of them.
+fun kind_key(sc :: Scene, path :: List) :: String:
+  def i = instance_of(sc, path)
+  def (start, from, rest):
+    if i
+    | values((i :~ Instance).module.kind, sc.root.contents[path[0]], path.drop(1))
+    | values(sc.root.name, sc.root, path)
+  def (key, _):
+    for values(key = start, part = from) (n in (rest :~ List)):
+      values(key ++ "/" ++ part.contents[n].name, part.contents[n])
+  key
