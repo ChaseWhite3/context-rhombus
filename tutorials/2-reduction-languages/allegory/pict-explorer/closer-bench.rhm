@@ -1,0 +1,294 @@
+#lang rhombus
+
+import:
+  rhombus/json
+  rhombus/runtime_path
+  // runtime_path reads its string at the phase above this one.
+  rhombus/meta open
+  lib("racket/file.rkt").#{file->string} as file_to_string
+  "nest.rhm" open
+  "picture.rhm" open
+  "../../../../rhombus-redex/relations.rhm": expose: Relation; Domain
+
+export:
+  example
+  read_view
+  scene_of
+  volts_of
+  judged
+  unshown
+
+// A Closer assembly, as a scene.
+//
+// Closer says an assembly on a Materials page and gives the editor a view
+// of it as JSON:
+//
+//   racket -l- closer_exports/assembly/page_view.rhm PAGE PROJECT > view.json
+//
+// This reads that JSON and nothing else of Closer: no module of Closer is
+// imported here. What is read of it:
+//
+//   root        the id of the assembly's own instance
+//   instances   {id: {name, kind, context, ports}}; an id is its context's
+//               id and its name, "bench/rail-5v"
+//   levels      {id of a circuit: {blocks: [{data: ...}, ...]}}, where a
+//               `data` of kind "net" is a net of that circuit and one of
+//               kind "member" says its `terminal`, "bench/supply#out", is
+//               on the net that is its `source`
+//   walk        moments[k].levels[net id].voltage, in volts
+//   checks      [{instance, rule, kind, said, holds}, ...]
+//
+// What it becomes:
+//
+//   an instance   a part to enter, under the instance's name. Its key in
+//                 the scene is the instance's id.
+//   a component   a part holding one part for each of its ports
+//   a circuit     a part holding its parts, then `ports`, then `nets`
+//   a net         a part of `nets`. Its wiring is `on`, to the net from
+//                 each terminal on it that is a port of a part of the
+//                 circuit. It stands for the net.
+//   a port        a part whose wiring is `on`, from its terminal to the net
+//                 it is on in the circuit around it. It stands for its
+//                 terminal. A circuit's own port is on a net inside the
+//                 circuit too, so its wiring is `joins then on`: the net
+//                 inside, the terminal, the net outside. Composed, that
+//                 relates the two nets that are one electrical node.
+//
+// `on` is the converse of `joins`. Each membership of a net is said once.
+// That of a part's port is a pair of `on`, held by the port's part and by
+// the net's part: the share an explorer draws as a line from the port to
+// the net. That of the circuit's own port is a pair of `joins`, held by
+// the port's part alone, and the line runs from the net to the port. So a
+// way through a circuit's wall reads net, port, net, from the inside out.
+// The nets have no direction of their own: this one is the picture's.
+//
+// Not carried over yet: where Closer or a KiCad sheet places things
+// (`spots`), a symbol's picture (`faces`), and which way a port faces.
+// Closer says the last only by where it draws the port, so a `Plan` of
+// cables from an "OUT" to an "IN" cannot be made from this view.
+
+// The example is Closer's own bench (closer_exports/assembly/tests/bench,
+// SYNTHETIC there): a supply and two regulators, each a circuit of five
+// components. It was written by the command above at Closer commit
+// 48a66159, then cut down to the keys listed, with `page` as a file name.
+runtime_path.def example: "closer-bench-view.json"
+
+fun read_view(file) :: Map:
+  json.from_string(to_string(file_to_string(file)))
+
+fun element(id :: String) :: Symbol: Symbol.from_string(id)
+fun terminal(id :: String, port :: String) :: String: id ++ "#" ++ port
+
+// A relation between domains that hold what is listed for them, which is
+// what the relation relates and, for a port on no net, the port alone.
+fun related(name :: String, [from_name, from :: List], [to_name, to :: List], pairs :: List) :: Relation:
+  Relation.from_pairs(name, Domain(from_name, from), Domain(to_name, to), pairs)
+
+// A part with wiring in it. Each stage is [the name it is written with, the relation].
+fun wired(name :: String, stages :: List) :: Part:
+  Part(name, [Wiring(stages.map(fun ([_, r]): r), stages.map(fun ([n, _]): n))])
+
+// What the view says is in the circuit `id`:
+//   [ids of its parts, in Closer's order;
+//    its nets, each [net id, the terminals on it];
+//    the net each terminal is on]
+fun level(view :: Map, id :: String) :: List:
+  def instances :: Map = view["instances"]
+  def data :: List:
+    for List (e :: Map in ((view["levels"] :~ Map)[id] :~ Map)["blocks"] :~ List): e["data"]
+  def parts :: List:
+    for List (d :: Map in data):
+      keep_when !(d["kind"] in ["port", "boundary", "net", "member"])
+      keep_when d["id"] in instances && (instances[d["id"]] :~ Map)["context"] == id
+      d["id"]
+  def nets :: List:
+    for List (d :: Map in data):
+      keep_when d["kind"] == "net"
+      [d["id"],
+       for List (m :: Map in data):
+         keep_when m["kind"] == "member" && m["source"] == d["id"]
+         m["terminal"]]
+  def net_of :: Map:
+    for Map:
+      each [net, terminals :: List] in nets
+      each t in terminals
+      values(t, net)
+  [parts, nets, net_of]
+
+// A port of the instance `id`. `inside` is the net it is on within that
+// instance, when the instance is a circuit, and `outside` the net it is on
+// in the circuit around the instance. Either may be #false.
+fun port_part(id :: String, port :: String, inside, outside) :: Part:
+  def t = element(terminal(id, port))
+  def joins:
+    inside && related("joins", ["Net", [element(inside)]], ["Terminal", [t]], [[element(inside), t]])
+  def on:
+    if outside
+    | related("on", ["Terminal", [t]], ["Net", [element(outside)]], [[t, element(outside)]])
+    | related("on", ["Terminal", [t]], ["Net", []], [])
+  wired(port, [& (if joins | [["joins", joins]] | []),
+               & (if outside || !joins | [["on", on]] | [])])
+
+// The instance `id` as [its part, what its parts stand for]. `outside` maps
+// each of its ports to the net that port is on in the circuit around it.
+// An instance with no port and nothing in it has no part: [#false, {}].
+fun instance_part(view :: Map, id :: String, outside :: Map) :: List:
+  def instances :: Map = view["instances"]
+  def me :: Map = instances[id]
+  def ports :: List = me["ports"]
+  cond
+  | id in (view["levels"] :~ Map):
+      def [parts :: List, nets :: List, net_of :: Map] = level(view, id)
+      def inner :: List:
+        for List (c :: String in parts):
+          def theirs :: Map:
+            for Map (p :: String in ((instances[c] :~ Map)["ports"] :~ List)):
+              keep_when terminal(c, p) in net_of
+              values(p, net_of[terminal(c, p)])
+          instance_part(view, c, theirs)
+      def kids :: List:
+        for List ([part, _] in inner):
+          keep_when part
+          when (part :~ Part).name in ["ports", "nets"]
+          | error(~who: #'scene_of, "a part of " ++ id ++ " is named " ++ (part :~ Part).name ++ ", which the scene keeps for itself")
+          part
+      def own :: List:
+        for List (p :: String in ports):
+          port_part(id, p, net_of.get(terminal(id, p), #false), outside.get(p, #false))
+      def net_name = fun (net :: String): net.substring(id.length() + 1 ..)
+      def net_parts :: List:
+        for List ([net :: String, terminals :: List] in nets):
+          def n = element(net)
+          // The circuit's own port is joined from the net by the port's part.
+          def mine :: List = ports.map(fun (p): terminal(id, p))
+          def ts :: List:
+            for List (t :: String in terminals):
+              skip_when t in mine
+              element(t)
+          wired(net_name(net), [["on", related("on", ["Terminal", ts], ["Net", [n]], ts.map(fun (t): [t, n]))]])
+      def contents :: List:
+        kids ++ (if own == [] | [] | [Part("ports", own)]) ++ (if net_parts == [] | [] | [Part("nets", net_parts)])
+      def names :: Map:
+        for values(all :~ Map = {}) ([_, theirs :: Map] in inner): all ++ theirs
+      [contents != [] && Part(me["name"], contents),
+       names
+         ++ (for Map (p :: String in ports): values(id ++ "/ports/" ++ p, element(terminal(id, p))))
+         ++ (for Map ([net :: String, _] in nets): values(id ++ "/nets/" ++ net_name(net), element(net)))]
+  | ~else:
+      [ports != [] && Part(me["name"], for List (p :: String in ports): port_part(id, p, #false, outside.get(p, #false))),
+       for Map (p :: String in ports): values(id ++ "/" ++ p, element(terminal(id, p)))]
+
+fun scene_of(view :: Map) :: Scene:
+  def [root, names :: Map] = instance_part(view, view["root"], {})
+  unless root | error(~who: #'scene_of, "the assembly " +& view["root"] +& " has no port and nothing in it")
+  Scene(root, {}, {}, names)
+
+// The volts at each net and at each terminal on it, at one moment of the
+// page's walk, by the element a part stands for. An explorer that draws
+// signals on the lines leaving a part is given a signal made from these.
+// A net whose voltage Closer does not know is left out.
+fun volts_of(view :: Map, ~moment: moment :: Int = 0) :: Map:
+  def levels :: Map = (((view["walk"] :~ Map)["moments"] :~ List)[moment] :~ Map)["levels"]
+  for Map:
+    each id :: String in (view["levels"] :~ Map).keys()
+    each [net :: String, terminals :: List] in (level(view, id)[1] :~ List)
+    def v = (levels.get(net, {}) :~ Map).get("voltage", #false)
+    keep_when v is_a Real
+    each e :: String in [net, & terminals]
+    values(element(e), v)
+
+// What Closer judged of each instance where the circuit starts, by the key
+// of the instance's part: [[rule, kind, said, holds], ...]. `holds` is
+// #true, #false or "unknown".
+fun judged(view :: Map) :: Map:
+  for values(all :~ Map = {}) (c :: Map in (view["checks"] :~ List)):
+    all ++ {c["instance"]: (all.get(c["instance"], []) :~ List).add([c["rule"], c["kind"], c["said"], c["holds"]])}
+
+// The instances the scene has no part for.
+fun unshown(view :: Map) :: List:
+  def instances :: Map = view["instances"]
+  (for List ((id :: String, i :: Map) in instances):
+     keep_when i["ports"] == []
+     keep_when !(for any ((_, other :: Map) in instances): other["context"] == id)
+     id).sort()
+
+// racket closer-bench.rhm [view.json] opens the picture of a view, or of
+// the example: Closer's own bench, a supply and two regulators.
+module main:
+  import:
+    lib("racket/base.rkt").#{current-command-line-arguments} as arguments
+    "viewer.rhm".run
+  def args :: Array = arguments()
+  run(scene_of(read_view(if args.length() > 0 | to_string(args[0]) | example)))
+
+// Run with: raco test closer-bench.rhm
+module test:
+  def view = read_view(example)
+  def sc = scene_of(view)
+  fun wiring(name :: String, ...) :: Wiring:
+    part_at(sc.root, sc.at(name, ...).path).contents[0]
+  fun composed(w :: Wiring) :: List:
+    (for values(r = w.relations[0]) (s in w.relations.drop(1)): r.compose(s)).pairs()
+
+  // Every instance has a part, and an instance's key is its id.
+  check unshown(view) ~is []
+  check expression(sc, sc.at()) ~is "nest(bench(supply, rail-5v, rail-3v3, ports, nets))"
+  check key_of(sc, sc.at("rail-5v", "U1").path) ~is "bench/rail-5v/U1"
+  check members(sc, sc.at("rail-5v").path).length() ~is 7
+
+  // A component's port is on a net of the circuit around it.
+  check expression(sc, sc.at("supply", "out")) ~is "nest(bench(supply(out(on))))"
+  check wiring("supply", "out").relations[0].pairs() ~is [[#'#{bench/supply#out}, #'#{bench/VIN}]]
+  check sc.names["bench/supply/out"] ~is #'#{bench/supply#out}
+
+  // A net holds the terminal of every part's port on it, whether the part
+  // is a component or a circuit.
+  check:
+    wiring("nets", "VIN").relations[0].pairs()
+    ~is [[#'#{bench/supply#out}, #'#{bench/VIN}],
+         [#'#{bench/rail-5v#vin}, #'#{bench/VIN}],
+         [#'#{bench/rail-3v3#vin}, #'#{bench/VIN}]]
+  check sc.names["bench/nets/VIN"] ~is #'#{bench/VIN}
+  check:
+    wiring("rail-5v", "nets", "ADJ").relations[0].sources(#'#{bench/rail-5v/ADJ})
+    ~is [#'#{bench/rail-5v/U1#adj}, #'#{bench/rail-5v/R1#b}, #'#{bench/rail-5v/R2#a}]
+
+  // A circuit's port joins the net inside it to the net outside it.
+  check expression(sc, sc.at("rail-5v", "ports", "vout")) ~is "nest(bench(rail-5v(ports(vout(joins then on)))))"
+  check composed(wiring("rail-5v", "ports", "vout")) ~is [[#'#{bench/rail-5v/VOUT}, #'#{bench/V5}]]
+  // The assembly's own port has no circuit around it.
+  check expression(sc, sc.at("ports", "v5")) ~is "nest(bench(ports(v5(joins))))"
+  // The circuit's own port is joined from the net by the port's part, and
+  // is not among the terminals the net's part holds, so it is said once.
+  check wiring("rail-5v", "ports", "vout").relations[0].pairs() ~is [[#'#{bench/rail-5v/VOUT}, #'#{bench/rail-5v#vout}]]
+  check:
+    wiring("rail-5v", "nets", "VOUT").relations[0].sources(#'#{bench/rail-5v/VOUT})
+    ~is [#'#{bench/rail-5v/U1#vout}, #'#{bench/rail-5v/R1#a}, #'#{bench/rail-5v/C2#a}]
+  check wiring("nets", "V5").relations[0].sources(#'#{bench/V5}) ~is [#'#{bench/rail-5v#vout}]
+
+  // Each membership is a pair of the port's `on` and of the net's `on`:
+  // the share an explorer draws as a line from the port to the net.
+  fun shared(port_key :: String, net_key :: String, port :: Wiring, net :: Wiring):
+    def pair = [sc.names[port_key], sc.names[net_key]]
+    pair in port.relations[port.relations.length() - 1].pairs() && pair in net.relations[0].pairs()
+  check shared("bench/supply/out", "bench/nets/VIN", wiring("supply", "out"), wiring("nets", "VIN")) ~is #true
+  check shared("bench/rail-5v/ports/vout", "bench/nets/V5", wiring("rail-5v", "ports", "vout"), wiring("nets", "V5")) ~is #true
+  check:
+    shared("bench/rail-5v/U1/vout", "bench/rail-5v/nets/VOUT",
+           wiring("rail-5v", "U1", "vout"), wiring("rail-5v", "nets", "VOUT"))
+    ~is #true
+  check shared("bench/supply/out", "bench/nets/V5", wiring("supply", "out"), wiring("nets", "V5")) ~is #false
+
+  // The volts of a net are the volts of every terminal on it, and of the
+  // net inside a circuit that one of its ports joins it to.
+  def volts = volts_of(view)
+  check volts[#'#{bench/V5}] ~is 5.156
+  check volts[#'#{bench/rail-5v#vout}] ~is 5.156
+  check volts[#'#{bench/rail-5v/VOUT}] ~is 5.156
+  check volts[#'#{bench/rail-5v/U1#adj}] ~is 3.906
+  check volts[#'#{bench/supply#gnd}] ~is 0
+
+  // What Closer judged of the 5 V rail.
+  check:
+    (judged(view)["bench/rail-5v"] :~ List).map(fun ([rule, kind, _, holds]): [rule, kind, holds])
+    ~is [["headroom", "assumption", #true], ["regulated", "obligation", #true]]

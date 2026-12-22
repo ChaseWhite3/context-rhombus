@@ -1,0 +1,1465 @@
+{
+ "checks": [
+  {
+   "holds": true,
+   "instance": "bench/rail-5v",
+   "kind": "assumption",
+   "rule": "headroom",
+   "said": "voltage(\"vin\") - voltage(\"vout\") >= 3 * V"
+  },
+  {
+   "holds": true,
+   "instance": "bench/rail-5v",
+   "kind": "obligation",
+   "rule": "regulated",
+   "said": "math.abs(voltage(\"vout\") - output_voltage) <= 0.05 * output_voltage"
+  },
+  {
+   "holds": true,
+   "instance": "bench/rail-5v/R1",
+   "kind": "obligation",
+   "rule": "within_rating",
+   "said": "math.abs((voltage(\"a\") - voltage(\"b\")) * current(\"a\")) <= rating"
+  },
+  {
+   "holds": true,
+   "instance": "bench/rail-5v/R2",
+   "kind": "obligation",
+   "rule": "within_rating",
+   "said": "math.abs((voltage(\"a\") - voltage(\"b\")) * current(\"a\")) <= rating"
+  },
+  {
+   "holds": true,
+   "instance": "bench/rail-3v3",
+   "kind": "assumption",
+   "rule": "headroom",
+   "said": "voltage(\"vin\") - voltage(\"vout\") >= 3 * V"
+  },
+  {
+   "holds": true,
+   "instance": "bench/rail-3v3",
+   "kind": "obligation",
+   "rule": "regulated",
+   "said": "math.abs(voltage(\"vout\") - output_voltage) <= 0.05 * output_voltage"
+  },
+  {
+   "holds": true,
+   "instance": "bench/rail-3v3/R1",
+   "kind": "obligation",
+   "rule": "within_rating",
+   "said": "math.abs((voltage(\"a\") - voltage(\"b\")) * current(\"a\")) <= rating"
+  },
+  {
+   "holds": true,
+   "instance": "bench/rail-3v3/R2",
+   "kind": "obligation",
+   "rule": "within_rating",
+   "said": "math.abs((voltage(\"a\") - voltage(\"b\")) * current(\"a\")) <= rating"
+  }
+ ],
+ "instances": {
+  "bench": {
+   "context": "",
+   "kind": "circuit",
+   "model": "bench",
+   "name": "bench",
+   "ports": [
+    "gnd",
+    "v5",
+    "v3v3"
+   ]
+  },
+  "bench/rail-3v3": {
+   "context": "bench",
+   "kind": "circuit",
+   "model": "regulator",
+   "name": "rail-3v3",
+   "ports": [
+    "vin",
+    "vout",
+    "gnd"
+   ]
+  },
+  "bench/rail-3v3/C1": {
+   "context": "bench/rail-3v3",
+   "kind": "component",
+   "model": "capacitor",
+   "name": "C1",
+   "ports": [
+    "a",
+    "b"
+   ]
+  },
+  "bench/rail-3v3/C2": {
+   "context": "bench/rail-3v3",
+   "kind": "component",
+   "model": "capacitor",
+   "name": "C2",
+   "ports": [
+    "a",
+    "b"
+   ]
+  },
+  "bench/rail-3v3/R1": {
+   "context": "bench/rail-3v3",
+   "kind": "component",
+   "model": "resistor",
+   "name": "R1",
+   "ports": [
+    "a",
+    "b"
+   ]
+  },
+  "bench/rail-3v3/R2": {
+   "context": "bench/rail-3v3",
+   "kind": "component",
+   "model": "resistor",
+   "name": "R2",
+   "ports": [
+    "a",
+    "b"
+   ]
+  },
+  "bench/rail-3v3/U1": {
+   "context": "bench/rail-3v3",
+   "kind": "component",
+   "model": "lm317",
+   "name": "U1",
+   "ports": [
+    "vin",
+    "vout",
+    "adj"
+   ]
+  },
+  "bench/rail-5v": {
+   "context": "bench",
+   "kind": "circuit",
+   "model": "regulator",
+   "name": "rail-5v",
+   "ports": [
+    "vin",
+    "vout",
+    "gnd"
+   ]
+  },
+  "bench/rail-5v/C1": {
+   "context": "bench/rail-5v",
+   "kind": "component",
+   "model": "capacitor",
+   "name": "C1",
+   "ports": [
+    "a",
+    "b"
+   ]
+  },
+  "bench/rail-5v/C2": {
+   "context": "bench/rail-5v",
+   "kind": "component",
+   "model": "capacitor",
+   "name": "C2",
+   "ports": [
+    "a",
+    "b"
+   ]
+  },
+  "bench/rail-5v/R1": {
+   "context": "bench/rail-5v",
+   "kind": "component",
+   "model": "resistor",
+   "name": "R1",
+   "ports": [
+    "a",
+    "b"
+   ]
+  },
+  "bench/rail-5v/R2": {
+   "context": "bench/rail-5v",
+   "kind": "component",
+   "model": "resistor",
+   "name": "R2",
+   "ports": [
+    "a",
+    "b"
+   ]
+  },
+  "bench/rail-5v/U1": {
+   "context": "bench/rail-5v",
+   "kind": "component",
+   "model": "lm317",
+   "name": "U1",
+   "ports": [
+    "vin",
+    "vout",
+    "adj"
+   ]
+  },
+  "bench/supply": {
+   "context": "bench",
+   "kind": "component",
+   "model": "bench_supply",
+   "name": "supply",
+   "ports": [
+    "out",
+    "gnd"
+   ]
+  }
+ },
+ "levels": {
+  "bench": {
+   "blocks": [
+    {
+     "data": {
+      "id": "bench/supply",
+      "kind": "component",
+      "label": "supply : bench_supply",
+      "model": "bench_supply",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/supply#gnd",
+      "kind": "port",
+      "label": "gnd",
+      "of": "bench/supply",
+      "parent": "bench/supply"
+     },
+     "position": {
+      "x": 0,
+      "y": 60
+     }
+    },
+    {
+     "data": {
+      "id": "bench/supply#out",
+      "kind": "port",
+      "label": "out",
+      "of": "bench/supply",
+      "parent": "bench/supply"
+     },
+     "position": {
+      "x": 120,
+      "y": 60
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v",
+      "kind": "circuit",
+      "label": "rail-5v : regulator",
+      "model": "regulator",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v#vin",
+      "kind": "port",
+      "label": "vin",
+      "of": "bench/rail-5v",
+      "parent": "bench/rail-5v"
+     },
+     "position": {
+      "x": 480.0,
+      "y": 30
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v#vout",
+      "kind": "port",
+      "label": "vout",
+      "of": "bench/rail-5v",
+      "parent": "bench/rail-5v"
+     },
+     "position": {
+      "x": 480.0,
+      "y": 60
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v#gnd",
+      "kind": "port",
+      "label": "gnd",
+      "of": "bench/rail-5v",
+      "parent": "bench/rail-5v"
+     },
+     "position": {
+      "x": 480.0,
+      "y": 90
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3",
+      "kind": "circuit",
+      "label": "rail-3v3 : regulator",
+      "model": "regulator",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3#vin",
+      "kind": "port",
+      "label": "vin",
+      "of": "bench/rail-3v3",
+      "parent": "bench/rail-3v3"
+     },
+     "position": {
+      "x": 480.0,
+      "y": 210
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3#vout",
+      "kind": "port",
+      "label": "vout",
+      "of": "bench/rail-3v3",
+      "parent": "bench/rail-3v3"
+     },
+     "position": {
+      "x": 480.0,
+      "y": 240
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3#gnd",
+      "kind": "port",
+      "label": "gnd",
+      "of": "bench/rail-3v3",
+      "parent": "bench/rail-3v3"
+     },
+     "position": {
+      "x": 480.0,
+      "y": 270
+     }
+    },
+    {
+     "data": {
+      "id": "bench#gnd",
+      "kind": "boundary",
+      "label": "gnd"
+     },
+     "position": {
+      "x": 820.0,
+      "y": 40
+     }
+    },
+    {
+     "data": {
+      "id": "bench#v5",
+      "kind": "boundary",
+      "label": "v5"
+     },
+     "position": {
+      "x": 820.0,
+      "y": 130
+     }
+    },
+    {
+     "data": {
+      "id": "bench#v3v3",
+      "kind": "boundary",
+      "label": "v3v3"
+     },
+     "position": {
+      "x": 820.0,
+      "y": 220
+     }
+    },
+    {
+     "data": {
+      "id": "bench/VIN",
+      "kind": "net",
+      "label": "VIN · 11.999 V"
+     },
+     "position": {
+      "x": 300.0,
+      "y": 100
+     }
+    },
+    {
+     "data": {
+      "id": "bench/GND",
+      "kind": "net",
+      "label": "GND · 0 V"
+     },
+     "position": {
+      "x": 410.0,
+      "y": 141
+     }
+    },
+    {
+     "data": {
+      "id": "bench/V5",
+      "kind": "net",
+      "label": "V5 · 5.156 V"
+     },
+     "position": {
+      "x": 650.0,
+      "y": 95
+     }
+    },
+    {
+     "data": {
+      "id": "bench/V3V3",
+      "kind": "net",
+      "label": "V3V3 · 3.281 V"
+     },
+     "position": {
+      "x": 650.0,
+      "y": 256
+     }
+    },
+    {
+     "data": {
+      "id": "bench/VIN>bench/supply#out",
+      "kind": "member",
+      "label": "",
+      "source": "bench/VIN",
+      "target": "bench/supply#out",
+      "terminal": "bench/supply#out"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/VIN>bench/rail-5v#vin",
+      "kind": "member",
+      "label": "",
+      "source": "bench/VIN",
+      "target": "bench/rail-5v#vin",
+      "terminal": "bench/rail-5v#vin"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/VIN>bench/rail-3v3#vin",
+      "kind": "member",
+      "label": "",
+      "source": "bench/VIN",
+      "target": "bench/rail-3v3#vin",
+      "terminal": "bench/rail-3v3#vin"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/GND>bench/supply#gnd",
+      "kind": "member",
+      "label": "",
+      "source": "bench/GND",
+      "target": "bench/supply#gnd",
+      "terminal": "bench/supply#gnd"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/GND>bench/rail-5v#gnd",
+      "kind": "member",
+      "label": "",
+      "source": "bench/GND",
+      "target": "bench/rail-5v#gnd",
+      "terminal": "bench/rail-5v#gnd"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/GND>bench/rail-3v3#gnd",
+      "kind": "member",
+      "label": "",
+      "source": "bench/GND",
+      "target": "bench/rail-3v3#gnd",
+      "terminal": "bench/rail-3v3#gnd"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/GND>bench#gnd",
+      "kind": "member",
+      "label": "",
+      "source": "bench/GND",
+      "target": "bench#gnd",
+      "terminal": "bench#gnd"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/V5>bench/rail-5v#vout",
+      "kind": "member",
+      "label": "",
+      "source": "bench/V5",
+      "target": "bench/rail-5v#vout",
+      "terminal": "bench/rail-5v#vout"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/V5>bench#v5",
+      "kind": "member",
+      "label": "",
+      "source": "bench/V5",
+      "target": "bench#v5",
+      "terminal": "bench#v5"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/V3V3>bench/rail-3v3#vout",
+      "kind": "member",
+      "label": "",
+      "source": "bench/V3V3",
+      "target": "bench/rail-3v3#vout",
+      "terminal": "bench/rail-3v3#vout"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/V3V3>bench#v3v3",
+      "kind": "member",
+      "label": "",
+      "source": "bench/V3V3",
+      "target": "bench#v3v3",
+      "terminal": "bench#v3v3"
+     }
+    }
+   ],
+   "way": {
+    "at": "bench",
+    "in": [
+     "bench/rail-5v",
+     "bench/rail-3v3"
+    ],
+    "model": "bench",
+    "out": []
+   }
+  },
+  "bench/rail-3v3": {
+   "blocks": [
+    {
+     "data": {
+      "id": "bench/rail-3v3/U1",
+      "kind": "component",
+      "label": "U1 : lm317",
+      "model": "lm317",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/U1#vin",
+      "kind": "port",
+      "label": "vin",
+      "of": "bench/rail-3v3/U1",
+      "parent": "bench/rail-3v3/U1"
+     },
+     "position": {
+      "x": 0,
+      "y": 40
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/U1#adj",
+      "kind": "port",
+      "label": "adj",
+      "of": "bench/rail-3v3/U1",
+      "parent": "bench/rail-3v3/U1"
+     },
+     "position": {
+      "x": 0,
+      "y": 80
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/U1#vout",
+      "kind": "port",
+      "label": "vout",
+      "of": "bench/rail-3v3/U1",
+      "parent": "bench/rail-3v3/U1"
+     },
+     "position": {
+      "x": 120,
+      "y": 60
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/R1",
+      "kind": "component",
+      "label": "R1 : resistor",
+      "model": "resistor",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/R1#a",
+      "kind": "port",
+      "label": "a",
+      "of": "bench/rail-3v3/R1",
+      "parent": "bench/rail-3v3/R1"
+     },
+     "position": {
+      "x": 0,
+      "y": 240
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/R1#b",
+      "kind": "port",
+      "label": "b",
+      "of": "bench/rail-3v3/R1",
+      "parent": "bench/rail-3v3/R1"
+     },
+     "position": {
+      "x": 120,
+      "y": 240
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/R2",
+      "kind": "component",
+      "label": "R2 : resistor",
+      "model": "resistor",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/R2#a",
+      "kind": "port",
+      "label": "a",
+      "of": "bench/rail-3v3/R2",
+      "parent": "bench/rail-3v3/R2"
+     },
+     "position": {
+      "x": 0,
+      "y": 400
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/R2#b",
+      "kind": "port",
+      "label": "b",
+      "of": "bench/rail-3v3/R2",
+      "parent": "bench/rail-3v3/R2"
+     },
+     "position": {
+      "x": 0,
+      "y": 440
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/C1",
+      "kind": "component",
+      "label": "C1 : capacitor",
+      "model": "capacitor",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/C1#a",
+      "kind": "port",
+      "label": "a",
+      "of": "bench/rail-3v3/C1",
+      "parent": "bench/rail-3v3/C1"
+     },
+     "position": {
+      "x": 0,
+      "y": 580
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/C1#b",
+      "kind": "port",
+      "label": "b",
+      "of": "bench/rail-3v3/C1",
+      "parent": "bench/rail-3v3/C1"
+     },
+     "position": {
+      "x": 0,
+      "y": 620
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/C2",
+      "kind": "component",
+      "label": "C2 : capacitor",
+      "model": "capacitor",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/C2#a",
+      "kind": "port",
+      "label": "a",
+      "of": "bench/rail-3v3/C2",
+      "parent": "bench/rail-3v3/C2"
+     },
+     "position": {
+      "x": 0,
+      "y": 760
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/C2#b",
+      "kind": "port",
+      "label": "b",
+      "of": "bench/rail-3v3/C2",
+      "parent": "bench/rail-3v3/C2"
+     },
+     "position": {
+      "x": 0,
+      "y": 800
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3#vin",
+      "kind": "boundary",
+      "label": "vin"
+     },
+     "position": {
+      "x": 340,
+      "y": 40
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3#vout",
+      "kind": "boundary",
+      "label": "vout"
+     },
+     "position": {
+      "x": 340,
+      "y": 130
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3#gnd",
+      "kind": "boundary",
+      "label": "gnd"
+     },
+     "position": {
+      "x": 340,
+      "y": 220
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/VIN",
+      "kind": "net",
+      "label": "VIN · 11.999 V"
+     },
+     "position": {
+      "x": 170.0,
+      "y": 220
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/VOUT",
+      "kind": "net",
+      "label": "VOUT · 3.281 V"
+     },
+     "position": {
+      "x": 170.0,
+      "y": 323.5
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/ADJ",
+      "kind": "net",
+      "label": "ADJ · 2.031 V"
+     },
+     "position": {
+      "x": 60.0,
+      "y": 240
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/GND",
+      "kind": "net",
+      "label": "GND · 0 V"
+     },
+     "position": {
+      "x": 170.0,
+      "y": 546
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/VIN>bench/rail-3v3#vin",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/VIN",
+      "target": "bench/rail-3v3#vin",
+      "terminal": "bench/rail-3v3#vin"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/VIN>bench/rail-3v3/U1#vin",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/VIN",
+      "target": "bench/rail-3v3/U1#vin",
+      "terminal": "bench/rail-3v3/U1#vin"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/VIN>bench/rail-3v3/C1#a",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/VIN",
+      "target": "bench/rail-3v3/C1#a",
+      "terminal": "bench/rail-3v3/C1#a"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/VOUT>bench/rail-3v3#vout",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/VOUT",
+      "target": "bench/rail-3v3#vout",
+      "terminal": "bench/rail-3v3#vout"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/VOUT>bench/rail-3v3/U1#vout",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/VOUT",
+      "target": "bench/rail-3v3/U1#vout",
+      "terminal": "bench/rail-3v3/U1#vout"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/VOUT>bench/rail-3v3/R1#a",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/VOUT",
+      "target": "bench/rail-3v3/R1#a",
+      "terminal": "bench/rail-3v3/R1#a"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/VOUT>bench/rail-3v3/C2#a",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/VOUT",
+      "target": "bench/rail-3v3/C2#a",
+      "terminal": "bench/rail-3v3/C2#a"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/ADJ>bench/rail-3v3/U1#adj",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/ADJ",
+      "target": "bench/rail-3v3/U1#adj",
+      "terminal": "bench/rail-3v3/U1#adj"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/ADJ>bench/rail-3v3/R1#b",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/ADJ",
+      "target": "bench/rail-3v3/R1#b",
+      "terminal": "bench/rail-3v3/R1#b"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/ADJ>bench/rail-3v3/R2#a",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/ADJ",
+      "target": "bench/rail-3v3/R2#a",
+      "terminal": "bench/rail-3v3/R2#a"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/GND>bench/rail-3v3#gnd",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/GND",
+      "target": "bench/rail-3v3#gnd",
+      "terminal": "bench/rail-3v3#gnd"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/GND>bench/rail-3v3/R2#b",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/GND",
+      "target": "bench/rail-3v3/R2#b",
+      "terminal": "bench/rail-3v3/R2#b"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/GND>bench/rail-3v3/C1#b",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/GND",
+      "target": "bench/rail-3v3/C1#b",
+      "terminal": "bench/rail-3v3/C1#b"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-3v3/GND>bench/rail-3v3/C2#b",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-3v3/GND",
+      "target": "bench/rail-3v3/C2#b",
+      "terminal": "bench/rail-3v3/C2#b"
+     }
+    }
+   ],
+   "way": {
+    "at": "bench/rail-3v3",
+    "in": [],
+    "model": "regulator",
+    "out": [
+     "bench"
+    ]
+   }
+  },
+  "bench/rail-5v": {
+   "blocks": [
+    {
+     "data": {
+      "id": "bench/rail-5v/U1",
+      "kind": "component",
+      "label": "U1 : lm317",
+      "model": "lm317",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/U1#vin",
+      "kind": "port",
+      "label": "vin",
+      "of": "bench/rail-5v/U1",
+      "parent": "bench/rail-5v/U1"
+     },
+     "position": {
+      "x": 0,
+      "y": 40
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/U1#adj",
+      "kind": "port",
+      "label": "adj",
+      "of": "bench/rail-5v/U1",
+      "parent": "bench/rail-5v/U1"
+     },
+     "position": {
+      "x": 0,
+      "y": 80
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/U1#vout",
+      "kind": "port",
+      "label": "vout",
+      "of": "bench/rail-5v/U1",
+      "parent": "bench/rail-5v/U1"
+     },
+     "position": {
+      "x": 120,
+      "y": 60
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/R1",
+      "kind": "component",
+      "label": "R1 : resistor",
+      "model": "resistor",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/R1#a",
+      "kind": "port",
+      "label": "a",
+      "of": "bench/rail-5v/R1",
+      "parent": "bench/rail-5v/R1"
+     },
+     "position": {
+      "x": 0,
+      "y": 240
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/R1#b",
+      "kind": "port",
+      "label": "b",
+      "of": "bench/rail-5v/R1",
+      "parent": "bench/rail-5v/R1"
+     },
+     "position": {
+      "x": 120,
+      "y": 240
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/R2",
+      "kind": "component",
+      "label": "R2 : resistor",
+      "model": "resistor",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/R2#a",
+      "kind": "port",
+      "label": "a",
+      "of": "bench/rail-5v/R2",
+      "parent": "bench/rail-5v/R2"
+     },
+     "position": {
+      "x": 0,
+      "y": 400
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/R2#b",
+      "kind": "port",
+      "label": "b",
+      "of": "bench/rail-5v/R2",
+      "parent": "bench/rail-5v/R2"
+     },
+     "position": {
+      "x": 0,
+      "y": 440
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/C1",
+      "kind": "component",
+      "label": "C1 : capacitor",
+      "model": "capacitor",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/C1#a",
+      "kind": "port",
+      "label": "a",
+      "of": "bench/rail-5v/C1",
+      "parent": "bench/rail-5v/C1"
+     },
+     "position": {
+      "x": 0,
+      "y": 580
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/C1#b",
+      "kind": "port",
+      "label": "b",
+      "of": "bench/rail-5v/C1",
+      "parent": "bench/rail-5v/C1"
+     },
+     "position": {
+      "x": 0,
+      "y": 620
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/C2",
+      "kind": "component",
+      "label": "C2 : capacitor",
+      "model": "capacitor",
+      "parent": false
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/C2#a",
+      "kind": "port",
+      "label": "a",
+      "of": "bench/rail-5v/C2",
+      "parent": "bench/rail-5v/C2"
+     },
+     "position": {
+      "x": 0,
+      "y": 760
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/C2#b",
+      "kind": "port",
+      "label": "b",
+      "of": "bench/rail-5v/C2",
+      "parent": "bench/rail-5v/C2"
+     },
+     "position": {
+      "x": 0,
+      "y": 800
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v#vin",
+      "kind": "boundary",
+      "label": "vin"
+     },
+     "position": {
+      "x": 340,
+      "y": 40
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v#vout",
+      "kind": "boundary",
+      "label": "vout"
+     },
+     "position": {
+      "x": 340,
+      "y": 130
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v#gnd",
+      "kind": "boundary",
+      "label": "gnd"
+     },
+     "position": {
+      "x": 340,
+      "y": 220
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/VIN",
+      "kind": "net",
+      "label": "VIN · 11.999 V"
+     },
+     "position": {
+      "x": 170.0,
+      "y": 220
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/VOUT",
+      "kind": "net",
+      "label": "VOUT · 5.156 V"
+     },
+     "position": {
+      "x": 170.0,
+      "y": 323.5
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/ADJ",
+      "kind": "net",
+      "label": "ADJ · 3.906 V"
+     },
+     "position": {
+      "x": 60.0,
+      "y": 240
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/GND",
+      "kind": "net",
+      "label": "GND · 0 V"
+     },
+     "position": {
+      "x": 170.0,
+      "y": 546
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/VIN>bench/rail-5v#vin",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/VIN",
+      "target": "bench/rail-5v#vin",
+      "terminal": "bench/rail-5v#vin"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/VIN>bench/rail-5v/U1#vin",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/VIN",
+      "target": "bench/rail-5v/U1#vin",
+      "terminal": "bench/rail-5v/U1#vin"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/VIN>bench/rail-5v/C1#a",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/VIN",
+      "target": "bench/rail-5v/C1#a",
+      "terminal": "bench/rail-5v/C1#a"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/VOUT>bench/rail-5v#vout",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/VOUT",
+      "target": "bench/rail-5v#vout",
+      "terminal": "bench/rail-5v#vout"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/VOUT>bench/rail-5v/U1#vout",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/VOUT",
+      "target": "bench/rail-5v/U1#vout",
+      "terminal": "bench/rail-5v/U1#vout"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/VOUT>bench/rail-5v/R1#a",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/VOUT",
+      "target": "bench/rail-5v/R1#a",
+      "terminal": "bench/rail-5v/R1#a"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/VOUT>bench/rail-5v/C2#a",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/VOUT",
+      "target": "bench/rail-5v/C2#a",
+      "terminal": "bench/rail-5v/C2#a"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/ADJ>bench/rail-5v/U1#adj",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/ADJ",
+      "target": "bench/rail-5v/U1#adj",
+      "terminal": "bench/rail-5v/U1#adj"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/ADJ>bench/rail-5v/R1#b",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/ADJ",
+      "target": "bench/rail-5v/R1#b",
+      "terminal": "bench/rail-5v/R1#b"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/ADJ>bench/rail-5v/R2#a",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/ADJ",
+      "target": "bench/rail-5v/R2#a",
+      "terminal": "bench/rail-5v/R2#a"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/GND>bench/rail-5v#gnd",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/GND",
+      "target": "bench/rail-5v#gnd",
+      "terminal": "bench/rail-5v#gnd"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/GND>bench/rail-5v/R2#b",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/GND",
+      "target": "bench/rail-5v/R2#b",
+      "terminal": "bench/rail-5v/R2#b"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/GND>bench/rail-5v/C1#b",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/GND",
+      "target": "bench/rail-5v/C1#b",
+      "terminal": "bench/rail-5v/C1#b"
+     }
+    },
+    {
+     "data": {
+      "id": "bench/rail-5v/GND>bench/rail-5v/C2#b",
+      "kind": "member",
+      "label": "",
+      "source": "bench/rail-5v/GND",
+      "target": "bench/rail-5v/C2#b",
+      "terminal": "bench/rail-5v/C2#b"
+     }
+    }
+   ],
+   "way": {
+    "at": "bench/rail-5v",
+    "in": [],
+    "model": "regulator",
+    "out": [
+     "bench"
+    ]
+   }
+  }
+ },
+ "page": "bench.md",
+ "root": "bench",
+ "walk": {
+  "moments": [
+   {
+    "levels": {
+     "bench/GND": {
+      "level": "unknown",
+      "thresholds": false,
+      "voltage": 0
+     },
+     "bench/V3V3": {
+      "level": "high",
+      "thresholds": [
+       0.8,
+       2.0
+      ],
+      "voltage": 3.281
+     },
+     "bench/V5": {
+      "level": "high",
+      "thresholds": [
+       0.8,
+       2.0
+      ],
+      "voltage": 5.156
+     },
+     "bench/VIN": {
+      "level": "high",
+      "thresholds": [
+       0.8,
+       2.0
+      ],
+      "voltage": 12.0
+     },
+     "bench/rail-3v3/ADJ": {
+      "level": "unknown",
+      "thresholds": false,
+      "voltage": 2.031
+     },
+     "bench/rail-3v3/GND": {
+      "level": "unknown",
+      "thresholds": false,
+      "voltage": 0
+     },
+     "bench/rail-3v3/VIN": {
+      "level": "high",
+      "thresholds": [
+       0.8,
+       2.0
+      ],
+      "voltage": 12.0
+     },
+     "bench/rail-3v3/VOUT": {
+      "level": "high",
+      "thresholds": [
+       0.8,
+       2.0
+      ],
+      "voltage": 3.281
+     },
+     "bench/rail-5v/ADJ": {
+      "level": "unknown",
+      "thresholds": false,
+      "voltage": 3.906
+     },
+     "bench/rail-5v/GND": {
+      "level": "unknown",
+      "thresholds": false,
+      "voltage": 0
+     },
+     "bench/rail-5v/VIN": {
+      "level": "high",
+      "thresholds": [
+       0.8,
+       2.0
+      ],
+      "voltage": 12.0
+     },
+     "bench/rail-5v/VOUT": {
+      "level": "high",
+      "thresholds": [
+       0.8,
+       2.0
+      ],
+      "voltage": 5.156
+     }
+    }
+   }
+  ]
+ }
+}
