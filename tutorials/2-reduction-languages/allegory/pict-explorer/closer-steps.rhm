@@ -47,11 +47,11 @@ export:
 //
 //   pages        a part for each page that has steps, under its file name
 //   a step       a part of its page, named by its line and the operation it
-//                was read as: "6 set-up-pump". Its wiring is `next then
+//                was read as: "17 raise-alarm". Its wiring is `next then
 //                over`, with `then leaves` when it changes something: the
 //                step before it on the page, the step, the things it is
 //                over, the state it leaves each in. It stands for the step.
-//   a block      a part to enter, "5 For each test pump", holding a part for
+//   a block      a part to enter, "6 For each alarm", holding a part for
 //                each member, and in that the member's copy of the body: the
 //                substeps. A block on devices holds a part for each device
 //                first, the lane, and the members' parts in those.
@@ -67,7 +67,10 @@ export:
 // `next` is said by the later step, and the line runs to it from the step
 // before it, across a block's wall where the two are not in the same part.
 // Every step has the stage, so that the one before can be joined on: the
-// first step of a page has it with nothing in it.
+// first step of a page has it with nothing in it. The order is the one
+// Closer's walk takes the steps in, its moments. Where a block is on
+// devices the page means its lanes side by side, and `next` still runs
+// from the last step of one lane to the first of the next.
 // So a page reads down its steps, and each step points into the panel of
 // what it is run against.
 //
@@ -78,15 +81,12 @@ export:
 // alone: where one thing is a part of another, a service on a system, it
 // does not say so, and neither does this.
 
-// The example is Closer's own per-member fixture (examples/per-member,
-// SYNTHETIC there): three pumps of two subkinds on a bench, a block read
-// once for each, the same steps unrolled by hand, and repeats Closer does
-// not expand. It is cut from Closer's saved reference outputs of that
-// fixture (closer-exports/references/legacy/per-member, commit fa53bf12)
-// down to the keys listed. That saved record is older than the record
-// Closer writes now, which also carries the compile's `repeats` and each
-// reading's `member`: the two are taken here from the compile saved beside
-// it (compile.json), as Closer's refinement/record takes them.
+// The example is the record Closer wrote of its own lanes fixture
+// (closer_exports/run/tests/lanes, SYNTHETIC there): five alarms raised and
+// cleared on two benches, once a lane a bench and once one after another,
+// and presses powered, forced and wiped each in turn. It was written by the
+// command above from a Closer runtime built at commit 40f7c5dc, and then
+// cut down to the keys listed.
 runtime_path.def example: "closer-steps-record.json"
 
 fun checked(record :: Map) :: Map:
@@ -365,7 +365,7 @@ fun unshown(record :: Map) :: List:
      t["name"]).sort()
 
 // racket closer-steps.rhm [refinement.json] opens the picture of a record,
-// or of the example: Closer's per-member pages and their pumps.
+// or of the example: Closer's alarms on two benches, and its presses.
 module main:
   import:
     lib("racket/base.rkt").#{current-command-line-arguments} as arguments
@@ -377,111 +377,119 @@ module main:
 module test:
   def record = read_record(example)
   def sc = scene_of(record)
-  def block = "5 For each test pump"
+  def block = "16 For each alarm, on each rig"
   fun wiring(name :: String, ...) :: Wiring:
     part_at(sc.root, sc.at(name, ...).path).contents[0]
-  fun names_in(name :: String, ...) :: List:
-    members(sc, sc.at(name, ...).path).map(fun (p): (part_at(sc.root, p) :~ Part).name)
+  // The names of the parts in a part of a scene.
+  fun inside(s :: Scene, name :: String, ...) :: List:
+    members(s, s.at(name, ...).path).map(fun (p): (part_at(s.root, p) :~ Part).name)
 
-  // The pages that have steps, and the materials beside them.
-  check names_in() ~is ["pages", "materials"]
-  check names_in("pages") ~is ["a-repeat", "b-unrolled", "c-diagnostics", "d-pressure"]
+  // The pages that have steps, and the materials beside them. Every thing
+  // has a part, and every step is over a thing that has one.
+  check inside(sc) ~is ["pages", "materials"]
+  check inside(sc, "pages") ~is ["a-lanes", "b-one-by-one", "c-until", "d-stuck", "f-wipe"]
   check unshown(record) ~is []
+  check loose(record) ~is []
 
-  // A block is entered for its members, and a member for its copy of the body.
-  check names_in("pages", "a-repeat") ~is [block]
-  check names_in("pages", "a-repeat", block) ~is ["alpha", "bravo", "charlie"]
-  check names_in("pages", "a-repeat", block, "bravo") ~is ["6 set-up-pump", "8 measure-flow", "11 release-pump"]
+  // A line said of each member of a set is a part holding a step a member.
+  check inside(sc, "pages", "a-lanes") ~is ["15 start-bench", block, "19 stop-bench"]
+  check inside(sc, "pages", "a-lanes", "15 start-bench") ~is ["bench-1", "bench-2"]
+  // A block on devices is entered for its lanes, a lane for its members,
+  // and a member for its copy of the body: the substeps.
+  check inside(sc, "pages", "a-lanes", block) ~is ["bench-1", "bench-2"]
+  check inside(sc, "pages", "a-lanes", block, "bench-1") ~is ["a-1", "a-2", "a-3"]
+  check inside(sc, "pages", "a-lanes", block, "bench-2") ~is ["a-4", "a-5"]
+  check inside(sc, "pages", "a-lanes", block, "bench-2", "a-4") ~is ["17 raise-alarm", "18 clear-alarm"]
   check:
-    key_of(sc, sc.at("pages", "a-repeat", block, "alpha", "6 set-up-pump").path)
-    ~is "procedure/pages/a-repeat/5 For each test pump/alpha/6 set-up-pump"
-  check sc.names["procedure/pages/a-repeat/5 For each test pump/alpha/6 set-up-pump"] ~is #'#{statement:a-repeat.md:6#1}
-  // The same steps written out by hand are nine steps of the page.
-  check names_in("pages", "b-unrolled").length() ~is 9
-  // A repeat Closer does not expand has no copy: its body is a step of the page.
-  check names_in("pages", "c-diagnostics") ~is ["6 set-up-pump", "9 set-up-pump", "10 measure-flow"]
+    key_of(sc, sc.at("pages", "a-lanes", block, "bench-2", "a-4", "17 raise-alarm").path)
+    ~is "procedure/pages/a-lanes/16 For each alarm, on each rig/bench-2/a-4/17 raise-alarm"
+  check:
+    sc.names["procedure/pages/a-lanes/16 For each alarm, on each rig/bench-2/a-4/17 raise-alarm"]
+    ~is #'#{statement:a-lanes.md:17#9}
+  // A block on no devices is entered for its members.
+  check inside(sc, "pages", "b-one-by-one") ~is ["5 start-bench", "6 For each alarm", "9 stop-bench"]
+  check inside(sc, "pages", "b-one-by-one", "6 For each alarm") ~is ["a-1", "a-2", "a-3", "a-4", "a-5"]
 
   // A step is over its things and leaves one of them in a state. A page's
   // first step follows nothing.
-  def first = wiring("pages", "a-repeat", block, "alpha", "6 set-up-pump")
+  def first = wiring("pages", "a-lanes", "15 start-bench", "bench-1")
   check first.names ~is ["next", "over", "leaves"]
   check first.relations[0].pairs() ~is []
+  check first.relations[1].pairs() ~is [[#'#{statement:a-lanes.md:15#1}, #'#{thing:bench-1}]]
+  check first.relations[2].pairs() ~is [[#'#{thing:bench-1}, #'ON]]
+  // Every other step follows the one taken before it on the page: into a
+  // block from the step before the block,
+  def raise = wiring("pages", "a-lanes", block, "bench-1", "a-1", "17 raise-alarm")
+  check raise.relations[0].pairs() ~is [[#'#{statement:a-lanes.md:15#2}, #'#{statement:a-lanes.md:17#3}]]
   check:
-    first.relations[1].pairs()
-    ~is [[#'#{statement:a-repeat.md:6#1}, #'#{thing:alpha}], [#'#{statement:a-repeat.md:6#1}, #'#{thing:bench-1}]]
-  check first.relations[2].pairs() ~is [[#'#{thing:alpha}, #'READY]]
-  // Every other step follows the one taken before it on the page,
-  def second = wiring("pages", "a-repeat", block, "alpha", "8 measure-flow")
-  check second.names ~is ["next", "over"]
-  check second.relations[0].pairs() ~is [[#'#{statement:a-repeat.md:6#1}, #'#{statement:a-repeat.md:8#2}]]
-  // from one member's copy into the next member's.
+    raise.relations[1].pairs()
+    ~is [[#'#{statement:a-lanes.md:17#3}, #'#{thing:a-1}], [#'#{statement:a-lanes.md:17#3}, #'#{thing:bench-1}]]
+  // and into a lane from the last step of the lane the walk took before it.
   check:
-    wiring("pages", "a-repeat", block, "bravo", "6 set-up-pump").relations[0].pairs()
-    ~is [[#'#{statement:a-repeat.md:11#3}, #'#{statement:a-repeat.md:6#4}]]
+    wiring("pages", "a-lanes", block, "bench-2", "a-4", "17 raise-alarm").relations[0].pairs()
+    ~is [[#'#{statement:a-lanes.md:18#8}, #'#{statement:a-lanes.md:17#9}]]
+  // A step the walk does not take changes nothing, and leaves nothing.
+  check wiring("pages", "d-stuck", "5 force-press", "press-1").names ~is ["next", "over"]
   // No step follows a step of another page.
-  check wiring("pages", "b-unrolled", "5 set-up-pump").relations[0].pairs() ~is []
+  check wiring("pages", "b-one-by-one", "5 start-bench").relations[0].pairs() ~is []
 
-  // The materials are the kinds, and a thing is a part of its kind.
-  check names_in("materials") ~is ["Pump", "Bench"]
-  check names_in("materials", "Pump") ~is ["PistonPump", "ScrewPump", "GearPump", "echo"]
-  check names_in("materials", "Pump", "PistonPump") ~is ["alpha", "bravo"]
-  check sc.names["procedure/materials/Pump/PistonPump/alpha"] ~is #'#{thing:alpha}
-  // A thing holds every step over it, on whatever page,
-  def alpha = wiring("materials", "Pump", "PistonPump", "alpha")
-  check alpha.names ~is ["over", "is"]
-  check alpha.relations[0].sources(#'#{thing:alpha}).length() ~is 9
-  check alpha.relations[1].pairs() ~is [[#'#{thing:alpha}, #'#{kind:PistonPump}]]
-  check wiring("materials", "Bench", "bench-1").relations[0].sources(#'#{thing:bench-1}).length() ~is 30
-  // and a thing no step is over is still a part of its kind.
-  check wiring("materials", "Pump", "ScrewPump", "delta").names ~is ["is"]
+  // The materials are the kinds, a kind under a kind is a part of it, and
+  // a thing is a part of its kind.
+  check inside(sc, "materials") ~is ["Bench", "Alarm", "Machine"]
+  check inside(sc, "materials", "Machine") ~is ["Press"]
+  check inside(sc, "materials", "Machine", "Press") ~is ["press-1", "press-2"]
+  check sc.names["procedure/materials/Machine/Press/press-1"] ~is #'#{thing:press-1}
+  // A thing holds every step over it, on whatever page.
+  def bench = wiring("materials", "Bench", "bench-1")
+  check bench.names ~is ["over", "is"]
+  check bench.relations[0].sources(#'#{thing:bench-1}).length() ~is 20
+  check bench.relations[1].pairs() ~is [[#'#{thing:bench-1}, #'#{kind:Bench}]]
+  check wiring("materials", "Bench", "bench-2").relations[0].sources(#'#{thing:bench-2}).length() ~is 6
+  check wiring("materials", "Alarm", "a-1").relations[0].sources(#'#{thing:a-1}).length() ~is 4
 
   // A step and a thing each say their share of `over`: the share an
   // explorer draws as a line from the step to the thing it is run against.
-  check [#'#{statement:a-repeat.md:6#1}, #'#{thing:alpha}] in alpha.relations[0].pairs() ~is #true
-  check [#'#{statement:a-repeat.md:6#4}, #'#{thing:alpha}] in alpha.relations[0].pairs() ~is #false
+  check [#'#{statement:a-lanes.md:17#3}, #'#{thing:bench-1}] in bench.relations[0].pairs() ~is #true
+  check [#'#{statement:a-lanes.md:17#9}, #'#{thing:bench-1}] in bench.relations[0].pairs() ~is #false
 
-  // What the record says of a step: the state it needs, and the step that left it.
-  def said :: Map = told(record)["procedure/pages/a-repeat/5 For each test pump/alpha/11 release-pump"]
-  check said["sentence"] ~is "release the pump on bench-1 · alpha"
-  check said["over"] ~is [["pump", "alpha"], ["bench", "bench-1"]]
-  check said["leaves"] ~is [["alpha", "READY", "IDLE"]]
-  check said["needs"] ~is [["Pump", "READY", "procedure/pages/a-repeat/5 For each test pump/alpha/6 set-up-pump"]]
+  // What the record says of a step: the states it needs, and the step that left each.
+  def lane = "procedure/pages/a-lanes/16 For each alarm, on each rig/bench-1/a-1/"
+  def said :: Map = told(record)[lane ++ "18 clear-alarm"]
+  check said["sentence"] ~is "clear the alarm on the bench · a-1"
+  check said["over"] ~is [["alarm", "a-1"], ["bench", "bench-1"]]
+  check said["leaves"] ~is [["a-1", "SOUNDING", "QUIET"]]
+  check:
+    said["needs"]
+    ~is [["Alarm", "SOUNDING", lane ++ "17 raise-alarm"],
+         ["Bench", "ON", "procedure/pages/a-lanes/15 start-bench/bench-1"]]
   check said["standing"] ~is "valid by the walk"
-  // "the pump", where no pump is named, is a kind's own referent and no material.
-  check:
-    loose(record)
-    ~is [["procedure/pages/c-diagnostics/6 set-up-pump", "pump", "pump"],
-         ["procedure/pages/c-diagnostics/9 set-up-pump", "pump", "pump"],
-         ["procedure/pages/c-diagnostics/10 measure-flow", "pump", "pump"]]
+  check (told(record)["procedure/pages/d-stuck/5 force-press/press-1"] :~ Map)["standing"] ~is "1 issue at this step"
 
-  // A block on devices has a lane for each device, and a line said of each
-  // member is a part of one step a member. The record is in the shape
-  // Closer's own run/tests/lanes pages are read to.
-  fun step(line, moment, operation, member, bench) :: Map:
-    {"id": "statement:a-lanes.md:" +& line +& "#" +& moment, "file": "a-lanes.md", "line": line, "moment": moment,
-     "operation": operation, "read": #true, "member": member,
-     "bindings": [{"role": "bench", "thing": bench}], "changes": []}
-  def lanes:
-    scene_of({"schema": "closer.refinement", "version": 1,
-              "nodes": [{"level": "kind", "name": "Bench"},
-                        {"level": "thing", "name": "bench-1", "kind": "Bench"},
-                        {"level": "thing", "name": "bench-2", "kind": "Bench"}],
-              "occurrences": [step(15, 1, "start-bench", "bench-1", "bench-1"), step(15, 2, "start-bench", "bench-2", "bench-2"),
-                              step(17, 3, "raise-alarm", "a-1", "bench-1"), step(18, 4, "clear-alarm", "a-1", "bench-1"),
-                              step(17, 5, "raise-alarm", "a-2", "bench-2"), step(18, 6, "clear-alarm", "a-2", "bench-2")],
-              "repeats": [{"file": "a-lanes.md", "line": 16, "text": "For each alarm, on each rig:", "body": [17, 18],
-                           "members": ["a-1", "a-2"],
-                           "lanes": [{"device": "bench-1", "members": ["a-1"]}, {"device": "bench-2", "members": ["a-2"]}]}]})
-  check expression(lanes, lanes.at("pages", "a-lanes")) ~is "nest(procedure(pages(a-lanes(15 start-bench, 16 For each alarm, on each rig))))"
-  check:
-    expression(lanes, lanes.at("pages", "a-lanes", "15 start-bench"))
-    ~is "nest(procedure(pages(a-lanes(15 start-bench(bench-1, bench-2)))))"
-  check:
-    expression(lanes, lanes.at("pages", "a-lanes", "16 For each alarm, on each rig", "bench-2"))
-    ~is "nest(procedure(pages(a-lanes(16 For each alarm, on each rig(bench-2(a-2))))))"
-  check:
-    lanes.names["procedure/pages/a-lanes/16 For each alarm, on each rig/bench-2/a-2/17 raise-alarm"]
-    ~is #'#{statement:a-lanes.md:17#5}
+  // What the example does not have, in a record of the same shape: a
+  // repeat Closer does not expand, a line taken twice, "the pump" where no
+  // pump is named, a thing no step is over, and a thing of no kind.
+  fun step(line, moment, pump) :: Map:
+    {"id": "statement:c.md:" +& line +& "#" +& moment, "file": "c.md", "line": line, "moment": moment,
+     "operation": "set-up-pump", "read": #true, "bindings": [{"role": "pump", "thing": pump}], "changes": []}
+  def other:
+    {"schema": "closer.refinement", "version": 1,
+     "nodes": [{"level": "kind", "name": "Pump"},
+               {"level": "thing", "name": "alpha", "kind": "Pump"},
+               {"level": "thing", "name": "delta", "kind": "Pump"},
+               {"level": "thing", "name": "spare"}],
+     "occurrences": [step(6, 1, "pump"), step(9, 2, "alpha"), step(9, 3, "alpha")],
+     "repeats": [{"file": "c.md", "line": 5, "text": "For each spare pump:", "body": [6], "members": [], "expanded": #false}]}
+  def small = scene_of(other)
+  // The repeat has no copy: its body is a step of the page. Two takes of
+  // one line are told apart by their moment.
+  check inside(small, "pages", "c") ~is ["6 set-up-pump", "9 set-up-pump @2", "9 set-up-pump @3"]
+  // A kind's own referent is no material,
+  check loose(other) ~is [["procedure/pages/c/6 set-up-pump", "pump", "pump"]]
+  // a thing no step is over is still a part of its kind,
+  check inside(small, "materials", "Pump") ~is ["alpha", "delta"]
+  check (part_at(small.root, small.at("materials", "Pump", "delta").path).contents[0] :~ Wiring).names ~is ["is"]
+  // and a thing with neither a step nor a kind has nothing said of it.
+  check unshown(other) ~is ["spare"]
 
   // Another record is refused, saying what it is.
   check scene_of({"schema": "closer.graph-data", "version": 1}) ~throws "closer.refinement 1"
