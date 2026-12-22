@@ -1,0 +1,487 @@
+#lang rhombus
+
+import:
+  rhombus/json
+  rhombus/runtime_path
+  // runtime_path reads its string at the phase above this one.
+  rhombus/meta open
+  lib("racket/file.rkt").#{file->string} as file_to_string
+  "nest.rhm" open
+  "picture.rhm" open
+  "../../../../rhombus-redex/relations.rhm": expose: Relation; Domain
+
+export:
+  example
+  read_record
+  scene_of
+  told
+  loose
+  unshown
+
+// A Closer procedure, as a scene: every step and substep of its pages, and
+// the materials the steps are run against.
+//
+// Closer writes what it read of a folder of pages as a refinement record,
+// the record its Operations Graph is drawn from:
+//
+//   racket -l- closer_exports/refinement/refine.rhm PAGES --out DIR
+//
+// This reads DIR/refinement.json and nothing else of Closer: no module of
+// Closer is imported here. What is read of it:
+//
+//   schema, version   "closer.refinement", 1; anything else is refused
+//   occurrences       the steps, one for each time a line is taken:
+//                     {id, file, line, moment, operation, sentence, read,
+//                     issues, walk_status, member, bindings: [{role, thing}],
+//                     changes: [{thing, from, to}]}. `moment` is the order.
+//   repeats           the "For each NOUN[, on each DEVICE]:" blocks: {file,
+//                     line, text, body: [lines], members, lanes: [{device,
+//                     members}]}. A step whose line is in a body and whose
+//                     member is of the block is that member's copy of it.
+//   nodes             those of level "thing" {name, kind} and of level
+//                     "kind" {name, parent}: the materials and their kinds
+//   flows.flows       {kind, state, occurrence_links: [{from, to}]}: a state
+//                     one step leaves that a later step needs
+//
+// What it becomes:
+//
+//   pages        a part for each page that has steps, under its file name
+//   a step       a part of its page, named by its line and the operation it
+//                was read as: "6 set-up-pump". Its wiring is `next then
+//                over`, with `then leaves` when it changes something: the
+//                step before it on the page, the step, the things it is
+//                over, the state it leaves each in. It stands for the step.
+//   a block      a part to enter, "5 For each test pump", holding a part for
+//                each member, and in that the member's copy of the body: the
+//                substeps. A block on devices holds a part for each device
+//                first, the lane, and the members' parts in those.
+//   each         a line said of each member of a set ("start each rig") is a
+//                part holding one step for each member, under its name
+//   materials    a part holding the kinds no kind is above. A kind is a part
+//                holding the kinds under it and then its own things.
+//   a thing      a part of its kind. Its wiring is `over then is`: the steps
+//                over it, the thing, its kind. It stands for the thing.
+//
+// `over` is held by the step's part and by the thing's part, each saying its
+// share: the share an explorer draws as a line from the step to the thing.
+// `next` is said by the later step, and the line runs to it from the step
+// before it, across a block's wall where the two are not in the same part.
+// Every step has the stage, so that the one before can be joined on: the
+// first step of a page has it with nothing in it.
+// So a page reads down its steps, and each step points into the panel of
+// what it is run against.
+//
+// Not carried over yet: a page's headings, the rows a page writes under a
+// step ("takes: 20 s"), and what the record says of a block as a claim
+// (`quantified`). A state one step leaves that another needs is not a line:
+// `told` says it of the step that needs it. The record nests things by kind
+// alone: where one thing is a part of another, a service on a system, it
+// does not say so, and neither does this.
+
+// The example is Closer's own per-member fixture (examples/per-member,
+// SYNTHETIC there): three pumps of two subkinds on a bench, a block read
+// once for each, the same steps unrolled by hand, and repeats Closer does
+// not expand. It is cut from Closer's saved reference outputs of that
+// fixture (closer-exports/references/legacy/per-member, commit fa53bf12)
+// down to the keys listed. That saved record is older than the record
+// Closer writes now, which also carries the compile's `repeats` and each
+// reading's `member`: the two are taken here from the compile saved beside
+// it (compile.json), as Closer's refinement/record takes them.
+runtime_path.def example: "closer-steps-record.json"
+
+fun checked(record :: Map) :: Map:
+  unless record.get("schema", #false) == "closer.refinement" && record.get("version", #false) == 1
+  | error(~who: #'scene_of,
+          "not a record this reads (closer.refinement 1): schema " +& record.get("schema", #false)
+            +& ", version " +& record.get("version", #false))
+  record
+
+fun read_record(file) :: Map:
+  checked(json.from_string(to_string(file_to_string(file))))
+
+fun element(id :: String) :: Symbol: Symbol.from_string(id)
+fun thing(name :: String) :: Symbol: element("thing:" ++ name)
+// A list where the record has one. JSON's null is not one.
+fun listed(v) :: List: if v is_a List | v | []
+fun distinct(xs :: List) :: List:
+  for values(seen :~ List = []) (x in xs): if x in seen | seen | seen.add(x)
+
+// A relation between domains that hold what is listed for them.
+fun related(name :: String, [from_name, from :: List], [to_name, to :: List], pairs :: List) :: Relation:
+  Relation.from_pairs(name, Domain(from_name, from), Domain(to_name, to), pairs)
+
+// A part with wiring in it. Each stage is [the name it is written with, the relation].
+fun wired(name :: String, stages :: List) :: Part:
+  Part(name, [Wiring(stages.map(fun ([_, r]): r), stages.map(fun ([n, _]): n))])
+
+// The steps in the order they are taken.
+fun steps(record :: Map) :: List:
+  listed(record.get("occurrences", [])).sort(fun (a :: Map, b :: Map): a["moment"] < b["moment"])
+
+fun nodes(record :: Map, level :: String) :: List:
+  for List (n :: Map in listed(record.get("nodes", []))):
+    keep_when n.get("level", #false) == level
+    n
+
+fun member_of(o :: Map): o.get("member", #false) is_a String && o["member"] != "" && o["member"]
+fun is_read(o :: Map): o.get("read", #true) != #false && o.get("operation", #false) is_a String
+
+// [role, name of the thing] for each thing the step is over.
+fun over_of(o :: Map) :: List:
+  for List (b :: Map in listed(o.get("bindings", []))):
+    keep_when b.get("thing", #false) is_a String
+    [if b.get("role", #false) is_a String | b["role"] | "", b["thing"]]
+
+// [name of the thing, the state before or #false, the state after].
+fun leaves_of(o :: Map) :: List:
+  for List (c :: Map in listed(o.get("changes", []))):
+    keep_when c.get("thing", #false) is_a String && c.get("to", #false) is_a String
+    [c["thing"], c.get("from", #false) is_a String && c["from"], c["to"]]
+
+// The block a step is a copy of the body of, or #false.
+fun block_of(o :: Map, repeats :: List):
+  def m = member_of(o)
+  m && (for any (r :: Map in repeats):
+          r.get("file", #false) == o["file"] && o["line"] in listed(r.get("body", []))
+            && m in listed(r.get("members", [])) && r)
+
+fun step_name(o :: Map) :: String:
+  to_string(o["line"]) ++ " " ++ (if is_read(o) | o["operation"] | "not read")
+
+fun block_name(r :: Map) :: String:
+  def text :: String = if r.get("text", #false) is_a String | r["text"] | "For each"
+  to_string(r["line"]) ++ " " ++ (if text.ends_with(":") | text.substring(0 .. (text.length() - 1)) | text)
+
+// The step's part. `before` is the step taken before it on its page, or #false.
+fun step_part(name :: String, o :: Map, before) :: Part:
+  def s = element(o["id"])
+  def over :: List = distinct(over_of(o).map(fun ([_, t]): thing(t)))
+  def left :: List = leaves_of(o).map(fun ([t, _, to]): [thing(t), element(to)])
+  def things :: List = distinct(over ++ left.map(fun ([t, _]): t))
+  wired(name,
+        [["next", (if before
+                   | related("next", ["Step", [element(before["id"])]], ["Step", [s]], [[element(before["id"]), s]])
+                   | related("next", ["Step", []], ["Step", [s]], []))],
+         ["over", related("over", ["Step", [s]], ["Thing", things], over.map(fun (t): [s, t]))],
+         & (if left == []
+            | []
+            | [["leaves", related("leaves", ["Thing", things], ["State", distinct(left.map(fun ([_, to]): to))], left)]])])
+
+// Names that would be the same in one part are told apart by their moment.
+fun unique(named :: List) :: List:
+  for List ([name, o :: Map, & rest] in named):
+    def times = (for values(n = 0) ([other, & _] in named): if other == name | n + 1 | n)
+    [if times > 1 | name ++ " @" +& o["moment"] | name, o, & rest]
+
+// [[part, names], ...] as [the parts, all the names].
+fun together(made :: List) :: List:
+  [made.map(fun ([part, _]): part),
+   for values(all :~ Map = {}) ([_, names :: Map] in made): all ++ names]
+
+// Steps as parts under `key`, each named by `name_of`: [parts, what they stand for].
+fun step_parts(key :: String, of :: List, name_of, before :: Map) :: List:
+  def named = unique(of.map(fun (o :: Map): [name_of(o), o]))
+  [named.map(fun ([name, o :: Map]): step_part(name, o, before.get(o["id"], #false))),
+   for Map ([name, o :: Map] in named): values(key ++ "/" ++ name, element(o["id"]))]
+
+// A block's part: a part for each member, in a part for its device where
+// the block is on devices. `of` are the copies of its body, in order.
+fun block_part(name :: String, under :: String, block :: Map, of :: List, before :: Map) :: List:
+  def key = under ++ "/" ++ name
+  def members :: List:
+    for List (m in listed(block.get("members", []))):
+      keep_when (for any (o :: Map in of): o["member"] == m)
+      m
+  fun copy(key :: String, m :: String) :: List:
+    def theirs :: List:
+      for List (o :: Map in of):
+        keep_when o["member"] == m
+        o
+    def [parts, names] = step_parts(key ++ "/" ++ m, theirs, step_name, before)
+    [Part(m, parts), names]
+  def lanes :: List:
+    for List (l :: Map in listed(block.get("lanes", []))):
+      keep_when l.get("device", #false) is_a String
+      keep_when (for any (m in listed(l.get("members", []))): m in members)
+      l
+  def [parts, names]:
+    together(if lanes == []
+             | members.map(fun (m): copy(key, m))
+             | for List (l :: Map in lanes):
+                 def [copies, theirs]:
+                   together(for List (m in listed(l["members"])):
+                              keep_when m in members
+                              copy(key ++ "/" ++ l["device"], m))
+                 [Part(l["device"], copies), theirs])
+  [Part(name, parts), names]
+
+// How many of the first of `rest` are `same`.
+fun leading(rest :: List, same) :: Int:
+  for values(n = 0) (x in rest):
+    break_when !same(x)
+    n + 1
+
+// A page's part: its steps, its blocks and the lines said of each member.
+fun page_part(under :: String, file :: String, mine :: List, repeats :: List, before :: Map) :: List:
+  def name = if file.ends_with(".md") | file.substring(0 .. (file.length() - 3)) | file
+  def key = under ++ "/" ++ name
+  // [[name, its first step, what makes its part from the name], ...]
+  fun items(rest :: List, done :: List) :: List:
+    match rest
+    | []: done
+    | [o :: Map, & _]:
+        def block = block_of(o, repeats)
+        def n:
+          cond
+          | block: leading(rest, fun (x :: Map): block_of(x, repeats) == block)
+          | member_of(o): leading(rest, fun (x :: Map): x["line"] == o["line"] && member_of(x) && !block_of(x, repeats))
+          | ~else: 1
+        def of = rest.take(n)
+        def make:
+          cond
+          | block: fun (name): block_part(name, key, block, of, before)
+          | n > 1:
+              fun (name):
+                def [parts, names] = step_parts(key ++ "/" ++ name, of, fun (x :: Map): x["member"], before)
+                [Part(name, parts), names]
+          | ~else:
+              fun (name): [step_part(name, o, before.get(o["id"], #false)), {key ++ "/" ++ name: element(o["id"])}]
+        items(rest.drop(n), done.add([if block | block_name(block) | step_name(o), o, make]))
+  def [parts, names] = together(unique(items(mine, [])).map(fun ([name, _, make]): make(name)))
+  [Part(name, parts), names]
+
+// The materials: the kinds as parts, and in each the things of that kind.
+// `over` maps the name of a thing to the steps over it.
+fun materials_part(key :: String, record :: Map, over :: Map) :: List:
+  def kinds = nodes(record, "kind")
+  def things = nodes(record, "thing")
+  def known :: List = kinds.map(fun (k :: Map): k["name"])
+  fun thing_part(key :: String, t :: Map) :: List:
+    def e = thing(t["name"])
+    def kind = t.get("kind", #false) is_a String && element("kind:" ++ t["kind"])
+    def of :: List = over.get(t["name"], [])
+    def stages:
+      [& (if of == [] | [] | [["over", related("over", ["Step", of], ["Thing", [e]], of.map(fun (s): [s, e]))]]),
+       & (if kind | [["is", related("is", ["Thing", [e]], ["Kind", [kind]], [[e, kind]])]] | [])]
+    [stages != [] && wired(t["name"], stages), {key ++ "/" ++ t["name"]: e}]
+  fun shown(made :: List) :: List:
+    together(for List ([part, names] in made):
+               keep_when part
+               [part, names])
+  fun kind_part(under :: String, k :: Map) :: List:
+    def key = under ++ "/" ++ k["name"]
+    def [parts :: List, names] = shown((for List (c :: Map in kinds):
+                                          keep_when c.get("parent", #false) == k["name"]
+                                          kind_part(key, c))
+                                         ++ (for List (t :: Map in things):
+                                               keep_when t.get("kind", #false) == k["name"]
+                                               thing_part(key, t)))
+    unless distinct(parts.map(fun (p :: Part): p.name)).length() == parts.length()
+    | error(~who: #'scene_of, "a thing of " ++ k["name"] ++ " is named as a kind under it is")
+    [parts != [] && Part(k["name"], parts), names]
+  def [parts :: List, names] = shown((for List (k :: Map in kinds):
+                                        keep_when !(k.get("parent", #false) in known)
+                                        kind_part(key, k))
+                                       ++ (for List (t :: Map in things):
+                                             keep_when !(t.get("kind", #false) in known)
+                                             thing_part(key, t)))
+  [parts != [] && Part("materials", parts), names]
+
+// [the root, what the parts stand for, the key of each step's part by its id].
+fun build(record :: Map) :: List:
+  def all = steps(checked(record))
+  when all == [] | error(~who: #'scene_of, "the record has no step")
+  def repeats = listed(record.get("repeats", []))
+  def files :: List = distinct(all.map(fun (o :: Map): o["file"]))
+  fun on(file) :: List:
+    for List (o :: Map in all):
+      keep_when o["file"] == file
+      o
+  def before :: Map:
+    for values(m :~ Map = {}) (file in files):
+      m ++ (for Map (o :: Map in on(file).drop(1), p in on(file)): values(o["id"], p))
+  def over :: Map:
+    for values(m :~ Map = {}) (o :: Map in all):
+      for values(m :~ Map = m) (t in distinct(over_of(o).map(fun ([_, t]): t))):
+        m ++ {t: (m.get(t, []) :~ List).add(element(o["id"]))}
+  def [pages, step_names :: Map] = together(for List (file in files): page_part("procedure/pages", file, on(file), repeats, before))
+  def [materials, thing_names :: Map] = materials_part("procedure/materials", record, over)
+  [Part("procedure", [Part("pages", pages), & (if materials | [materials] | [])]),
+   step_names ++ thing_names,
+   for Map ((key, e) in step_names): values(to_string(e), key)]
+
+fun scene_of(record :: Map) :: Scene:
+  def [root, names, _] = build(record)
+  Scene(root, {}, {}, names)
+
+// What the record says of each step, by the key of the step's part:
+//   "sentence"   the line as it was read, with its member
+//   "operation"  the operation it was read as, or #false
+//   "standing"   how it stands by the walk, in Closer's words
+//   "over"       [[role, thing], ...]
+//   "leaves"     [[thing, the state before or #false, the state after], ...]
+//   "needs"      [[kind, state, the key of the step that left it], ...]
+fun told(record :: Map) :: Map:
+  def [_, _, keys :: Map] = build(record)
+  def needs :: Map:
+    for values(m :~ Map = {}) (f :: Map in listed((record.get("flows", {}) :~ Map).get("flows", []))):
+      for values(m :~ Map = m) (l :: Map in listed(f.get("occurrence_links", []))):
+        if l.get("from", #false) in keys && l.get("to", #false) in keys
+        | m ++ {l["to"]: (m.get(l["to"], []) :~ List).add([f.get("kind", #false), f.get("state", #false), keys[l["from"]]])}
+        | m
+  for Map (o :: Map in steps(record)):
+    def issues = listed(o.get("issues", [])).length()
+    values(keys[o["id"]],
+           {"sentence": o.get("sentence", #false) is_a String && o["sentence"],
+            "operation": is_read(o) && o["operation"],
+            "standing": (cond
+                         | !is_read(o): "not read"
+                         | issues > 0: issues +& (if issues == 1 | " issue" | " issues") ++ " at this step"
+                         | o.get("walk_status", #false) == "valid": "valid by the walk"
+                         | o.get("walk_status", #false) is_a String: o["walk_status"]
+                         | ~else: "not captured"),
+            "over": over_of(o),
+            "leaves": leaves_of(o),
+            "needs": needs.get(o["id"], [])})
+
+// What a step is over that is no material of the record, a kind's own
+// referent ("the pump" with no pump named): [[the step's key, role, thing], ...].
+fun loose(record :: Map) :: List:
+  def [_, _, keys :: Map] = build(record)
+  def known :: List = nodes(record, "thing").map(fun (t :: Map): t["name"])
+  for List:
+    each o :: Map in steps(record)
+    each [role, t] in over_of(o)
+    keep_when !(t in known)
+    [keys[o["id"]], role, t]
+
+// The things the scene has no part for: no step is over them and the
+// record gives them no kind.
+fun unshown(record :: Map) :: List:
+  def [_, names :: Map, _] = build(record)
+  def stood :: List = names.values()
+  (for List (t :: Map in nodes(record, "thing")):
+     keep_when !(thing(t["name"]) in stood)
+     t["name"]).sort()
+
+// racket closer-steps.rhm [refinement.json] opens the picture of a record,
+// or of the example: Closer's per-member pages and their pumps.
+module main:
+  import:
+    lib("racket/base.rkt").#{current-command-line-arguments} as arguments
+    "viewer.rhm".run
+  def args :: Array = arguments()
+  run(scene_of(read_record(if args.length() > 0 | to_string(args[0]) | example)))
+
+// Run with: raco test closer-steps.rhm
+module test:
+  def record = read_record(example)
+  def sc = scene_of(record)
+  def block = "5 For each test pump"
+  fun wiring(name :: String, ...) :: Wiring:
+    part_at(sc.root, sc.at(name, ...).path).contents[0]
+  fun names_in(name :: String, ...) :: List:
+    members(sc, sc.at(name, ...).path).map(fun (p): (part_at(sc.root, p) :~ Part).name)
+
+  // The pages that have steps, and the materials beside them.
+  check names_in() ~is ["pages", "materials"]
+  check names_in("pages") ~is ["a-repeat", "b-unrolled", "c-diagnostics", "d-pressure"]
+  check unshown(record) ~is []
+
+  // A block is entered for its members, and a member for its copy of the body.
+  check names_in("pages", "a-repeat") ~is [block]
+  check names_in("pages", "a-repeat", block) ~is ["alpha", "bravo", "charlie"]
+  check names_in("pages", "a-repeat", block, "bravo") ~is ["6 set-up-pump", "8 measure-flow", "11 release-pump"]
+  check:
+    key_of(sc, sc.at("pages", "a-repeat", block, "alpha", "6 set-up-pump").path)
+    ~is "procedure/pages/a-repeat/5 For each test pump/alpha/6 set-up-pump"
+  check sc.names["procedure/pages/a-repeat/5 For each test pump/alpha/6 set-up-pump"] ~is #'#{statement:a-repeat.md:6#1}
+  // The same steps written out by hand are nine steps of the page.
+  check names_in("pages", "b-unrolled").length() ~is 9
+  // A repeat Closer does not expand has no copy: its body is a step of the page.
+  check names_in("pages", "c-diagnostics") ~is ["6 set-up-pump", "9 set-up-pump", "10 measure-flow"]
+
+  // A step is over its things and leaves one of them in a state. A page's
+  // first step follows nothing.
+  def first = wiring("pages", "a-repeat", block, "alpha", "6 set-up-pump")
+  check first.names ~is ["next", "over", "leaves"]
+  check first.relations[0].pairs() ~is []
+  check:
+    first.relations[1].pairs()
+    ~is [[#'#{statement:a-repeat.md:6#1}, #'#{thing:alpha}], [#'#{statement:a-repeat.md:6#1}, #'#{thing:bench-1}]]
+  check first.relations[2].pairs() ~is [[#'#{thing:alpha}, #'READY]]
+  // Every other step follows the one taken before it on the page,
+  def second = wiring("pages", "a-repeat", block, "alpha", "8 measure-flow")
+  check second.names ~is ["next", "over"]
+  check second.relations[0].pairs() ~is [[#'#{statement:a-repeat.md:6#1}, #'#{statement:a-repeat.md:8#2}]]
+  // from one member's copy into the next member's.
+  check:
+    wiring("pages", "a-repeat", block, "bravo", "6 set-up-pump").relations[0].pairs()
+    ~is [[#'#{statement:a-repeat.md:11#3}, #'#{statement:a-repeat.md:6#4}]]
+  // No step follows a step of another page.
+  check wiring("pages", "b-unrolled", "5 set-up-pump").relations[0].pairs() ~is []
+
+  // The materials are the kinds, and a thing is a part of its kind.
+  check names_in("materials") ~is ["Pump", "Bench"]
+  check names_in("materials", "Pump") ~is ["PistonPump", "ScrewPump", "GearPump", "echo"]
+  check names_in("materials", "Pump", "PistonPump") ~is ["alpha", "bravo"]
+  check sc.names["procedure/materials/Pump/PistonPump/alpha"] ~is #'#{thing:alpha}
+  // A thing holds every step over it, on whatever page,
+  def alpha = wiring("materials", "Pump", "PistonPump", "alpha")
+  check alpha.names ~is ["over", "is"]
+  check alpha.relations[0].sources(#'#{thing:alpha}).length() ~is 9
+  check alpha.relations[1].pairs() ~is [[#'#{thing:alpha}, #'#{kind:PistonPump}]]
+  check wiring("materials", "Bench", "bench-1").relations[0].sources(#'#{thing:bench-1}).length() ~is 30
+  // and a thing no step is over is still a part of its kind.
+  check wiring("materials", "Pump", "ScrewPump", "delta").names ~is ["is"]
+
+  // A step and a thing each say their share of `over`: the share an
+  // explorer draws as a line from the step to the thing it is run against.
+  check [#'#{statement:a-repeat.md:6#1}, #'#{thing:alpha}] in alpha.relations[0].pairs() ~is #true
+  check [#'#{statement:a-repeat.md:6#4}, #'#{thing:alpha}] in alpha.relations[0].pairs() ~is #false
+
+  // What the record says of a step: the state it needs, and the step that left it.
+  def said :: Map = told(record)["procedure/pages/a-repeat/5 For each test pump/alpha/11 release-pump"]
+  check said["sentence"] ~is "release the pump on bench-1 · alpha"
+  check said["over"] ~is [["pump", "alpha"], ["bench", "bench-1"]]
+  check said["leaves"] ~is [["alpha", "READY", "IDLE"]]
+  check said["needs"] ~is [["Pump", "READY", "procedure/pages/a-repeat/5 For each test pump/alpha/6 set-up-pump"]]
+  check said["standing"] ~is "valid by the walk"
+  // "the pump", where no pump is named, is a kind's own referent and no material.
+  check:
+    loose(record)
+    ~is [["procedure/pages/c-diagnostics/6 set-up-pump", "pump", "pump"],
+         ["procedure/pages/c-diagnostics/9 set-up-pump", "pump", "pump"],
+         ["procedure/pages/c-diagnostics/10 measure-flow", "pump", "pump"]]
+
+  // A block on devices has a lane for each device, and a line said of each
+  // member is a part of one step a member. The record is in the shape
+  // Closer's own run/tests/lanes pages are read to.
+  fun step(line, moment, operation, member, bench) :: Map:
+    {"id": "statement:a-lanes.md:" +& line +& "#" +& moment, "file": "a-lanes.md", "line": line, "moment": moment,
+     "operation": operation, "read": #true, "member": member,
+     "bindings": [{"role": "bench", "thing": bench}], "changes": []}
+  def lanes:
+    scene_of({"schema": "closer.refinement", "version": 1,
+              "nodes": [{"level": "kind", "name": "Bench"},
+                        {"level": "thing", "name": "bench-1", "kind": "Bench"},
+                        {"level": "thing", "name": "bench-2", "kind": "Bench"}],
+              "occurrences": [step(15, 1, "start-bench", "bench-1", "bench-1"), step(15, 2, "start-bench", "bench-2", "bench-2"),
+                              step(17, 3, "raise-alarm", "a-1", "bench-1"), step(18, 4, "clear-alarm", "a-1", "bench-1"),
+                              step(17, 5, "raise-alarm", "a-2", "bench-2"), step(18, 6, "clear-alarm", "a-2", "bench-2")],
+              "repeats": [{"file": "a-lanes.md", "line": 16, "text": "For each alarm, on each rig:", "body": [17, 18],
+                           "members": ["a-1", "a-2"],
+                           "lanes": [{"device": "bench-1", "members": ["a-1"]}, {"device": "bench-2", "members": ["a-2"]}]}]})
+  check expression(lanes, lanes.at("pages", "a-lanes")) ~is "nest(procedure(pages(a-lanes(15 start-bench, 16 For each alarm, on each rig))))"
+  check:
+    expression(lanes, lanes.at("pages", "a-lanes", "15 start-bench"))
+    ~is "nest(procedure(pages(a-lanes(15 start-bench(bench-1, bench-2)))))"
+  check:
+    expression(lanes, lanes.at("pages", "a-lanes", "16 For each alarm, on each rig", "bench-2"))
+    ~is "nest(procedure(pages(a-lanes(16 For each alarm, on each rig(bench-2(a-2))))))"
+  check:
+    lanes.names["procedure/pages/a-lanes/16 For each alarm, on each rig/bench-2/a-2/17 raise-alarm"]
+    ~is #'#{statement:a-lanes.md:17#5}
+
+  // Another record is refused, saying what it is.
+  check scene_of({"schema": "closer.graph-data", "version": 1}) ~throws "closer.refinement 1"

@@ -1,0 +1,1210 @@
+{
+ "flows": {
+  "flows": [
+   {
+    "from": "set-up-pump",
+    "from_role": "pump",
+    "kind": "Pump",
+    "occurrence_links": [
+     {
+      "from": "statement:a-repeat.md:6#1",
+      "to": "statement:a-repeat.md:8#2"
+     },
+     {
+      "from": "statement:b-unrolled.md:5#10",
+      "to": "statement:b-unrolled.md:7#11"
+     },
+     {
+      "from": "statement:a-repeat.md:6#4",
+      "to": "statement:a-repeat.md:8#5"
+     },
+     {
+      "from": "statement:b-unrolled.md:11#13",
+      "to": "statement:b-unrolled.md:13#14"
+     },
+     {
+      "from": "statement:a-repeat.md:6#7",
+      "to": "statement:a-repeat.md:8#8"
+     },
+     {
+      "from": "statement:b-unrolled.md:17#16",
+      "to": "statement:b-unrolled.md:19#17"
+     }
+    ],
+    "state": "READY",
+    "to": "measure-flow",
+    "to_role": "pump"
+   },
+   {
+    "from": "set-up-pump",
+    "from_role": "pump",
+    "kind": "Pump",
+    "occurrence_links": [
+     {
+      "from": "statement:d-pressure.md:6#22",
+      "to": "statement:d-pressure.md:8#23"
+     },
+     {
+      "from": "statement:d-pressure.md:6#25",
+      "to": "statement:d-pressure.md:8#26"
+     },
+     {
+      "from": "statement:d-pressure.md:6#28",
+      "to": "statement:d-pressure.md:8#29"
+     }
+    ],
+    "state": "READY",
+    "to": "measure-pressure",
+    "to_role": "pump"
+   },
+   {
+    "from": "set-up-pump",
+    "from_role": "pump",
+    "kind": "Pump",
+    "occurrence_links": [
+     {
+      "from": "statement:a-repeat.md:6#1",
+      "to": "statement:a-repeat.md:11#3"
+     },
+     {
+      "from": "statement:b-unrolled.md:5#10",
+      "to": "statement:b-unrolled.md:10#12"
+     },
+     {
+      "from": "statement:d-pressure.md:6#22",
+      "to": "statement:d-pressure.md:11#24"
+     },
+     {
+      "from": "statement:a-repeat.md:6#4",
+      "to": "statement:a-repeat.md:11#6"
+     },
+     {
+      "from": "statement:b-unrolled.md:11#13",
+      "to": "statement:b-unrolled.md:16#15"
+     },
+     {
+      "from": "statement:d-pressure.md:6#25",
+      "to": "statement:d-pressure.md:11#27"
+     },
+     {
+      "from": "statement:a-repeat.md:6#7",
+      "to": "statement:a-repeat.md:11#9"
+     },
+     {
+      "from": "statement:b-unrolled.md:17#16",
+      "to": "statement:b-unrolled.md:22#18"
+     },
+     {
+      "from": "statement:d-pressure.md:6#28",
+      "to": "statement:d-pressure.md:11#30"
+     }
+    ],
+    "state": "READY",
+    "to": "release-pump",
+    "to_role": "pump"
+   }
+  ]
+ },
+ "nodes": [
+  {
+   "id": "kind:Pump",
+   "level": "kind",
+   "name": "Pump",
+   "states": [
+    "IDLE",
+    "READY"
+   ]
+  },
+  {
+   "id": "kind:PistonPump",
+   "level": "kind",
+   "name": "PistonPump",
+   "parent": "Pump",
+   "states": [
+    "IDLE",
+    "READY"
+   ]
+  },
+  {
+   "id": "kind:ScrewPump",
+   "level": "kind",
+   "name": "ScrewPump",
+   "parent": "Pump",
+   "states": [
+    "IDLE",
+    "READY"
+   ]
+  },
+  {
+   "id": "kind:GearPump",
+   "level": "kind",
+   "name": "GearPump",
+   "parent": "Pump",
+   "states": [
+    "IDLE",
+    "READY"
+   ]
+  },
+  {
+   "id": "kind:Bench",
+   "level": "kind",
+   "name": "Bench",
+   "states": []
+  },
+  {
+   "id": "thing:alpha",
+   "kind": "PistonPump",
+   "level": "thing",
+   "name": "alpha",
+   "start": "idle"
+  },
+  {
+   "id": "thing:bravo",
+   "kind": "PistonPump",
+   "level": "thing",
+   "name": "bravo",
+   "start": "idle"
+  },
+  {
+   "id": "thing:charlie",
+   "kind": "GearPump",
+   "level": "thing",
+   "name": "charlie",
+   "start": "idle"
+  },
+  {
+   "id": "thing:delta",
+   "kind": "ScrewPump",
+   "level": "thing",
+   "name": "delta",
+   "start": "idle"
+  },
+  {
+   "id": "thing:echo",
+   "kind": "Pump",
+   "level": "thing",
+   "name": "echo",
+   "start": "idle"
+  },
+  {
+   "id": "thing:bench-1",
+   "kind": "Bench",
+   "level": "thing",
+   "name": "bench-1",
+   "start": null
+  }
+ ],
+ "occurrences": [
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "alpha"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "idle",
+     "thing": "alpha",
+     "to": "READY"
+    }
+   ],
+   "file": "a-repeat.md",
+   "id": "statement:a-repeat.md:6#1",
+   "issues": [],
+   "line": 6,
+   "member": "alpha",
+   "moment": 1,
+   "operation": "set-up-pump",
+   "read": true,
+   "sentence": "set up the pump on bench-1 · alpha",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "alpha"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [],
+   "file": "a-repeat.md",
+   "id": "statement:a-repeat.md:8#2",
+   "issues": [],
+   "line": 8,
+   "member": "alpha",
+   "moment": 2,
+   "operation": "measure-flow",
+   "read": true,
+   "sentence": "measure the flow of the pump on bench-1 · alpha",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "alpha"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "READY",
+     "thing": "alpha",
+     "to": "IDLE"
+    }
+   ],
+   "file": "a-repeat.md",
+   "id": "statement:a-repeat.md:11#3",
+   "issues": [],
+   "line": 11,
+   "member": "alpha",
+   "moment": 3,
+   "operation": "release-pump",
+   "read": true,
+   "sentence": "release the pump on bench-1 · alpha",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "bravo"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "idle",
+     "thing": "bravo",
+     "to": "READY"
+    }
+   ],
+   "file": "a-repeat.md",
+   "id": "statement:a-repeat.md:6#4",
+   "issues": [],
+   "line": 6,
+   "member": "bravo",
+   "moment": 4,
+   "operation": "set-up-pump",
+   "read": true,
+   "sentence": "set up the pump on bench-1 · bravo",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "bravo"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [],
+   "file": "a-repeat.md",
+   "id": "statement:a-repeat.md:8#5",
+   "issues": [],
+   "line": 8,
+   "member": "bravo",
+   "moment": 5,
+   "operation": "measure-flow",
+   "read": true,
+   "sentence": "measure the flow of the pump on bench-1 · bravo",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "bravo"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "READY",
+     "thing": "bravo",
+     "to": "IDLE"
+    }
+   ],
+   "file": "a-repeat.md",
+   "id": "statement:a-repeat.md:11#6",
+   "issues": [],
+   "line": 11,
+   "member": "bravo",
+   "moment": 6,
+   "operation": "release-pump",
+   "read": true,
+   "sentence": "release the pump on bench-1 · bravo",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "charlie"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "idle",
+     "thing": "charlie",
+     "to": "READY"
+    }
+   ],
+   "file": "a-repeat.md",
+   "id": "statement:a-repeat.md:6#7",
+   "issues": [],
+   "line": 6,
+   "member": "charlie",
+   "moment": 7,
+   "operation": "set-up-pump",
+   "read": true,
+   "sentence": "set up the pump on bench-1 · charlie",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "charlie"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [],
+   "file": "a-repeat.md",
+   "id": "statement:a-repeat.md:8#8",
+   "issues": [],
+   "line": 8,
+   "member": "charlie",
+   "moment": 8,
+   "operation": "measure-flow",
+   "read": true,
+   "sentence": "measure the flow of the pump on bench-1 · charlie",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "charlie"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "READY",
+     "thing": "charlie",
+     "to": "IDLE"
+    }
+   ],
+   "file": "a-repeat.md",
+   "id": "statement:a-repeat.md:11#9",
+   "issues": [],
+   "line": 11,
+   "member": "charlie",
+   "moment": 9,
+   "operation": "release-pump",
+   "read": true,
+   "sentence": "release the pump on bench-1 · charlie",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "alpha",
+     "thing": "alpha"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "IDLE",
+     "thing": "alpha",
+     "to": "READY"
+    }
+   ],
+   "file": "b-unrolled.md",
+   "id": "statement:b-unrolled.md:5#10",
+   "issues": [],
+   "line": 5,
+   "member": null,
+   "moment": 10,
+   "operation": "set-up-pump",
+   "read": true,
+   "sentence": "set up alpha on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "alpha",
+     "thing": "alpha"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [],
+   "file": "b-unrolled.md",
+   "id": "statement:b-unrolled.md:7#11",
+   "issues": [],
+   "line": 7,
+   "member": null,
+   "moment": 11,
+   "operation": "measure-flow",
+   "read": true,
+   "sentence": "measure the flow of alpha on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "alpha",
+     "thing": "alpha"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "READY",
+     "thing": "alpha",
+     "to": "IDLE"
+    }
+   ],
+   "file": "b-unrolled.md",
+   "id": "statement:b-unrolled.md:10#12",
+   "issues": [],
+   "line": 10,
+   "member": null,
+   "moment": 12,
+   "operation": "release-pump",
+   "read": true,
+   "sentence": "release alpha on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "bravo",
+     "thing": "bravo"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "IDLE",
+     "thing": "bravo",
+     "to": "READY"
+    }
+   ],
+   "file": "b-unrolled.md",
+   "id": "statement:b-unrolled.md:11#13",
+   "issues": [],
+   "line": 11,
+   "member": null,
+   "moment": 13,
+   "operation": "set-up-pump",
+   "read": true,
+   "sentence": "set up bravo on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "bravo",
+     "thing": "bravo"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [],
+   "file": "b-unrolled.md",
+   "id": "statement:b-unrolled.md:13#14",
+   "issues": [],
+   "line": 13,
+   "member": null,
+   "moment": 14,
+   "operation": "measure-flow",
+   "read": true,
+   "sentence": "measure the flow of bravo on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "bravo",
+     "thing": "bravo"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "READY",
+     "thing": "bravo",
+     "to": "IDLE"
+    }
+   ],
+   "file": "b-unrolled.md",
+   "id": "statement:b-unrolled.md:16#15",
+   "issues": [],
+   "line": 16,
+   "member": null,
+   "moment": 15,
+   "operation": "release-pump",
+   "read": true,
+   "sentence": "release bravo on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "charlie",
+     "thing": "charlie"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "IDLE",
+     "thing": "charlie",
+     "to": "READY"
+    }
+   ],
+   "file": "b-unrolled.md",
+   "id": "statement:b-unrolled.md:17#16",
+   "issues": [],
+   "line": 17,
+   "member": null,
+   "moment": 16,
+   "operation": "set-up-pump",
+   "read": true,
+   "sentence": "set up charlie on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "charlie",
+     "thing": "charlie"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [],
+   "file": "b-unrolled.md",
+   "id": "statement:b-unrolled.md:19#17",
+   "issues": [],
+   "line": 19,
+   "member": null,
+   "moment": 17,
+   "operation": "measure-flow",
+   "read": true,
+   "sentence": "measure the flow of charlie on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "charlie",
+     "thing": "charlie"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "READY",
+     "thing": "charlie",
+     "to": "IDLE"
+    }
+   ],
+   "file": "b-unrolled.md",
+   "id": "statement:b-unrolled.md:22#18",
+   "issues": [],
+   "line": 22,
+   "member": null,
+   "moment": 18,
+   "operation": "release-pump",
+   "read": true,
+   "sentence": "release charlie on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "pump"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "thing": "referent-pump",
+     "to": "READY"
+    }
+   ],
+   "file": "c-diagnostics.md",
+   "id": "statement:c-diagnostics.md:6#19",
+   "issues": [],
+   "line": 6,
+   "member": null,
+   "moment": 19,
+   "operation": "set-up-pump",
+   "read": true,
+   "sentence": "set up the pump on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "pump"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [],
+   "file": "c-diagnostics.md",
+   "id": "statement:c-diagnostics.md:9#20",
+   "issues": [],
+   "line": 9,
+   "member": null,
+   "moment": 20,
+   "operation": "set-up-pump",
+   "read": true,
+   "sentence": "set up the pump on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "pump"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [],
+   "file": "c-diagnostics.md",
+   "id": "statement:c-diagnostics.md:10#21",
+   "issues": [],
+   "line": 10,
+   "member": null,
+   "moment": 21,
+   "operation": "measure-flow",
+   "read": true,
+   "sentence": "measure the flow of the pump on bench-1",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "alpha"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "IDLE",
+     "thing": "alpha",
+     "to": "READY"
+    }
+   ],
+   "file": "d-pressure.md",
+   "id": "statement:d-pressure.md:6#22",
+   "issues": [],
+   "line": 6,
+   "member": "alpha",
+   "moment": 22,
+   "operation": "set-up-pump",
+   "read": true,
+   "sentence": "set up the pump on bench-1 · alpha",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "alpha"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [],
+   "file": "d-pressure.md",
+   "id": "statement:d-pressure.md:8#23",
+   "issues": [],
+   "line": 8,
+   "member": "alpha",
+   "moment": 23,
+   "operation": "measure-pressure",
+   "read": true,
+   "sentence": "measure the pressure of the pump on bench-1 · alpha",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "alpha"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "READY",
+     "thing": "alpha",
+     "to": "IDLE"
+    }
+   ],
+   "file": "d-pressure.md",
+   "id": "statement:d-pressure.md:11#24",
+   "issues": [],
+   "line": 11,
+   "member": "alpha",
+   "moment": 24,
+   "operation": "release-pump",
+   "read": true,
+   "sentence": "release the pump on bench-1 · alpha",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "bravo"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "IDLE",
+     "thing": "bravo",
+     "to": "READY"
+    }
+   ],
+   "file": "d-pressure.md",
+   "id": "statement:d-pressure.md:6#25",
+   "issues": [],
+   "line": 6,
+   "member": "bravo",
+   "moment": 25,
+   "operation": "set-up-pump",
+   "read": true,
+   "sentence": "set up the pump on bench-1 · bravo",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "bravo"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [],
+   "file": "d-pressure.md",
+   "id": "statement:d-pressure.md:8#26",
+   "issues": [],
+   "line": 8,
+   "member": "bravo",
+   "moment": 26,
+   "operation": "measure-pressure",
+   "read": true,
+   "sentence": "measure the pressure of the pump on bench-1 · bravo",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "bravo"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "READY",
+     "thing": "bravo",
+     "to": "IDLE"
+    }
+   ],
+   "file": "d-pressure.md",
+   "id": "statement:d-pressure.md:11#27",
+   "issues": [],
+   "line": 11,
+   "member": "bravo",
+   "moment": 27,
+   "operation": "release-pump",
+   "read": true,
+   "sentence": "release the pump on bench-1 · bravo",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "charlie"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "IDLE",
+     "thing": "charlie",
+     "to": "READY"
+    }
+   ],
+   "file": "d-pressure.md",
+   "id": "statement:d-pressure.md:6#28",
+   "issues": [],
+   "line": 6,
+   "member": "charlie",
+   "moment": 28,
+   "operation": "set-up-pump",
+   "read": true,
+   "sentence": "set up the pump on bench-1 · charlie",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "charlie"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [],
+   "file": "d-pressure.md",
+   "id": "statement:d-pressure.md:8#29",
+   "issues": [],
+   "line": 8,
+   "member": "charlie",
+   "moment": 29,
+   "operation": "measure-pressure",
+   "read": true,
+   "sentence": "measure the pressure of the pump on bench-1 · charlie",
+   "walk_status": "valid"
+  },
+  {
+   "bindings": [
+    {
+     "kind": "Pump",
+     "role": "pump",
+     "said": "the pump",
+     "thing": "charlie"
+    },
+    {
+     "kind": "Bench",
+     "role": "bench",
+     "said": "bench-1",
+     "thing": "bench-1"
+    }
+   ],
+   "changes": [
+    {
+     "from": "READY",
+     "thing": "charlie",
+     "to": "IDLE"
+    }
+   ],
+   "file": "d-pressure.md",
+   "id": "statement:d-pressure.md:11#30",
+   "issues": [],
+   "line": 11,
+   "member": "charlie",
+   "moment": 30,
+   "operation": "release-pump",
+   "read": true,
+   "sentence": "release the pump on bench-1 · charlie",
+   "walk_status": "valid"
+  }
+ ],
+ "repeats": [
+  {
+   "body": [
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "expanded": true,
+   "file": "a-repeat.md",
+   "line": 5,
+   "members": [
+    "alpha",
+    "bravo",
+    "charlie"
+   ],
+   "noun": "test pump",
+   "text": "For each test pump:"
+  },
+  {
+   "body": [
+    6
+   ],
+   "expanded": false,
+   "file": "c-diagnostics.md",
+   "line": 5,
+   "members": [],
+   "noun": "spare pump",
+   "text": "For each spare pump:"
+  },
+  {
+   "body": [
+    8,
+    9
+   ],
+   "expanded": false,
+   "file": "c-diagnostics.md",
+   "line": 7,
+   "members": [
+    "alpha",
+    "bravo",
+    "charlie"
+   ],
+   "noun": "pump",
+   "text": "For each pump in the test pumps:"
+  },
+  {
+   "body": [
+    9
+   ],
+   "expanded": false,
+   "file": "c-diagnostics.md",
+   "line": 8,
+   "members": [
+    "alpha",
+    "bravo",
+    "charlie"
+   ],
+   "noun": "test pump",
+   "text": "For each test pump:"
+  },
+  {
+   "body": [
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+   ],
+   "expanded": true,
+   "file": "d-pressure.md",
+   "line": 5,
+   "members": [
+    "alpha",
+    "bravo",
+    "charlie"
+   ],
+   "noun": "test pump",
+   "text": "For each test pump:"
+  }
+ ],
+ "schema": "closer.refinement",
+ "version": 1
+}
